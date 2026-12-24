@@ -2293,10 +2293,13 @@ A rehearsal
 |---|---|---|
 | passed | the snapshot restored and every check passed. Without a smoke test the result says that only the restore was shown | 0 |
 | failed | the snapshot could not be opened, the restore command failed, or a check failed on the restored data; the check is named | 1 |
-| missing | the remote holds no backup, not the one asked for, or not the newest one this box copied there | 1 |
+| missing | the remote holds no backup, or not the newest one this box copied there | 1 |
 | deferred | too little free disk or memory; nothing was started | 75 |
 | skipped | an upgrade is running or in its trial period, a user-namespace migration is open, or nothing has been copied off-site yet | 75 |
 | could not run | nothing was shown either way: the remote could not be reached or the newest snapshot is still being copied to it, an image is gone from the box, Docker has no free address range for the copy, the copy could not be made separate, free disk fell below 2 GB during the run, 30 minutes passed, or the run was interrupted | 75 |
+
+A `--snapshot` name the remote does not hold is refused, with exit code 2: nothing is run or
+recorded, and `health` gives no warning about it.
 
 A newest snapshot without its signature on the remote counts as still being copied while
 `backup-sync` runs, and until the snapshot is 6 hours old. After that it is a failure. An older
@@ -2305,10 +2308,12 @@ snapshot is never used in its place.
 If Docker has no free address range, remove networks nothing uses (`docker network ls`), or give it
 more with `default-address-pools` in `/etc/docker/daemon.json`.
 
-Only a pass of the newest backup off-site moves the date of the last pass, and a failed or missing
-result stands until such a pass: that an older backup restores (`--snapshot <name>`) says nothing
-about the newest. A run with an older one still gives its own result. Each result also lists what it did not show: the copy has no way out, so nothing the app
-does with other services was tried; data the backup does not hold started empty; the version
+Only a run of the newest backup off-site counts for `health`: its pass moves the date of the last
+pass, and its failure, or a missing backup, stands until the newest passes. What an older one does
+(`--snapshot <name>`) says nothing about the newest, so a run of it only gives its own result.
+
+Each result also lists what it did not show: the copy has no way out, so nothing the app does with
+other services was tried; data the backup does not hold started empty; the version
 running now was used, even for a backup from before the last deploy; signing in through the box's
 identity service was not tried. A smoke test that needs another service, on the internet or in
 another project, therefore fails in a rehearsal; `rehearse schedule off <project>` keeps such a
@@ -2345,15 +2350,19 @@ removed. What a power cut or a kill
 leaves is removed by the next health check or rehearsal.
 
 `health` reports it under `recovery-rehearsal`, and `status` in one line; a project key's `status`
-covers its own projects only. It is a warning at most:
-when a project's last rehearsal failed or found the backup missing, when two in a row showed
-nothing, or when no rehearsal has passed for 21 days (a week more for each further project) while
-the weekly run is on. A weekly run that fails also sends one alert for as long as it keeps failing,
+covers its own projects only. It is a warning at most: when a project's newest backup failed its last
+rehearsal or was missing, when two rehearsals in a row showed nothing, when none has passed for 21
+days (a week more for each further project) while the weekly run is on, or when a record is damaged.
+A weekly run that fails also sends one alert for as long as it keeps failing,
 and one when it passes again. The alert says whether the backup could not be restored, or was
 restored and the app's checks then failed in the copy. What the app prints is kept and sent without
 the values of the project's environment and secrets: those of six characters or more, and those of
 three to five, as whole words, when the variable's name contains `PASS`, `SECRET`, `TOKEN` or `KEY`,
-or the value comes from a Compose secret or is the password in a URL. The records are in `state/recovery/<project>.json`.
+or the value comes from a Compose secret or is the password in a URL.
+
+The records are in `state/recovery/<project>.json`. If one is damaged, `health` names the file, and
+that project is not rehearsed until you remove it; the next rehearsal writes it again. The other
+projects keep their turns.
 
 ### Restoring
 
@@ -3569,7 +3578,7 @@ without a new error clears it.
 | `swap` | no swap is on (warning; skipped with `swap: {managed: false}`) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
 | `build-userns` | the kernel refuses unprivileged user namespaces, which each project's rootless build worker needs, so every build would fail (warning; Debian 13 allows them by default) | set the named value back in `/etc/sysctl.d/` and run `sudo sysctl --system` |
 | `build-account` | the system account `boxmunge-build`, which every project's build worker runs as, is missing or unusable, so every build would fail; or, on a box that does not remap, another account's subordinate ids or id fall in the account's reserved block of build-step ids (warning) | do what the detail says; for a missing account, run the release's `install.sh` again (every upgrade does) |
-| `recovery-rehearsal` | a project's off-site backup did not pass its last rehearsal or is missing from the remote, two rehearsals in a row showed nothing, none has passed for weeks while the weekly run is on, or a copy is not cleared up yet (warning) | see [Recovery rehearsal](#recovery-rehearsal); `rehearse <project>` tries again, `rehearse schedule off <project>` leaves a project out |
+| `recovery-rehearsal` | a project's newest off-site backup did not pass its last rehearsal or is missing from the remote, a rehearsal record is damaged, two rehearsals in a row showed nothing, none has passed for weeks while the weekly run is on, or a copy is not cleared up yet (warning) | see [Recovery rehearsal](#recovery-rehearsal); `rehearse <project>` tries again, `rehearse schedule off <project>` leaves a project out |
 | `auto-updates` | OS security updates are not being fetched or installed | see [OS security updates](#os-security-updates) |
 | `docker-patching` | Docker is held for manual patching (`host_patching.docker: manual`) and an update is pending; the last window run failed or was rolled back; or an update has been pending for more than 2 nights (the window kept being deferred). The detail also names a newer Engine major when one is available | see [Docker patching](#docker-patching) |
 | `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch, log-retention, userns-commit, rehearsal, self-test) is inactive (warning); or `boxmunge-userns-commit.service` failed (error) | for an inactive timer, the supervisor user runs `systemctl enable --now <timer>`; for a failed commit, inspect `journalctl -u boxmunge-userns-commit.service`, fix the cause, then retry the service |

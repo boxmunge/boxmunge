@@ -458,7 +458,7 @@ and performs its CLI operation without a dry run.
 | `project.resume` | `project`, `skip_security_checks`?, `no_start`? | nothing | `resume` |
 | `project.backup` | `project` | `snapshot`, the name of the snapshot it took | `backup` |
 | `project.restore` | `project`, `snapshot`? (the newest when omitted), `no_safety_snapshot`?, `allow_unsigned`?, `trust_key`? | nothing | `restore` |
-| `project.rehearse` | `project`, `snapshot`? (an off-site one; the newest when omitted) | `snapshot`, `coverage` (`restore_and_checks`, or `restore_only` when the project has no smoke test), `checks` (`name`, `result`, `detail`) and `not_shown`; any outcome but a pass fails the job, naming it. Not open to installed plugins | `rehearse` |
+| `project.rehearse` | `project`, `snapshot`? (an off-site one; the newest when omitted) | `snapshot`, `coverage` (`restore_and_checks`, or `restore_only` when the project has no smoke test), `checks` (`name`, `result`, `detail`) and `not_shown`; any outcome but a pass fails the job, naming it. A `snapshot` the remote does not hold is `invalid_params`. Not open to installed plugins | `rehearse` |
 | `project.certs_retry` | `project`, `dns_pending`? | `hosts` (each `host`, `issued`, the `probe` of what Caddy serves on 127.0.0.1:443, `last_error`) and `all_issued` | `certs retry` |
 | `supply_chain.pin` | `project`, `service`, `reason` | nothing | `supply-chain pin` |
 | `supply_chain.unpin` | `project`, `service` | nothing | `supply-chain unpin` |

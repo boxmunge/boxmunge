@@ -32,11 +32,17 @@ def summary(paths: BoxPaths, *, now: datetime | None = None,
     try:
         if not read_config(paths)[0].get("backup_remote"):
             return None
-        problems, passed = _projects(paths, now or evidence.now(), projects)
+        turns, damaged = evidence.rotation(paths, projects)
+        problems, passed = _projects(paths, now or evidence.now(), projects, turns)
+        # Only the owner can mend a file, so only the owner's row names it.
+        problems += [f"{e}. Remove a damaged file; the next rehearsal or backup of {p} writes "
+                     f"it again" if projects is None else
+                     f"{p}: its record cannot be read; the box's owner sees why in "
+                     f"`boxmunge health`" for p, e in sorted(damaged.items())]
         if projects is None:
             problems += _left_over(paths)
         scheduled = switch.load(paths).on
-        left_out = _left_out(paths, projects)
+        left_out = _left_out(paths, projects, damaged)
     except ConfigError:
         return HealthCheck(NAME, "ok", "not assessed: the host config cannot be loaded "
                                        "(host-config reports it)")
@@ -45,7 +51,7 @@ def summary(paths: BoxPaths, *, now: datetime | None = None,
             return HealthCheck(NAME, "warn", "the rehearsals' records cannot be read; the box's "
                                              "owner sees why in `boxmunge health`")
         return HealthCheck(NAME, "warn", f"the rehearsals' records cannot be read: {e}. Remove "
-                                         f"a damaged file; the next rehearsal writes it again")
+                                         f"a damaged file")
     if problems:
         return HealthCheck(NAME, "warn", "; ".join(problems + left_out))
     shown = "; ".join(passed + left_out) or "no rehearsal of the newest backup has passed yet"
@@ -53,10 +59,9 @@ def summary(paths: BoxPaths, *, now: datetime | None = None,
                        else f"{shown}; the weekly rehearsal is off")
 
 
-def _projects(paths: BoxPaths, now: datetime,
-              only: tuple[str, ...] | None) -> tuple[list[str], list[str]]:
+def _projects(paths: BoxPaths, now: datetime, only: tuple[str, ...] | None,
+              turns: list[str]) -> tuple[list[str], list[str]]:
     problems, passed = [], []
-    turns = evidence.rotation(paths, only)
     # Without the others' records, each project the weekly run is on for
     # counts as having a turn: the limit is then never the shorter one.
     waiting = len(turns) if only is None else evidence.switched_on(paths)
@@ -78,12 +83,15 @@ def _projects(paths: BoxPaths, now: datetime,
     return problems, passed
 
 
-def _left_out(paths: BoxPaths, only: tuple[str, ...] | None) -> list[str]:
+def _left_out(paths: BoxPaths, only: tuple[str, ...] | None,
+              damaged: dict[str, str]) -> list[str]:
     """The projects turned off, each with its last result: said, and never a
     warning, as a project can be one no rehearsal can pass."""
     lines = []
     for project in evidence.left_out(paths):
         if only is not None and project not in only:
+            continue
+        if project in damaged:   # named among the problems
             continue
         last = evidence.load(paths, project).get("last")
         shown = f"last result {last['outcome'].replace('_', ' ')} ({last['at'][:10]})" \

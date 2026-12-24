@@ -19,7 +19,7 @@ from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import platform_risk
 from boxmunge.api.schema import STRING, arr, enum, obj
-from boxmunge.recovery import PASSED, evidence
+from boxmunge.recovery import PASSED, UnknownSnapshot, evidence
 from boxmunge.recovery.run import rehearse
 
 NAME = "project.rehearse"
@@ -37,6 +37,8 @@ def _rehearse(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
                         snapshot=params.get("snapshot"))["last"]
     except evidence.AlreadyRunning as e:
         raise ActionError(ErrorCode.FAILED, f"Not run: {e}.") from None
+    except UnknownSnapshot as e:
+        raise ActionError(ErrorCode.INVALID_PARAMS, f"Not run: {e}.") from None
     if last["outcome"] != PASSED:
         outcome = last["outcome"].replace("_", " ")
         raise ActionError(ErrorCode.FAILED, f"Rehearsal {outcome}: {last['reason']}")

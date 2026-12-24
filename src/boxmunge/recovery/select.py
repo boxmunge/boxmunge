@@ -14,7 +14,9 @@ from pathlib import Path
 from boxmunge.backup import snapshot_time
 from boxmunge.backup_evidence import Evidence
 from boxmunge.offsite_expiry import remote_join
-from boxmunge.recovery import MISSING, SKIPPED, Ended, could_not_run, evidence as records
+from boxmunge.recovery import (
+    MISSING, SKIPPED, Ended, UnknownSnapshot, could_not_run, evidence as records,
+)
 from boxmunge.snapshot_trust import sidecar_name
 from boxmunge.system_container import RCLONE_CONFIG, SystemContainerError, SystemTools
 
@@ -39,7 +41,8 @@ class Chosen:
 
 def choose(tools: SystemTools, remote: str, project: str, evidence: Evidence,
            snapshot: str | None = None) -> Chosen:
-    """Raises Ended when there is nothing to restore, or not yet. An unsigned
+    """Raises Ended when there is nothing to restore, or not yet, and
+    UnknownSnapshot when *snapshot* is not on the remote. An unsigned
     snapshot past its grace is chosen all the same, and fails when it is
     opened: an older, signed one would hide that."""
     if evidence.synced_at is None and snapshot is None:
@@ -54,7 +57,7 @@ def choose(tools: SystemTools, remote: str, project: str, evidence: Evidence,
             and evidence.snapshot not in dated)
     if snapshot is not None:
         if snapshot not in dated:
-            raise Ended(MISSING, "missing", f"{snapshot} is not on the off-site remote ({where})")
+            raise UnknownSnapshot(f"{snapshot} is not on the off-site remote ({where})")
         name = snapshot
     else:
         if newest is None:

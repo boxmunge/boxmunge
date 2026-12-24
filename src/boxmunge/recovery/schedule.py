@@ -3,8 +3,9 @@
 the health tick's tidy-up after a run that was killed.
 
 It is on when an off-site backup is set up, unless the owner turned it off
-(`rehearse schedule off`), for the box or for a project. It is never tried again within the week: a run
-that could not be made is recorded, and the next one is a week away.
+(`rehearse schedule off`), for the box or for a project. It is never tried
+again within the week: a run that could not be made is recorded, and the next
+one is a week away.
 """
 from __future__ import annotations
 
@@ -16,21 +17,30 @@ from boxmunge.log import log_operation
 from boxmunge.paths import BoxPaths
 from boxmunge.recovery import cleanup, evidence, switch
 from boxmunge.recovery.run import COMPONENT, rehearse
+from boxmunge.state import StateError
 
 
 def run_scheduled(paths: BoxPaths, echo: Callable[[str], None] = print) -> dict[str, Any] | None:
     """The record of the project whose turn it was, or None when there is
-    nothing to do. Raises ConfigError, StateError, OSError, AlreadyRunning."""
+    nothing to do. A project whose record is damaged has no turn; with no
+    other to take, that is the error. Raises ConfigError, StateError, OSError,
+    AlreadyRunning."""
     if not load_for_job(paths, COMPONENT, reads=("backup_remote",)).get("backup_remote"):
         echo("rehearse: no off-site backup is set up, so there is nothing to rehearse")
         return None
     if not switch.load(paths).on:
         echo("rehearse: the weekly rehearsal is off (rehearse schedule on turns it on)")
         return None
-    turns = evidence.rotation(paths)
-    if not turns and evidence.left_out(paths):
-        echo("rehearse: the weekly rehearsal is off for "
-             f"{', '.join(evidence.left_out(paths))}, and no other project has a backup off-site")
+    turns, damaged = evidence.rotation(paths)
+    left_out = evidence.left_out(paths)
+    skipped = {p: e for p, e in damaged.items() if p not in left_out}
+    if not turns and skipped:
+        raise StateError("; ".join(skipped.values()))
+    for project, error in skipped.items():
+        echo(f"rehearse: {project} has no turn: {error}")
+    if not turns and left_out:
+        echo(f"rehearse: the weekly rehearsal is off for {', '.join(left_out)}, "
+             "and no other project has a backup off-site")
         return None
     if not turns:
         echo("rehearse: no project has a backup off-site yet")
@@ -50,7 +60,9 @@ def tick(paths: BoxPaths) -> None:
         return
     try:
         with evidence.run_lock(paths):
-            closed = evidence.close_interrupted(paths)
+            closed = evidence.marked_running(paths)
+            for project in closed:
+                evidence.close_interrupted(paths, project)
             cleared = cleanup.sweep(paths)
     except evidence.AlreadyRunning:
         return

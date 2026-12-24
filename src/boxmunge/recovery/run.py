@@ -33,8 +33,8 @@ from boxmunge.log import log_file_only, log_operation, log_warning
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import BoxPaths
 from boxmunge.recovery import (
-    COULD_NOT_RUN, FAILED, PASSED, SKIPPED, SUFFIX, Crashed, Ended, alerts, budget, cleanup,
-    could_not_run, evidence, isolate, private, switch,
+    COULD_NOT_RUN, FAILED, PASSED, SKIPPED, SUFFIX, Crashed, Ended, UnknownSnapshot, alerts,
+    budget, cleanup, could_not_run, evidence, isolate, private, switch,
 )
 from boxmunge.recovery.alerts import COMPONENT
 from boxmunge.recovery.fetch import fetch
@@ -69,10 +69,12 @@ def rehearse(paths: BoxPaths, project: str, trigger: str, *, snapshot: str | Non
              echo: Callable[[str], None] = print) -> dict[str, Any]:
     """Run one rehearsal and return the project's record, its result under
     `last`. Raises AlreadyRunning; StateError or OSError when the record
-    cannot be kept; Crashed for anything unexpected, once it is recorded."""
+    cannot be kept; UnknownSnapshot, with the record as it was; Crashed for
+    anything unexpected, once it is recorded. No other project's record is
+    read, so a damaged one is not in the way."""
     with evidence.run_lock(paths):
-        evidence.close_interrupted(paths)
-        before = evidence.load(paths, project).get("failure")
+        evidence.close_interrupted(paths, project)
+        known = evidence.load(paths, project)
         evidence.begin(paths, project, trigger)
         run = _Run(paths, project, snapshot, echo)
         started = time.monotonic()
@@ -80,18 +82,24 @@ def rehearse(paths: BoxPaths, project: str, trigger: str, *, snapshot: str | Non
                                   "reason": "the run was stopped before it finished"}
         try:
             result = run.result()
+        except UnknownSnapshot:
+            result = {}   # a refusal, not a result
+            raise
         except Exception as e:   # recorded, and still a crash
             said = run.private.scrub(f"{type(e).__name__}: {e}")
             result = {"outcome": COULD_NOT_RUN, "cause": "unexpected", "reason": said}
             raise Crashed(said).with_traceback(e.__traceback__) from None
         finally:
-            record = evidence.finish(paths, project, {
-                **run.kept(result), "trigger": trigger,
-                "seconds": round(time.monotonic() - started)})
-            log_operation(COMPONENT, f"Rehearsal {result['outcome']}: "
-                                     f"{record['last']['reason']}", paths, project=project)
+            if not result:
+                evidence.put_back(paths, project, known)
+            else:
+                record = evidence.finish(paths, project, {
+                    **run.kept(result), "trigger": trigger,
+                    "seconds": round(time.monotonic() - started)})
+                log_operation(COMPONENT, f"Rehearsal {result['outcome']}: "
+                                         f"{record['last']['reason']}", paths, project=project)
         if trigger == evidence.SCHEDULED:   # whoever starts one by hand sees its result
-            alerts.tell(paths, project, record, before)
+            alerts.tell(paths, project, record, known.get("failure"))
         return record
 
 

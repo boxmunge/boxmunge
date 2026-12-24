@@ -28,6 +28,11 @@ class Ended(Exception):
         self.outcome, self.cause, self.reason, self.lasting = outcome, cause, reason, lasting
 
 
+class UnknownSnapshot(Exception):
+    """The snapshot asked for by name is not on the remote: the request is
+    refused, and says nothing about the project's backups."""
+
+
 class Crashed(Exception):
     """A run ended by an error nothing here expects. It names that error's
     type, carries its traceback and holds its text without the values the

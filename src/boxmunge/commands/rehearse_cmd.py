@@ -10,7 +10,7 @@ from boxmunge.commands.argv import parse_args, require_project_name, usage_error
 from boxmunge.config import ConfigError
 from boxmunge.log import log_error
 from boxmunge.paths import BoxPaths
-from boxmunge.recovery import FAILED, MISSING, PASSED, evidence, switch
+from boxmunge.recovery import FAILED, MISSING, PASSED, UnknownSnapshot, evidence, switch
 from boxmunge.recovery.run import COMPONENT, rehearse
 from boxmunge.recovery.schedule import run_scheduled
 from boxmunge.state import StateError
@@ -48,6 +48,9 @@ def run_rehearse(project: str, paths: BoxPaths, snapshot: str | None = None) -> 
     except evidence.AlreadyRunning as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return EX_TEMPFAIL
+    except UnknownSnapshot as e:
+        print(f"ERROR: {e}; nothing was run", file=sys.stderr)
+        return 2
     except (StateError, OSError) as e:
         print(f"ERROR: the rehearsal could not be recorded: {e}", file=sys.stderr)
         return 1
@@ -82,17 +85,19 @@ def _schedule(paths: BoxPaths, words: list[str]) -> int:
             switch.set_project(paths, words[1], words[0] == "on")
         elif words:
             switch.set_box(paths, words[0] == "on")
-        on, turns, left_out = (switch.load(paths).on, evidence.rotation(paths),
-                               evidence.left_out(paths))
+        on, left_out = switch.load(paths).on, evidence.left_out(paths)
+        turns, damaged = evidence.rotation(paths)
     except (StateError, OSError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     print(f"The weekly rehearsal is {'on' if on else 'off'}.")
     if left_out:
         print(f"  off for: {', '.join(left_out)}")
+    for project, error in damaged.items():
+        print(f"  {project} has no turn: {error}")
     if on and turns:
         print(f"  one project a week, next: {', '.join(turns)}")
-    elif on:
+    elif on and not damaged:
         print("  it starts once a project has a backup off-site" if not left_out
               else "  no other project has a backup off-site")
     return 0

@@ -16,7 +16,7 @@ from boxmunge.project_registry import register_project_locked, remove_project
 from boxmunge.recovery import (
     COULD_NOT_RUN, DEFERRED, FAILED, MISSING, OUTCOMES, PASSED, SKIPPED, cleanup, evidence, switch,
 )
-from boxmunge.recovery.schedule import run_scheduled
+from boxmunge.recovery.schedule import run_scheduled, tick
 from boxmunge.restore_safety import RestoreError
 from boxmunge.state import StateError
 from boxmunge.system_container import SystemContainerError
@@ -72,6 +72,51 @@ def test_it_is_on_until_turned_off(world: World) -> None:  # noqa: F811
         switch.load(world.paths)
 
 
+@pytest.mark.parametrize("damaged", ["project_recovery_state", "project_backup_state"])
+def test_a_damaged_record_holds_up_its_own_project_alone(
+        world: World, cli, monkeypatch, damaged) -> None:  # noqa: F811
+    for project in ("blog", "shop", "wiki"):
+        world.add(project)
+    clock = [evidence.now()]
+    monkeypatch.setattr(evidence, "now", lambda: clock[0])
+    world.run("wiki")
+    clock[0] += timedelta(minutes=1)                          # shop's run is the later one
+    evidence.begin(world.paths, "wiki", evidence.MANUAL)
+    state = getattr(world.paths, damaged)("blog")
+    state.parent.mkdir(exist_ok=True)
+    state.write_text("{")
+    code, said = cli("shop")                                  # by hand
+    assert code == 0 and "blog" not in said
+    code, said = cli("--scheduled")                           # blog's turn would be first
+    assert code == 0 and "rehearse: wiki\n" in said
+    assert f"blog has no turn: Cannot read state file {state}" in said
+    code, said = cli("schedule")
+    assert code == 0 and "next: shop, wiki\n" in said and str(state) in said
+    found = row(world)
+    assert found.status == "warn" and str(state) in found.detail
+    evidence.begin(world.paths, "wiki", evidence.MANUAL)      # killed
+    tick(world.paths)
+    assert world.last("wiki")["cause"] == "interrupted"
+    assert state.read_text() == "{"
+    # The last project the schedule could take: the timer's run says what is wrong.
+    switch.set_project(world.paths, "shop", False)
+    switch.set_project(world.paths, "wiki", False)
+    code, said = cli("--scheduled")
+    assert code == 1 and str(state) in said
+    # Turned off, it is no reason for the timer to fail.
+    switch.set_project(world.paths, "blog", False)
+    assert cli("--scheduled")[0] == 0
+
+
+def test_a_run_reads_no_other_projects_record(world: World, monkeypatch) -> None:  # noqa: F811
+    world.add("blog")
+    world.add("shop")
+    read, load = [], evidence.load
+    monkeypatch.setattr(evidence, "load", lambda paths, p: read.append(p) or load(paths, p))
+    world.run("shop")
+    assert set(read) == {"shop"}
+
+
 # -- one project's switch -----------------------------------------------------
 
 def test_a_project_turned_off_has_no_turn_and_the_others_keep_theirs(world: World) -> None:  # noqa: F811
@@ -80,7 +125,7 @@ def test_a_project_turned_off_has_no_turn_and_the_others_keep_theirs(world: Worl
     switch.set_project(world.paths, "blog", False)
     switch.set_box(world.paths, False)
     switch.set_box(world.paths, True)       # the box's switch leaves a project's alone
-    assert evidence.rotation(world.paths) == ["shop"]
+    assert evidence.rotation(world.paths) == (["shop"], {})
     for _ in range(2):
         scheduled(world)
     assert evidence.load(world.paths, "blog") == {}
@@ -88,7 +133,7 @@ def test_a_project_turned_off_has_no_turn_and_the_others_keep_theirs(world: Worl
     switch.set_project(world.paths, "shop", False)
     assert scheduled(world) is None
     switch.set_project(world.paths, "blog", True)
-    assert evidence.rotation(world.paths) == ["blog"]
+    assert evidence.rotation(world.paths) == (["blog"], {})
 
 
 def test_a_project_turned_off_never_warns_and_is_said_to_be_off(world: World) -> None:  # noqa: F811
@@ -182,6 +227,38 @@ def test_a_pass_of_an_older_snapshot_is_only_its_own_result(world: World) -> Non
     assert world.run(snapshot=old)["last_pass"] == good
 
 
+def test_a_failure_of_an_older_snapshot_is_only_its_own_result(
+        world: World, cli) -> None:  # noqa: F811
+    old = world.add(at=evidence.now() - timedelta(days=2))
+    world.back_up("shop", evidence.now() - timedelta(hours=5))
+    good = world.run()["last_pass"]
+    before = row(world)
+    world.smoke = BAD
+    code, said = cli("shop", "--snapshot", old)
+    assert code == 1 and "FAILED: shop" in said and "no orders table" in said
+    record = evidence.load(world.paths, "shop")
+    assert record["last"]["outcome"] == FAILED and record["last"]["snapshot"]["name"] == old
+    assert "failure" not in record and record["last_pass"] == good
+    assert row(world) == before
+    failure = world.run()["failure"]
+    world.smoke = SmokeResult("critical", "another reason")
+    assert world.run(snapshot=old)["failure"] == failure      # and one that stands is not reworded
+
+
+@pytest.mark.parametrize("runs", [0, 1])
+def test_a_snapshot_name_that_is_not_there_is_refused(world: World, cli, runs) -> None:  # noqa: F811
+    world.add()
+    for _ in range(runs):
+        world.run()
+    state = world.paths.project_recovery_state("shop")
+    known, before = state.read_bytes() if runs else None, row(world)
+    code, said = cli("shop", "--snapshot", "shop-2020-01-01T000000.tar.gz.age")
+    assert code == 2 and "shop-2020-01-01T000000.tar.gz.age is not on the off-site remote" in said
+    assert (state.read_bytes() if state.exists() else None) == known
+    assert row(world) == before and world.alerts == []
+    assert cleanup.left_over(world.paths) == [] and world.events.count("create") == runs
+
+
 def test_the_newest_left_does_not_stand_in_for_a_copy_that_is_gone(world: World) -> None:  # noqa: F811
     old = world.add(at=evidence.now() - timedelta(days=2))
     gone = world.back_up("shop", evidence.now() - timedelta(hours=5))
@@ -205,6 +282,7 @@ def test_a_damaged_record_is_not_a_new_one(world: World) -> None:  # noqa: F811
         state.write_text(text)
         with pytest.raises(StateError):
             world.run()
+        assert state.read_text() == text
         assert check_recovery(world.paths).status == "warn"
 
 
@@ -363,6 +441,8 @@ def test_the_line_for_some_projects_says_nothing_of_the_others(world: World) -> 
     world.paths.project_backup_state("shop").write_text("{")
     assert line("blog") == blog
     assert line("shop").status == "warn" and "/" not in line("shop").detail
+    both = line("blog", "shop").detail                        # its own others are still told
+    assert "shop: its record cannot be read" in both and "/" not in both
 
 
 # -- the command --------------------------------------------------------------

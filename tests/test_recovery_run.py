@@ -240,7 +240,6 @@ def test_a_snapshot_asked_for_by_name(world: World) -> None:  # noqa: F811
     old = world.add(at=NOW - timedelta(days=2))
     world.back_up("shop", NOW - timedelta(days=1))
     assert world.run(snapshot=old)["last"]["snapshot"]["name"] == old
-    assert world.run(snapshot="shop-2020-01-01T000000.tar.gz.age")["last"]["outcome"] == MISSING
 
 
 def test_the_newest_on_the_remote_is_used_while_a_newer_one_waits(world: World) -> None:  # noqa: F811
