@@ -14,9 +14,10 @@ from pathlib import Path
 
 import pytest
 
+from boxmunge import compose_guard, docker
 from boxmunge.recovery import COULD_NOT_RUN, Ended, cleanup, isolate, proof
 from boxmunge.staging_isolation import identities
-from tests.recovery_helpers import manifest, model, resolved
+from tests.recovery_helpers import IMAGES, manifest, model, resolved
 
 
 class Bench:
@@ -34,7 +35,8 @@ class Bench:
         return self.model["services"]["web"]
 
     def build(self, services=("db", "web")) -> isolate.Copy:
-        return isolate.build(self.model, "shop", self.live, self.run_dir, list(services))
+        return isolate.build(self.model, "shop", self.live, self.run_dir,
+                             {s: IMAGES[s] for s in services})
 
     def resolved(self) -> dict:
         return resolved(self.run_dir, "shop-rehearsal")
@@ -66,7 +68,7 @@ def test_the_copy_has_nothing_of_the_host_or_the_proxy(bench: Bench) -> None:
     web = found["services"]["web"]
     assert not {"build", "container_name", "ports"} & set(web)
     assert web["networks"] == {"default": None} and web["restart"] == "no"
-    assert web["image"] == "boxmunge.invalid/shop/web:latest", "it runs production's image"
+    assert web["image"] == IMAGES["web"]
     assert set(found["networks"]) == {"default"} and found["networks"]["default"]["internal"]
     assert found["volumes"]["dbdata"]["name"] == "shop-rehearsal_dbdata"
 
@@ -182,6 +184,22 @@ def test_only_what_the_checks_need_is_started(bench: Bench) -> None:
     assert isolate.wanted_services(manifest("shop"), "db", bench.model) == ["cache", "db", "web"]
 
 
+def test_the_copy_is_started_without_a_pull_or_a_build(bench: Bench, monkeypatch) -> None:
+    """Whatever the project's own pull_policy and build say."""
+    bench.web["pull_policy"] = "always"
+    made = bench.build()
+    assert not {"pull_policy", "build"} & set(made.model["services"]["web"])
+    asked = []
+    monkeypatch.setattr(docker, "_run", lambda cmd, **_kw: asked.append(cmd))
+    for how in ({"start": False}, {"services": ["db"]}, {"force_recreate": True}):
+        compose_guard.compose_up_rehearsal(bench.run_dir, made.project,
+                                           compose_file=isolate.COMPOSE_FILE, **how)
+    assert len(asked) == 3
+    for cmd in asked:
+        assert cmd[cmd.index("--pull") + 1] == "never" and "--no-build" in cmd
+        assert "--build" not in cmd
+
+
 # -- the proof, on models the builder does not write ------------------------------
 
 def _set(path: str, value):
@@ -202,7 +220,8 @@ def _set(path: str, value):
     (_set("services/web/pid", "host"), "pid is set"),
     (_set("services/web/devices", ["/dev/sda"]), "devices is set"),
     (_set("services/web/build", {"context": "."}), "build is set"),
-    (_set("services/web/image", None), "names no image"),
+    (_set("services/web/image", None), "not an image ID"),
+    (_set("services/web/image", "boxmunge.invalid/shop/web:latest"), "not an image ID"),
     (_set("services/web/restart", "always"), "would be restarted"),
     (_set("services/web/logging", {"driver": "syslog"}), "log could go elsewhere"),
     (_set("services/web/labels", {}), "the run's label"),

@@ -15,7 +15,7 @@ import yaml
 
 from boxmunge.backup_evidence import record_snapshot, record_synced
 from boxmunge.commands.smoke_result import SmokeResult
-from boxmunge.docker_containers import ProjectContainer
+from boxmunge.docker_containers import LocalImage, ProjectContainer
 from boxmunge.paths import BoxPaths
 from boxmunge.recovery import budget, cleanup, evidence, isolate, run, select
 from boxmunge.state import write_state
@@ -25,6 +25,7 @@ from tests.snapshot_signing_helpers import sign_snapshot, signing_box
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 OK = SmokeResult("ok", "")
+IMAGES = {"web": "sha256:" + "a" * 64, "db": "sha256:" + "b" * 64}
 
 
 def manifest(project: str, *, smoke: bool = True, restore: bool = True) -> dict[str, Any]:
@@ -102,6 +103,8 @@ class World:
         monkeypatch.setattr(budget, "_gate_locks", self._gate_locks)
         monkeypatch.setattr(budget, "docker_root", lambda: str(paths.root))
         monkeypatch.setattr(run, "production_model", lambda _paths, project: model(project))
+        monkeypatch.setattr(isolate, "local_image", self._image)
+        self.images = dict(IMAGES)           # service -> the image its tag names
         monkeypatch.setattr(run, "engine_version_problem", lambda **_kw: None)
         monkeypatch.setattr(run, "migration_in_progress", lambda _paths: None)
         monkeypatch.setattr(isolate, "resolve_deployed_config",
@@ -183,6 +186,11 @@ class World:
             force_recreate: bool = False, services: list[str] | None = None) -> None:
         self._do("create" if not start else "recreate" if force_recreate else
                  f"start {','.join(services or [])}")
+
+    def _image(self, ref: str) -> LocalImage | None:
+        self._do("image")
+        found = self.images.get("web" if ref.endswith("/web:latest") else "db")
+        return LocalImage(found, ()) if found else None
 
     def _restore(self, _dir: Path, project: str, service: str, command: str, plaintext: int,
                  *, compose_file: Path) -> None:

@@ -207,7 +207,8 @@ class _Run:
                 release = read_state(paths.project_deploy_state(project))
                 services = isolate.wanted_services(manifest, service, model)
                 self.shown["budget"] = budget.check(paths, chosen.size, len(services))
-                copy = isolate.build(model, project, project_dir, directory, services)
+                images = self.shown["images"] = isolate.image_ids(model, services)
+                copy = isolate.build(model, project, project_dir, directory, images)
             live = [("production", identities(model, project, project_dir))]
             if has_slot(paths, project):
                 target = staging_target(paths, project)

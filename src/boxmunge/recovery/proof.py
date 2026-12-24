@@ -11,6 +11,7 @@ production's and staging's, as a stage is compared (staging_isolation).
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -40,6 +41,7 @@ NETWORK = {
     # checks for: an older one ignores this setting).
     "driver_opts": {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"},
 }
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 LOGGING = {"driver": "json-file", "options": {"max-size": "10m", "max-file": "1"}}
 
 
@@ -101,8 +103,8 @@ def _service(svc: Mapping[str, Any], model: Mapping[str, Any], run_label: str,
              run_dir: Path) -> Iterator[str]:
     for key in sorted(set(svc) - CARRIED - WRITTEN):
         yield f"{key} is set"
-    if not svc.get("image"):
-        yield "it names no image"
+    if not _IMAGE_ID.fullmatch(svc.get("image") or ""):   # a tag can be moved
+        yield f"its image is {svc.get('image')!r}, not an image ID"
     if (svc.get("labels") or {}).get(LABEL) != run_label:
         yield "it does not carry the run's label"
     if svc.get("restart") != "no":

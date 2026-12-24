@@ -20,6 +20,8 @@ from typing import Any
 
 from boxmunge.compose_resolve import ComposeResolveError, resolve_deployed_config
 from boxmunge.data_helper import run_helper, volume
+from boxmunge.docker_containers import local_image
+from boxmunge.docker_run import DockerError
 from boxmunge.fs_nofollow import (
     chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy,
     open_regular_nofollow,
@@ -95,11 +97,31 @@ def wanted_services(manifest: dict[str, Any], backup_service: str,
     return sorted(wanted)
 
 
+def image_ids(model: dict[str, Any], services: list[str]) -> dict[str, str]:
+    """The ID of the image each service's tag names now. The caller holds the
+    project's lock, so no deploy of it moves a tag meanwhile; the copy runs
+    these, whatever the tags name later."""
+    found = {}
+    for name in services:
+        ref = model["services"][name].get("image")
+        if not ref:
+            raise could_not_run("isolation", f"service {name} names no image")
+        try:
+            image = local_image(ref)
+        except DockerError as e:
+            raise could_not_run("image", e) from e
+        if image is None:
+            raise could_not_run("image", f"service {name}'s image {ref} is not on this box")
+        found[name] = image.image_id
+    return found
+
+
 def build(model: dict[str, Any], project: str, project_dir: Path, directory: Path,
-          services: list[str]) -> Copy:
-    """Write the copy into the run's directory, with the files it reads.
-    Raises Ended for what a separate copy cannot have."""
-    return _Builder(model, project, project_dir, directory).build(services)
+          images: dict[str, str]) -> Copy:
+    """Write the copy into the run's directory, with the files it reads:
+    the services `images` names, each on the image it gives. Raises Ended
+    for what a separate copy cannot have."""
+    return _Builder(model, project, project_dir, directory).build(images)
 
 
 class _Builder:
@@ -115,12 +137,14 @@ class _Builder:
         self.budget = COPY_LIMIT
         self.written_dirs: set[str] = set()
 
-    def build(self, names: list[str]) -> Copy:
+    def build(self, images: dict[str, str]) -> Copy:
+        names = list(images)
         all_services = self.model["services"]
         self.written_dirs = {
             m["source"] for svc in all_services.values() for m in svc.get("volumes") or []
             if m["type"] == "bind" and not m.get("read_only")}
-        services = {name: self._service(name, all_services[name]) for name in names}
+        services = {name: {**self._service(name, all_services[name]), "image": image}
+                    for name, image in images.items()}
         model: dict[str, Any] = {"name": self.copy.project, "services": services}
         for section, items in (("networks", self.networks), ("volumes", self.volumes),
                                ("configs", self._files("configs")),

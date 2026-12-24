@@ -14,15 +14,16 @@ import pytest
 
 from boxmunge.commands.smoke_result import SmokeResult, cannot_run
 from boxmunge.docker_run import DockerError
-from boxmunge.fileutil import project_lock
+from boxmunge.fileutil import LockError, project_lock
 from boxmunge.recovery import (
-    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, budget, cleanup, evidence, run, select,
+    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, budget, cleanup, evidence, isolate,
+    run, select,
 )
 from boxmunge.restore_safety import RestoreError
 from boxmunge.staging_isolation import StagingIsolationError
 from boxmunge.system_container import SystemContainerError
 from boxmunge.termination import Terminated
-from tests.recovery_helpers import NOW, World, fails, model, world  # noqa: F401
+from tests.recovery_helpers import IMAGES, NOW, World, fails, model, world  # noqa: F401
 
 
 def ends(world: World, outcome: str, cause: str | None, project: str = "shop") -> dict:  # noqa: F811
@@ -35,7 +36,7 @@ def ends(world: World, outcome: str, cause: str | None, project: str = "shop") -
 def test_a_pass_restores_the_remote_copy_and_runs_the_checks(world: World) -> None:  # noqa: F811
     name = world.add()
     last = ends(world, PASSED, None)
-    steps = [e for e in world.events if e != "docker"]
+    steps = [e for e in world.events if e not in ("docker", "image")]
     assert steps == ["lsjson", "cat", "cat", "create", "start db", "ready",
                      "restore shop-rehearsal db load", "recreate", "smoke", "look"]
     assert last["snapshot"]["name"] == name and len(last["snapshot"]["sha256"]) == 64
@@ -215,6 +216,30 @@ def test_a_copy_that_does_not_start_could_not_run(world: World, error, cause) ->
     world.add()
     world.on["create"] = fails(DockerError(error))
     ends(world, COULD_NOT_RUN, cause)
+
+
+def test_the_copy_runs_the_images_production_had_when_it_was_made(world: World, monkeypatch) -> None:  # noqa: F811
+    world.add()
+    asked_under_lock = []
+
+    def held() -> None:
+        with pytest.raises(LockError), project_lock("shop", world.paths):
+            pass
+        asked_under_lock.append(True)
+    world.on["image"] = held
+    written = []
+    build = isolate.build
+    monkeypatch.setattr(isolate, "build", lambda *a: written.append(build(*a)) or written[-1])
+    last = ends(world, PASSED, None)
+    assert last["images"] == IMAGES and asked_under_lock == [True, True]
+    assert {n: s["image"] for n, s in written[0].model["services"].items()} == IMAGES
+
+
+def test_an_image_that_is_gone_could_not_run(world: World) -> None:  # noqa: F811
+    world.add()
+    del world.images["db"]
+    assert "postgres:16-alpine" in ends(world, COULD_NOT_RUN, "image")["reason"]
+    assert "create" not in world.events
 
 
 def test_a_smoke_test_that_never_started_could_not_run(world: World) -> None:  # noqa: F811
@@ -406,7 +431,11 @@ def test_a_crash_is_recorded_and_still_a_crash(world: World) -> None:  # noqa: F
 
 def test_a_failed_clean_up_keeps_the_result_and_the_directory(world: World) -> None:  # noqa: F811
     world.add()
-    world.on["docker"] = fails(DockerError("daemon gone"))
+
+    def gone() -> None:
+        if "look" in world.events:   # after the last check of the first run
+            raise DockerError("daemon gone")
+    world.on["docker"] = gone
     assert world.run()["last"]["outcome"] == PASSED
     assert len(list(world.paths.rehearsal_runs.glob("*/*"))) == 1
     # Until it can be cleared no other copy is made.
