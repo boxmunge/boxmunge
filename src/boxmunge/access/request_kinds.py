@@ -142,8 +142,10 @@ def refusal(view: AccessView, request: Request, now: datetime) -> str | None:
     return unfit(view, params, request.principal, now)
 
 
-def unfit(view: AccessView, params: Mapping[str, Any], principal: str, now: datetime) -> str | None:
-    """Why the change itself does not fit the access file, or None."""
+def unfit(view: AccessView, params: Mapping[str, Any], principal: str, now: datetime, *,
+          reinstate: bool = False) -> str | None:
+    """Why the change itself does not fit the access file, or None. With *reinstate*, a
+    key that was revoked fits."""
     row = view.access.projects.get(params["project"])
     if row is None or view.revocation(row.id):
         return f"There is no project {params['project']} on this box."
@@ -151,7 +153,7 @@ def unfit(view: AccessView, params: Mapping[str, Any], principal: str, now: date
         key = public_key(params["public_key"])
         if held := view.credential_for_key(key.fingerprint):
             return f"This key is already enrolled, as {held}."
-        if ended := view.newest_for_key(key.fingerprint, key.line):
+        if not reinstate and (ended := view.newest_for_key(key.fingerprint, key.line)):
             return (f"This key was revoked at {ended.revoked_at}: {line(ended.reason)}. Only the owner can bring it "
                     "back, with: access add --reinstate")
     elif params["change"] == "project":

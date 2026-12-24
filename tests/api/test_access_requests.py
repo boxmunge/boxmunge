@@ -238,6 +238,18 @@ def test_a_revoked_key_comes_back_only_with_reinstate(box):
         granting.issue(box, owner(box), key_values(8), reinstate=True)
 
 
+def test_reinstate_never_gives_one_key_a_second_credential(box):
+    ids = granting.issue(box, owner(box), key_values(), reinstate=False)
+    granting.revoke(box, owner(box), ids["credential"], "lost")
+    new = granting.issue(box, owner(box), key_values(), reinstate=True)["credential"]
+    live = granting.issue(box, owner(box), key_values(8), reinstate=False)["credential"]
+    before = box.access_file.read_bytes()
+    for n, held in ((7, new), (8, live)):                  # brought back already, and never revoked
+        with pytest.raises(AccessFileError, match=f"already enrolled, as {held}"):
+            granting.issue(box, owner(box), key_values(n), reinstate=True)
+    assert box.access_file.read_bytes() == before
+
+
 def test_a_key_that_ended_after_it_was_looked_up_changes_nothing(box):
     held = owner(box)
     from boxmunge.access import authority

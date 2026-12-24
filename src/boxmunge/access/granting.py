@@ -86,9 +86,8 @@ def issue(paths, actor: Actor, values: dict[str, Any], *, reinstate: bool) -> di
 
     def mutate(work) -> None:
         still_valid(work.view, actor, work.now)
-        if not reinstate or params["project"] not in work.access.projects:
-            if why := request_kinds.unfit(work.view, params, actor.principal, work.now):
-                raise AccessFileError(why)
+        if why := request_kinds.unfit(work.view, params, actor.principal, work.now, reinstate=reinstate):
+            raise AccessFileError(why)
         made.append(request_kinds.enrol_key(
             work, work.access.projects[params["project"]].id, params, receipt=None,
             origin="access add --reinstate" if reinstate else "access add", reinstate=reinstate))
