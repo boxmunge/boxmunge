@@ -24,6 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from boxmunge import release_pin
 from boxmunge.commands.deploy import deploy_eligible
 from boxmunge.deploy_meta import owner
 from boxmunge.commands.deploy_tree import TreeDeploy, deploy_tree_locked
@@ -90,6 +91,8 @@ def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
     pulled. The bases the stage pinned are its own either way (the slot's
     record); only a base it left unpinned is built in the stage's pull
     mode (_deploy)."""
+    if not release_pin.holds(paths, project, "promote"):
+        return 1
     found = _eligibility(project, paths, dry_run)
     if isinstance(found, int):
         return found
@@ -439,7 +442,8 @@ def cmd_promote(args: list[str]) -> None:
                         options={REASON_OPTION}, min_positional=1, max_positional=1)
     project = require_project_name("promote", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
-    with (owner(), dns_pending(parsed.has(DNS_PENDING)),
+    with (release_pin.from_environment("promote", project),
+          owner(), dns_pending(parsed.has(DNS_PENDING)),
           regression_override(paths, project, override_reason("promote", parsed))):
         sys.exit(run_promote(project, paths, dry_run=parsed.has("--dry-run"),
                              pull=not parsed.has("--no-pull")))

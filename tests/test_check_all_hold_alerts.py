@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The hold alerts read root's records (upgrade-root), so only root's tick runs them."""
+"""The hold alerts read root's records (upgrade-root), so only root's tick runs
+them; so too the self-test's tidy-up and its time-limit alert."""
 from __future__ import annotations
 
 import pytest
@@ -9,7 +10,7 @@ from boxmunge.commands.health_cmd import HealthCheck
 
 
 @pytest.mark.parametrize("root", [True, False])
-def test_hold_alerts_run_only_in_root_s_tick(paths, monkeypatch, root):
+def test_root_s_own_steps_run_only_in_its_tick(paths, monkeypatch, root):
     calls = []
     monkeypatch.setattr(check_all, "running_as_root", lambda: root)
     monkeypatch.setattr(check_all, "_host_config_usable", lambda paths: True)
@@ -20,10 +21,13 @@ def test_hold_alerts_run_only_in_root_s_tick(paths, monkeypatch, root):
     monkeypatch.setattr("boxmunge.health_checks.retention_holds.alert_retention_holds",
                         lambda paths: calls.append("holds"))
     monkeypatch.setattr("boxmunge.backup_adopt.retry_pending", lambda paths: None)
+    for step in ("tick", "alert_time_limit"):
+        monkeypatch.setattr(f"boxmunge.self_test_schedule.{step}",
+                            lambda paths, step=step: calls.append(step))
     for heal in ("worker_heal", "app_admin_heal", "caddy_ingress_heal", "gate_socket_heal"):
         monkeypatch.setattr(f"boxmunge.{heal}.heal", lambda paths: None)
     monkeypatch.setattr("boxmunge.identity.idp_heal.heal", lambda paths: None)
     monkeypatch.setattr(check_all, "project_dir_names", lambda paths: [])
     paths.projects.mkdir(parents=True, exist_ok=True)
     assert check_all.run_check_all(paths, read_only=False) == 0
-    assert calls == (["holds"] if root else [])
+    assert calls == (["holds", "tick", "alert_time_limit"] if root else [])

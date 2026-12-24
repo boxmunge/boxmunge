@@ -9,7 +9,9 @@ Dispatch modes:
   --apply     migrate/regen/reload/restart/version-write, adopt the
               snapshots taken before signing, then start the timers (shim
               handles stash, health, rollback)
-  (default)   full five-step flow with stash, self-test, and health check
+  (default)   full five-step flow with stash, self-test, and health check,
+              when run directly. An upgrade through the shim (the deploy
+              shell's `upgrade`, auto-update) uses --apply: no self-test
 """
 
 import subprocess
@@ -20,6 +22,7 @@ from boxmunge.state import StateError
 from boxmunge.backup_adopt import adopt_at_upgrade
 from boxmunge.commands.health_cmd import run_health
 from boxmunge.commands.self_test_cmd import run_self_test
+from boxmunge.self_test_record import UPGRADE
 from boxmunge.commands.upgrade_report import check_upgrade
 from boxmunge.commands.upgrade_steps import (
     ManifestMigration,
@@ -367,7 +370,7 @@ def _run_full(
         pass   # said why: a signing problem never fails an upgrade
     else:
         print("\nRunning self-test...")
-        if run_self_test(paths) != 0:
+        if run_self_test(paths, trigger=UPGRADE) != 0:
             return _gate_failed(paths, UpgradeGateError("self-test failed"))
 
     print("\nRunning health check...")
@@ -440,7 +443,8 @@ Flags:
                     report; writes nothing. The shim's pre-flight check.
   --apply           Migrate/regen/reload/restart only. The shim calls this
                     after creating its own stash; do not use directly.
-  --skip-self-test  Skip the post-upgrade self-test step.
+  --skip-self-test  Skip the self-test, which only a direct run without
+                    --apply makes; an upgrade through the shim runs none.
   -h, --help        Show this message.
 """
 
