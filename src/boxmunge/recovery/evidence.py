@@ -3,9 +3,11 @@
 (state/recovery/<project>.json).
 
 `last` is the latest attempt, whatever it came to. Only a run of the newest
-off-site snapshot moves the other two, as an older one says nothing of the
-newest: `last_pass` moves on a pass and keeps what it covered; `failure`
-stands from a failed or missing result until the next pass. Written only by
+off-site snapshot, or one that ended before a snapshot was chosen, moves the
+rest, as an older one says nothing of the newest: `last_pass` moves on a pass
+and keeps what it covered; `failure` stands from a failed or missing result
+until the next pass; `tried_at` is the project's last turn; `not_run` counts
+the results in a row that showed nothing. Written only by
 the holder of the run lock. A record that is damaged raises StateError: it
 never reads as "never rehearsed". It holds up its own project alone: what
 goes over all projects passes it by, and `health` names it.
@@ -89,6 +91,11 @@ def put_back(paths: BoxPaths, project: str, record: dict[str, Any]) -> None:
         unlink_nofollow(path, missing_ok=True)
 
 
+def older(result: dict[str, Any]) -> bool:
+    """Whether the run took a snapshot that is not the newest off-site."""
+    return "snapshot" in result and not result["snapshot"]["newest"]
+
+
 def finish(paths: BoxPaths, project: str, result: dict[str, Any]) -> dict[str, Any]:
     """Record a run's result, and return the whole record."""
     record = load(paths, project)
@@ -96,14 +103,15 @@ def finish(paths: BoxPaths, project: str, result: dict[str, Any]) -> dict[str, A
     outcome = result["outcome"]
     result = {**result, "at": now().isoformat(), "reason": line(result["reason"], REASON_LIMIT)}
     record["last"] = result
+    if older(result):
+        write_state(paths.project_recovery_state(project), record)
+        return record
     if outcome != SKIPPED:
         record["tried_at"] = result["at"]   # whose turn is next goes by this
-    # Without a snapshot, the newest was looked for and not found.
-    of_newest = "snapshot" not in result or result["snapshot"]["newest"]
-    if outcome == PASSED and of_newest:
+    if outcome == PASSED:
         record["last_pass"] = {k: result[k] for k in ("at", "snapshot", "coverage")}
         record.pop("failure", None)
-    elif outcome in (FAILED, MISSING) and of_newest:
+    elif outcome in (FAILED, MISSING):
         known = record.get("failure") or {"at": result["at"], "alerted": False}
         record["failure"] = {**known, **{k: result[k] for k in ("outcome", "cause", "reason")}}
     if outcome in (COULD_NOT_RUN, DEFERRED):

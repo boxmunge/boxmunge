@@ -245,6 +245,51 @@ def test_a_failure_of_an_older_snapshot_is_only_its_own_result(
     assert world.run(snapshot=old)["failure"] == failure      # and one that stands is not reworded
 
 
+@pytest.mark.parametrize("outcome", [PASSED, FAILED, COULD_NOT_RUN])
+def test_a_run_of_an_older_snapshot_is_not_the_projects_turn(
+        world: World, monkeypatch, outcome) -> None:  # noqa: F811
+    clock = [evidence.now()]
+    monkeypatch.setattr(evidence, "now", lambda: clock[0])
+    old = world.add("blog", at=clock[0] - timedelta(days=2))
+    world.back_up("blog", clock[0] - timedelta(hours=5))
+    world.add("shop")
+    world.run("blog")                                         # a pass,
+    world.smoke = BAD
+    world.run("blog")                                         # a failure that stands,
+    image = world.images["web"]
+    world.images["web"] = None
+    for _ in range(2):                                        # and two that showed nothing
+        world.run("blog")
+    clock[0] += timedelta(days=1)
+    world.run("shop")
+    before = evidence.load(world.paths, "blog")
+    assert before["not_run"] == 2 and before["failure"] and before["last_pass"]
+    clock[0] += timedelta(days=1)
+    if outcome != COULD_NOT_RUN:
+        world.images["web"] = image
+    world.smoke = OK if outcome == PASSED else BAD
+    after = world.run("blog", snapshot=old)
+    assert after["last"]["outcome"] == outcome and after["last"]["snapshot"]["name"] == old
+    assert {**after, "last": None} == {**before, "last": None}
+    world.images["web"], world.smoke = image, OK
+    clock[0] += timedelta(days=1)
+    record = scheduled(world)
+    assert record["last_pass"]["at"] == clock[0].isoformat()
+    assert world.last("blog")["at"] == clock[0].isoformat(), "it was next in line"
+
+
+def test_the_row_gives_no_older_snapshots_result_as_the_reason(world: World) -> None:  # noqa: F811
+    old = world.add(at=evidence.now() - timedelta(days=2))
+    world.back_up("shop", evidence.now() - timedelta(hours=5))
+    world.memory(1)
+    world.run()
+    world.run()
+    assert "2 times in a row: " in row(world).detail
+    world.memory(8 * 1024 ** 2)
+    assert world.run(snapshot=old)["last"]["outcome"] == PASSED
+    assert row(world).status == "warn" and row(world).detail.endswith("2 times in a row")
+
+
 @pytest.mark.parametrize("runs", [0, 1])
 def test_a_snapshot_name_that_is_not_there_is_refused(world: World, cli, runs) -> None:  # noqa: F811
     world.add()

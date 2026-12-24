@@ -74,8 +74,10 @@ def _projects(paths: BoxPaths, now: datetime, only: tuple[str, ...] | None,
             problems.append(f"{project}: {f['reason']} ({f['at'][:10]}; {good or 'no pass yet'}); "
                             f"run `boxmunge rehearse {project}` to try again")
         elif record.get("not_run", 0) >= REPEATED:
+            # An older snapshot's result is not one of them, and gives no reason for them.
+            why = "" if evidence.older(record["last"]) else f": {record['last']['reason']}"
             problems.append(f"{project}: could not be rehearsed {record['not_run']} times in a "
-                            f"row: {record['last']['reason']}")
+                            f"row{why}")
         elif limit is not None and _stale(record, now, limit):
             problems.append(f"{project}: no rehearsal has passed since {_since(record)[:10]}")
         elif good:
