@@ -27,6 +27,10 @@ from tests.access_helpers import AGENT, AGENT_GRANT, AGENT_KEY, make_document, m
 
 # Named by the presets, added by later 0.14.1 parcels.
 NEW_FORMS = {"rehearse"}
+# Commands no SSH session runs, the owner's included. FORMS has no row for them,
+# so a project key is refused by its default.
+ROOT_ONLY = {"auto-update", "bundle", "container-update", "hold", "install-txn", "project-forget", "retention",
+             "retention-apply", "stash", "unban", "upgrade-readiness"}
 SECRET = "s3cret-v4lue"
 
 
@@ -78,9 +82,9 @@ def audit(paths):
 @pytest.mark.guard
 def test_every_command_of_the_deploy_shell_is_classified():
     commands = {form.split()[0] for form in FORMS}
-    # The root-only commands run for no SSH session, listed here or not.
-    missing = ALLOWED_COMMANDS - commands
-    assert not missing, f"say whose each is, in access/command_scope.py FORMS: {sorted(missing)}"
+    unlisted = (ALLOWED_COMMANDS | OPERATOR_ONLY_COMMANDS) - commands
+    assert unlisted == ROOT_ONLY, "say whose each is, in access/command_scope.py FORMS"
+    assert not ROOT_ONLY & ALLOWED_COMMANDS
     assert commands <= ALLOWED_COMMANDS | OPERATOR_ONLY_COMMANDS, "a form names no command"
 
 

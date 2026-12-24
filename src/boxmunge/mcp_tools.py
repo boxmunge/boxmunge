@@ -137,13 +137,13 @@ def _tool_check(project: str, verbose: bool = True) -> dict:
 
 def _tool_backup(project: str) -> dict:
     from boxmunge.commands.backup_cmd import run_backup
-    from boxmunge.probation import clear_probation_if_active
+    from boxmunge.probation import end_probation_for_backup
     paths = _get_paths()
 
-    def operator_backup() -> int:
-        clear_probation_if_active(paths, "backup")
+    def requested_backup() -> int:
+        end_probation_for_backup(paths)
         return run_backup(project, paths)
-    return capture_tool_call(operator_backup)
+    return capture_tool_call(requested_backup)
 
 
 def _tool_restore(project: str, snapshot: str | None = None,

@@ -180,7 +180,7 @@ def test_cli_management_validates_against_its_box_registry(paths, monkeypatch, m
         return 0
     monkeypatch.setattr(target, core, run)
     if module == 'backup_cmd':
-        monkeypatch.setattr(target, 'clear_probation_if_active', lambda *args: None)
+        monkeypatch.setattr(target, 'end_probation_for_backup', lambda *args: None)
     with pytest.raises(SystemExit) as exc:
         getattr(target, command)(args)
     assert exc.value.code == 0

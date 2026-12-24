@@ -20,6 +20,7 @@ from boxmunge.access.session import AUTH_VARIABLE, SessionIdentity, resolve_sess
 from boxmunge.cmd_hint import DEPLOY_SHELL_ENV
 from boxmunge.fs_walk import running_as_root
 from boxmunge.log import log_error, log_file_only
+from boxmunge.release_pin import SESSION_VAR
 
 if TYPE_CHECKING:
     from boxmunge.api.principal import Principal
@@ -92,6 +93,17 @@ def is_deploy_session(environ: Mapping[str, str]) -> bool:
     """Whether someone's SSH session started this process: the deploy shell
     marked it, or sshd named its key. False only for the box's own timers."""
     return DEPLOY_SHELL_ENV in environ or AUTH_VARIABLE in environ
+
+
+def for_project_key() -> bool:
+    """Whether a project key asked for what this process is doing: the MCP
+    call's identity while one runs, else the mark the deploy shell gives every
+    process of a project key. No answer depends on a key being named, so root
+    and the box's own runs of a command are not a project key's."""
+    acting = _ACTING.get()
+    if acting is not None:
+        return not acting.is_owner
+    return SESSION_VAR in os.environ
 
 
 def key_project_refusal(paths: BoxPaths, form: str, project: str) -> str | None:

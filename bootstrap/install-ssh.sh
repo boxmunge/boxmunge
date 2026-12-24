@@ -59,7 +59,8 @@ if [ -n "${SSH_CONNECTION-}" ] && [ ! -e /opt/boxmunge/env-active/project.keys ]
     elif says_which_key; then
         echo "ERROR: this connection does not say which key opened it, as one from before the last upgrade cannot." \
              "Close it (ssh -O exit HOST for a shared one) and connect again. If you came here from another account" \
-             "with su, use this instead: sudo -iu deploy. If neither helps, /tmp may be full: free some space from" \
+             "with su, connect over SSH with a deploy key, or run the command as root: sudo boxmunge-server COMMAND." \
+             "If neither helps, /tmp may be full: free some space from" \
              "the supervisor account." >&2
         exit 1
     fi
