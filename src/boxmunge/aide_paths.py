@@ -85,6 +85,7 @@ INSTALLER_WRITES: tuple[str, ...] = (
 # here refuses the rebuild. Each has a reason; the guard test checks that none of
 # them matches INSTALLER_WRITES.
 NOT_REWRITTEN: dict[str, str] = {
+    "/etc/aide": "looked for only (aide.sh, at bootstrap)",
     "/etc/passwd": "read; accounts change by hand, not by an upgrade",
     "/etc/shadow": "watched, never written by name",
     "/etc/group": "read; accounts change by hand",

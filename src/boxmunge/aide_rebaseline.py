@@ -23,6 +23,11 @@ database), never to aide.conf's database_out: Debian's daily check
 database_new name that file; every other line, database_in and the
 @@x_include of aide.conf.d included, is kept. No reliance on -A/-B ordering.
 
+A fresh install has no old database to compare with. While its own mark
+(paths.aide_first_build, made by bootstrap/aide.sh only where nothing of AIDE was
+there) says so, the first database is built without a check. A database missing
+without that mark is a failure, never rebuilt.
+
 The record is upgrade-root/aide-rebaseline.json (root_record: root's alone).
 """
 from __future__ import annotations
@@ -182,6 +187,40 @@ def _differences(report: subprocess.CompletedProcess[str], root: Path, what: str
         return [], f"the AIDE {what} report could not be read ({e})"
 
 
+def first_build_due(paths: BoxPaths) -> bool:
+    """This box's install set AIDE up, and its first database is not built yet."""
+    return (root_record.dir_ok(paths, create=False, what="the mark of AIDE's first build")
+            and paths.aide_first_build.exists())
+
+
+def _first_build(paths: BoxPaths, db: Path, private_conf: str) -> tuple[str, str]:
+    """Build the first database and move it into place, then drop the mark: from
+    here on this box's database is compared before it is ever replaced."""
+    db_out = db.with_name(PRIVATE_NAME)
+    conf: Path | None = None
+    try:
+        db_out.unlink(missing_ok=True)
+        conf = _write_config(db.parent, private_conf)
+        init = _run("--init", config=conf)
+        if init.returncode != 0 or not db_out.is_file():
+            return _done(paths, "failed", f"aide --init failed (exit {init.returncode}): "
+                                          f"{(init.stderr or init.stdout).strip()[-300:]}")
+        db_out.chmod(0o600)
+        st = db.parent.stat()   # Debian's daily check runs as the directory's owner
+        os.chown(db_out, st.st_uid, st.st_gid)
+        os.replace(db_out, db)
+    except subprocess.TimeoutExpired:
+        return _done(paths, "failed", f"aide --init did not finish within {CHECK_TIMEOUT // 3600} hours")
+    except OSError as e:
+        return _done(paths, "failed", f"the new database could not be moved into place ({e})")
+    finally:
+        if conf is not None:
+            conf.unlink(missing_ok=True)
+        db_out.unlink(missing_ok=True)
+    paths.aide_first_build.unlink()
+    return _done(paths, "built", "AIDE's first database was built under boxmunge's rules")
+
+
 def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     """Do the check and, when it is safe, the rebuild. Returns (status, message);
     raises Skipped when AIDE is not there. The record is written for every
@@ -200,8 +239,12 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     if not db.is_file():
         if not db.parent.is_dir():
             raise Skipped(f"AIDE has no database directory {db.parent}")
+        if first_build_due(paths):
+            return _first_build(paths, db, private_conf)
         return _done(paths, "failed", f"AIDE's database {db} is missing, so its daily check has nothing to compare with; "
                                      "run aideinit to make one")
+    if first_build_due(paths):
+        paths.aide_first_build.unlink()   # there is a database after all, so it is checked like any other
     try:
         check = _run("--check")
     except subprocess.TimeoutExpired:
@@ -258,6 +301,16 @@ def _done(paths: BoxPaths, status: str, message: str, examples: list[str] | None
 def failed(paths: BoxPaths, message: str) -> tuple[str, str]:
     """Record that no verdict was reached, for health; returns what rebaseline would."""
     return _done(paths, "failed", message)
+
+
+def first_build_row(paths: BoxPaths, running: bool) -> tuple[str, str]:
+    """(status, detail) for the AIDE health row while the first database is due."""
+    if running:
+        return "ok", "AIDE installed; its first database is being built in the background"
+    doc = root_record.read_json(paths, paths.aide_rebaseline, "the AIDE rebaseline record")
+    why = doc.get("message") if doc.get("status") == "failed" else None
+    return "warn", (f"AIDE's first database was not built ({one_line(why, 500) if why else 'the build was cut off'}), "
+                    "so AIDE checks nothing yet. Build it with: sudo boxmunge-server _aide-rebaseline")
 
 
 def health_row(paths: BoxPaths) -> tuple[str, str] | None:

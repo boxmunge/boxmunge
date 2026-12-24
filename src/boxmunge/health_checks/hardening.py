@@ -155,6 +155,22 @@ def _aide_with_database(paths: BoxPaths | None) -> HealthCheck:
     return HealthCheck("aide", "ok", "AIDE installed with database")
 
 
+def _aide_first_build(paths: BoxPaths | None) -> HealthCheck | None:
+    """No database yet on a box whose install set AIDE up; None on any other."""
+    if paths is None:
+        return None
+    from boxmunge import aide_rebaseline, root_record
+    try:
+        if not aide_rebaseline.first_build_due(paths):
+            return None
+        # Loaded: running or about to (the unit goes once it ends; bootstrap/aide-dropin.sh).
+        unit = _run(["systemctl", "show", "--property=LoadState", "--value",
+                     "boxmunge-aide-rebaseline.service"], timeout=5)
+        return HealthCheck("aide", *aide_rebaseline.first_build_row(paths, unit.stdout.strip() == "loaded"))
+    except (root_record.RecordError, PermissionError) as e:
+        return HealthCheck("aide", "warn", f"the AIDE rebaseline record cannot be read: {e}")
+
+
 def check_aide_status(paths: BoxPaths | None = None) -> HealthCheck:
     """Check if AIDE is installed and the database exists.
 
@@ -172,6 +188,8 @@ def check_aide_status(paths: BoxPaths | None = None) -> HealthCheck:
         from pathlib import Path
 
         try:
+            if not Path("/var/lib/aide/aide.db").exists() and (first := _aide_first_build(paths)):
+                return first
             for db_path in [
                 Path("/var/lib/aide/aide.db"),
                 Path("/var/lib/aide/aide.db.new"),

@@ -74,7 +74,7 @@ def cmd_aide_rebaseline(args: list[str]) -> None:
     parse_args("_aide-rebaseline", args)
     if not running_as_root():
         print("ERROR: _aide-rebaseline reads and replaces AIDE's root-only database. "
-              "install.sh starts it as root; there is nothing to run by hand.", file=sys.stderr)
+              "install.sh starts it as root; run it by hand (with sudo) only when health says so.", file=sys.stderr)
         sys.exit(1)
     paths = BoxPaths()
     try:
@@ -87,7 +87,7 @@ def cmd_aide_rebaseline(args: list[str]) -> None:
         log_warning(COMPONENT, message, paths)
         print(f"WARNING: AIDE rebaseline: {message}", file=sys.stderr)
         sys.exit(1)
-    # Rebuilt, current or refused (recorded for health): done, so upgrades stop starting it.
+    # Built, rebuilt, current or refused (recorded for health): done, so upgrades stop starting it.
     atomic_write_bytes(paths.aide_rules_written, f"{GENERATION}\n".encode(), mode=0o600,
                        owner=(os.geteuid(), os.getegid()))
     if status == "refused":
