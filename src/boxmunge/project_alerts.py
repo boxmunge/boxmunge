@@ -16,6 +16,7 @@ from typing import Any
 
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.log import log_error, log_warning
+from boxmunge.name_clash import log_told
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.fs_nofollow import read_text_nofollow_or_none, unlink_nofollow
@@ -55,7 +56,7 @@ def alert_once(
     """Log `message` as a warning and alert, unless this key was alerted."""
     if _already_alerted(paths, project, kind, key):
         return
-    log_warning(component, message, paths, project=project)
+    log_told(log_warning, component, [message], paths, project)
     if not notify(paths, title, message, component=component, project=project,
                   priority=priority):
         return

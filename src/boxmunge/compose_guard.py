@@ -47,6 +47,7 @@ from boxmunge.git_target import GitTarget, recorded_target
 from boxmunge.image_pins import pinned_image_problem
 from boxmunge.intake import IntakeError, validate_release_tree
 from boxmunge.log import log_error
+from boxmunge.name_clash import ToldError, general, log_told, reworded
 from boxmunge.notify import notify
 from boxmunge.overlay_users import stale_containers_problem, stale_overlay_problem
 from boxmunge.paths import RESERVED_PROJECT_NAMES
@@ -69,7 +70,7 @@ class ComposeRefused(DockerError):
     """A start refused because the project's files or mounts fail a check."""
 
 
-class _Unstartable(Exception):
+class _Unstartable(ToldError):
     """The release as installed may not start: a name it would put on the
     shared proxy network, or (a `strict` start) anything an installed
     release is only alerted for."""
@@ -77,9 +78,10 @@ class _Unstartable(Exception):
 
 def _refused(paths: BoxPaths, project_name: str, component: str, reason: str,
              *, tampering: bool = True) -> ComposeRefused:
-    message = (f"Refused to start {project_name}: {reason.rstrip('.')}. Nothing was started "
-               f"or recreated; its running containers were left as they are.")
-    log_error(component, message, paths, project=project_name)
+    message = reworded(lambda word: (
+        f"Refused to start {project_name}: {word(reason).rstrip('.')}. Nothing was started "
+        f"or recreated; its running containers were left as they are."))
+    log_told(log_error, component, [message], paths, project_name)
     now = datetime.now(timezone.utc)
     if not start_alerts.alerted_recently(paths, project_name, reason, now):
         hint = (" If you did not make this change, a container may have tampered with "
@@ -89,7 +91,9 @@ def _refused(paths: BoxPaths, project_name: str, component: str, reason: str,
         if notify(paths, f"{project_name}: start refused", message + hint,
                   component=component, project=project_name, priority=1):
             start_alerts.record_or_warn(paths, project_name, reason, now, component)
-    return ComposeRefused(message)
+    # Its callers print it and log it for the project; the log names the other
+    # project to the owner.
+    return ComposeRefused(general(message))
 
 
 def _start_refusal(paths: BoxPaths, project_name: str, component: str, error: Exception,
@@ -98,9 +102,10 @@ def _start_refusal(paths: BoxPaths, project_name: str, component: str, error: Ex
     is fixed in compose.yml and redeployed; anything else may be a change to
     the project's files since the deploy."""
     if isinstance(error, _Unstartable) or (isinstance(error, IntakeError) and error.standing):
-        return _refused(paths, project_name, component,
-                        f"{error} Fix compose.yml, then {redo}", tampering=False)
-    return _refused(paths, project_name, component, str(error))
+        reason = reworded(lambda word: f"{word(error.problem)} Fix compose.yml, then {redo}")
+        return _refused(paths, project_name, component, reason, tampering=False)
+    return _refused(paths, project_name, component,
+                    error.problem if isinstance(error, IntakeError) else str(error))
 
 
 def _refuse_if_install_open(paths: BoxPaths, project_name: str, component: str,
