@@ -304,8 +304,10 @@ os.execv(shell, [shell, shim, *args])
 # caller, holding no lock. The file is unlinked as soon as both ends have it
 # open, so nothing is left behind. The run has a session of its own, and a
 # hang-up (a dropped ssh session) is ignored: it never stops an upgrade
-# part-way. The relay passes SIGINT and SIGTERM on to the run and exits with
-# its status.
+# part-way. BM_CALLER_TTY names the relay's stderr when that is a terminal, so
+# the run can tell whether a person is reading (access/keys_install_alert.py);
+# it stops opening once the terminal is gone. The relay passes SIGINT and SIGTERM
+# on to the run and exits with its status.
 detach_from_caller() {
     refuse_symlink "$UPGRADE_ROOT_DIR"
     [[ -d "$UPGRADE_ROOT_DIR" ]] || mkdir -m 0700 "$UPGRADE_ROOT_DIR"
@@ -316,6 +318,9 @@ fd, path = tempfile.mkstemp(dir=directory, prefix=".caller-output.")
 reader = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
 os.unlink(path)
 signal.signal(signal.SIGHUP, signal.SIG_IGN)  # the run inherits it, too
+os.environ.pop("BM_CALLER_TTY", None)
+if os.isatty(2):
+    os.environ["BM_CALLER_TTY"] = f"/proc/{os.getpid()}/fd/2"
 run = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=fd, stderr=fd,
                        start_new_session=True)
 os.close(fd)
