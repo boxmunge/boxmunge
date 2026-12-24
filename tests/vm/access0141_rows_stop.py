@@ -18,8 +18,8 @@ def option_line() -> str:
 
 
 def put_line(line: str, file: str = AUTHORIZED) -> None:
-    box.push(f"{line}\n".encode(), "/root/vm-line")
-    box.root(f"cat /root/vm-line >> {file}; chown deploy:deploy {file}; chmod 600 {file}")
+    box.push(f"{line}\n".encode(), "/opt/boxmunge/vm-test/line")
+    box.root(f"cat /opt/boxmunge/vm-test/line >> {file}; chown deploy:deploy {file}; chmod 600 {file}")
 
 
 def stops(r, since: int) -> list[dict]:
@@ -62,8 +62,8 @@ def fixed(r):
     r.deploy(f"upgrade --clear-blocklist {inside.NEW}")
     inside.wrap_tools()  # the stopped install put the released cosign back
     # The deploy shell's upgrade asks boxmunge.dev; here it must ask the VM's own service.
-    box.push(f"BOXMUNGE_VERSION_CHECK_URL={inside.VERSION_URL}\n".encode(), "/root/vm-sudo-env")
-    box.push(b"Defaults env_file=/root/vm-sudo-env\n", "/etc/sudoers.d/vm-row")
+    box.push(f"BOXMUNGE_VERSION_CHECK_URL={inside.VERSION_URL}\n".encode(), "/opt/boxmunge/vm-test/sudo-env")
+    box.push(b"Defaults env_file=/opt/boxmunge/vm-test/sudo-env\n", "/etc/sudoers.d/vm-row")
     try:
         r.deploy("upgrade", timeout=3000, say="Access: 2 owner keys")
     finally:
@@ -85,7 +85,7 @@ def terminal(r):
 @row("K.4", "a second key file with content, and /etc/boxmunge closed to deploy, each stop it by name",
      base="after K.3", source="p2 rows 6, 11")
 def others(r):
-    box.root(f"cp /root/vm-owner-keys {AUTHORIZED} 2>/dev/null || sed -i '/^from=/d' {AUTHORIZED}")
+    box.root(f"cp /opt/boxmunge/vm-test/owner-keys {AUTHORIZED} 2>/dev/null || sed -i '/^from=/d' {AUTHORIZED}")
     put_line(box.public("owner2"), "~deploy/.ssh/authorized_keys2")
     steps.settled(r)
     # A health tick holds the upgrade lock for a moment; the rows here are about the keys.
@@ -94,7 +94,7 @@ def others(r):
     inside.wrap_tools()
     r.root(attempt, expect=(1, 2), timeout=3000, say="authorized_keys2")
     still_old(r)
-    box.root("rm ~deploy/.ssh/authorized_keys2; mkdir -p /etc/boxmunge; stat -c '%a' /etc/boxmunge > /root/vm-mode; "
+    box.root("rm ~deploy/.ssh/authorized_keys2; mkdir -p /etc/boxmunge; stat -c '%a' /etc/boxmunge > /opt/boxmunge/vm-test/mode; "
              "chmod 700 /etc/boxmunge")
     try:
         steps.settled(r)
@@ -102,7 +102,7 @@ def others(r):
         r.root(attempt, expect=(1, 2), timeout=3000, say=("/etc/boxmunge", "chmod"))
         still_old(r, begun=True)
     finally:
-        box.root("chmod $(cat /root/vm-mode) /etc/boxmunge")
+        box.root("chmod $(cat /opt/boxmunge/vm-test/mode) /etc/boxmunge")
 
 
 @row("K.5", "the installer killed between writing the key files and sshd's reload: the owner signs in; the next try finishes",
@@ -134,13 +134,13 @@ def killed(r):
 def forced_render(r):
     steps.refuse_keys(r)
     try:
-        r.root(f"rm -rf /root/vm-again; mkdir /root/vm-again; cd /root/vm-again; "
-               f"tar xzf /root/vm-release/{inside.NEW}/boxmunge-{inside.NEW}.tar.gz; bash boxmunge/install.sh </dev/null",
+        r.root(f"rm -rf /opt/boxmunge/vm-test/again; mkdir /opt/boxmunge/vm-test/again; cd /opt/boxmunge/vm-test/again; "
+               f"tar xzf /opt/boxmunge/vm-test/release/{inside.NEW}/boxmunge-{inside.NEW}.tar.gz; bash boxmunge/install.sh </dev/null",
                expect=tuple(range(1, 126)), timeout=3000)
         r.deploy("status", say="alpha")
     finally:
         steps.accept_keys()
-    r.root("cd /root/vm-again && bash boxmunge/install.sh </dev/null", timeout=3000)
+    r.root("cd /opt/boxmunge/vm-test/again && bash boxmunge/install.sh </dev/null", timeout=3000)
     r.deploy("status", say="alpha")
 
 

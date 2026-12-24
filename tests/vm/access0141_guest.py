@@ -17,21 +17,24 @@ import access0141_box as box
 
 OLD, BASE, NEW = "0.13.2", "0.14.0", "0.14.1"
 NEXT = "0.14.2"  # the source of NEW under a later number: what NEW itself upgrades to
+# The test's own files: below boxmunge's root, where AIDE does not look, so that writing one is
+# never a change that makes the rebuild of AIDE's database refuse.
+SCRATCH = "/opt/boxmunge/vm-test"
 SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
 VERSION_PORT, ALERT_PORT, STORE_PORT = 47188, 47189, 47187
 VERSION_URL = f"http://127.0.0.1:{VERSION_PORT}"
-ALERTS = "/root/vm-alerts.jsonl"
+ALERTS = "/opt/boxmunge/vm-test/alerts.jsonl"
 RELEASE_URL = "https://github.com/boxmunge/boxmunge/releases"
 AUTH = f"auth.{box.DOMAIN}"
 PLUGIN, PLUGIN_HOST = "ops", f"ops.{box.DOMAIN}"
 
-# Local releases come from /root/vm-release/<version>; every other URL goes out.
+# Local releases come from /opt/boxmunge/vm-test/release/<version>; every other URL goes out.
 # With --write-out the caller reads the status from stdout.
 CURL = f"""#!/bin/sh
 for a; do last=$a; done
 case "$last" in
 {RELEASE_URL}/download/v*/*)
-    rest=${{last#{RELEASE_URL}/download/v}}; dir=/root/vm-release/${{rest%%/*}}
+    rest=${{last#{RELEASE_URL}/download/v}}; dir=/opt/boxmunge/vm-test/release/${{rest%%/*}}
     if [ -d "$dir" ]; then
         prev=; out=; code=
         for a; do [ "$prev" = -o ] && out=$a; [ "$a" = --write-out ] && code=1; prev=$a; done
@@ -47,14 +50,14 @@ exec /usr/bin/curl "$@"
 COSIGN = """#!/bin/sh
 if [ "$1" = verify-blob ]; then
     for a; do last=$a; done
-    for sums in /root/vm-release/*/SHA256SUMS; do cmp -s "$last" "$sums" && exit 0; done
+    for sums in /opt/boxmunge/vm-test/release/*/SHA256SUMS; do cmp -s "$last" "$sums" && exit 0; done
 fi
-exec /usr/local/lib/vm-staging/cosign "$@"
+exec /opt/boxmunge/vm-test/staging/cosign "$@"
 """
 VERSION_SERVICE = f"""import http.server, pathlib
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = pathlib.Path('/root/vm-offer.json').read_bytes()
+        body = pathlib.Path('/opt/boxmunge/vm-test/offer.json').read_bytes()
         self.send_response(200); self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
@@ -66,7 +69,7 @@ RECEIVER = f"""import http.server, json, pathlib
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
-        down = pathlib.Path('/root/vm-receiver-down').exists()
+        down = pathlib.Path('/opt/boxmunge/vm-test/receiver-down').exists()
         if not down:
             with open('{ALERTS}', 'a') as out:
                 out.write(json.dumps(json.loads(body)) + chr(10))
@@ -82,31 +85,38 @@ def offer(version: str | None) -> None:
     if version:
         answer["breakfix"] = answer["latest"] = {
             "version": version, "url": f"{RELEASE_URL}/tag/v{version}", "class": "breakfix"}
-    box.push(json.dumps(answer).encode(), "/root/vm-offer.json")
+    box.push(json.dumps(answer).encode(), "/opt/boxmunge/vm-test/offer.json")
 
 
 def _unit(name: str, script: str, body: str) -> None:
-    box.push(body.encode(), f"/usr/local/lib/vm-staging/{script}")
+    box.push(body.encode(), f"/opt/boxmunge/vm-test/staging/{script}")
     box.push((f"[Unit]\nAfter=network-online.target\nWants=network-online.target\n[Service]\n"
-              f"ExecStart=/usr/bin/python3 -I /usr/local/lib/vm-staging/{script}\nRestart=always\nRestartSec=2\n"
+              f"ExecStart=/usr/bin/python3 -I /opt/boxmunge/vm-test/staging/{script}\nRestart=always\nRestartSec=2\n"
               "[Install]\nWantedBy=multi-user.target\n").encode(), f"/etc/systemd/system/{name}.service")
 
 
-def upload_release(version: str, *, port: int = box.SSH) -> None:
+def upload_release(version: str, *, port: int = box.SSH, place: str = f"{SCRATCH}/release") -> None:
     for path in sorted((box.CACHE / "rel" / version).iterdir()):
-        box.push(path, f"/root/vm-release/{version}/{path.name}", port=port)
+        box.push(path, f"{place}/{version}/{path.name}", port=port)
 
 
 def wrap_tools() -> None:
     """The curl and cosign wrappers; run again after an install put cosign back."""
-    box.push(CURL.encode(), "/usr/local/bin/curl", mode="0755")
     box.root("""set -e
-mkdir -p /usr/local/lib/vm-staging
+mkdir -p /opt/boxmunge/vm-test/staging
 if [ -x /usr/local/bin/cosign ] && ! head -c 9 /usr/local/bin/cosign | grep -q '#!/bin/sh'; then
-    mv /usr/local/bin/cosign /usr/local/lib/vm-staging/cosign
+    mv /usr/local/bin/cosign /opt/boxmunge/vm-test/staging/cosign
 fi
-test -x /usr/local/lib/vm-staging/cosign""")
-    box.push(COSIGN.encode(), "/usr/local/bin/cosign", mode="0755")
+test -x /opt/boxmunge/vm-test/staging/cosign""")
+    # Only what differs is written: AIDE would report a file written again.
+    for name, body in (("curl", CURL), ("cosign", COSIGN)):
+        box.push(body.encode(), f"{SCRATCH}/staging/{name}.wrapper", mode="0755")
+        box.root(f"cmp -s {SCRATCH}/staging/{name}.wrapper /usr/local/bin/{name} || "
+                 f"install -m 0755 {SCRATCH}/staging/{name}.wrapper /usr/local/bin/{name}")
+
+
+def version_service_file() -> None:
+    box.push(VERSION_SERVICE.encode(), f"{SCRATCH}/staging/version_service.py")
 
 
 def install_services() -> None:
@@ -161,15 +171,15 @@ IMAGE_USER = {"user": "image", "reason": "the image's entrypoint starts as root 
 
 
 def project_files(project: str, version: str = "v1", *, manifest: dict | None = None, web: dict | None = None,
-                  files: dict[str, str] | None = None, smoke: str | None = None) -> dict[str, str]:
-    """A busybox site with a writable directory and a postgres behind it."""
+                  files: dict[str, str] | None = None, smoke: str | None = None, db: dict | None = None) -> dict[str, str]:
+    """A busybox site with a writable directory and a postgres behind it; `db` adds to its service."""
     service = {"build": ".", "restart": "unless-stopped", "command": ["sh", "/start.sh"],
                "volumes": ["./data/uploads:/uploads"], **(web or {})}
     compose = {"services": {
         "web": service,
         "db": {"image": "postgres:16-alpine", "restart": "unless-stopped", "read_only": False,
                "environment": {"POSTGRES_PASSWORD": "vm", "POSTGRES_DB": "vm"},
-               "tmpfs": ["/var/run/postgresql", "/tmp"], "volumes": ["pgdata:/var/lib/postgresql/data"]}},
+               "tmpfs": ["/var/run/postgresql", "/tmp"], "volumes": ["pgdata:/var/lib/postgresql/data"], **(db or {})}},
         "volumes": {"pgdata": {}}}
     doc = {"schema_version": 3, "id": IDS[project], "project": project, "source": "bundle",
            "hosts": [f"{project}.{box.DOMAIN}"],

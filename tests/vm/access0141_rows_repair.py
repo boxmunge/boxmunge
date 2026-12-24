@@ -160,14 +160,14 @@ def one(r):
      source="self-test step 6")
 def restore_fails(r):
     path, before = "/opt/boxmunge/canary/manifest.yml", len(steps.alerts())
-    box.root(f"cp -p {path} /root/vm-canary; grep -q restore_command {path}; "
+    box.root(f"cp -p {path} /opt/boxmunge/vm-test/canary; grep -q restore_command {path}; "
              f"sed -i 's/^\\( *restore_command:\\).*/\\1 \"false\"/' {path}")
     try:
         scheduled(r, expect=None)
         r.check(any("Self-test failed: backup or restore" in t for t in titles(r, before)), "the alert names the step")
         r.deploy("health", expect=1, say="self-test")
     finally:
-        box.root(f"cp -p /root/vm-canary {path}")
+        box.root(f"cp -p /opt/boxmunge/vm-test/canary {path}")
     before = len(steps.alerts())
     r.deploy("self-test", timeout=1800, say="ALL PASSED")
     r.check(len([t for t in titles(r, before) if "passes again" in t]) == 1, "one notice that it passes again")
@@ -222,11 +222,11 @@ def limits(r):
 def channel_down(r):
     drop, before = "/run/systemd/system/boxmunge-self-test.service.d/vm.conf", len(steps.alerts())
     box.push(b"[Service]\nTimeoutStartSec=30s\n", drop)
-    box.root("systemctl daemon-reload; touch /root/vm-receiver-down")
+    box.root("systemctl daemon-reload; touch /opt/boxmunge/vm-test/receiver-down")
     scheduled(r, expect=None, say="Result=timeout")
     steps.tick(r)
     r.check("scheduled" in record(r), "the run is kept until its alert is delivered")
-    box.root("rm /root/vm-receiver-down")
+    box.root("rm /opt/boxmunge/vm-test/receiver-down")
     steps.tick(r)
     steps.tick(r)
     r.check(len([t for t in titles(r, before) if "elf-test" in t]) == 1, "delivered once")
@@ -263,7 +263,8 @@ def port_held(r):
     r.deploy("self-test", timeout=1800, say="ALL PASSED")  # an earlier failure would make this one "still"
     before = len(steps.alerts())
     box.root("systemd-run --unit=vm-port --collect python3 -c \"import socket, time; s = socket.socket(); "
-             "s.bind(('127.0.0.1', 19876)); s.listen(); time.sleep(6000)\"")
+             "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); "
+             "s.bind(('127.0.0.1', 19876)); s.listen(); time.sleep(6000)\"; sleep 2; systemctl is-active vm-port")
     try:
         scheduled(r, expect=None)
         r.check(record(r)["not_run_count"] >= 1, "it is counted as not run")

@@ -8,6 +8,7 @@ import json
 import access0141_box as box
 import access0141_guest as inside
 import access0141_steps as steps
+from access0141_rows_aide import rebuilt
 
 row = box.row
 
@@ -33,7 +34,7 @@ def before(r):
     steps.record_decisions(r, "before")
     box.root(f"echo '{box.public('owner2')}' >> ~deploy/.ssh/authorized_keys")
     r.deploy("version", identity="owner2", say=inside.BASE)
-    r.root("cp ~deploy/.ssh/authorized_keys /root/vm-owner-keys; cat /root/vm-owner-keys; "
+    r.root("cp ~deploy/.ssh/authorized_keys /opt/boxmunge/vm-test/owner-keys; cat /opt/boxmunge/vm-test/owner-keys; "
            "ls -la /opt/boxmunge/config; cat /opt/boxmunge/config/plugins.yml")
     r.root("docker exec $(docker ps -qf name=ops | head -1) python /app/call.py POST /v1/actions/jobs.list "
            "'{\"params\":{}}'", say="200 ")
@@ -44,7 +45,7 @@ def before(r):
 @row("U.4", "deploy upgrades 0.14.0 to 0.14.1 over SSH and reads the one-line enrolment summary", base="s140",
      source="G1, p2 row 1")
 def upgrade(r):
-    box.root(f"mkdir -p /etc/systemd/system.conf.d; test -d /root/vm-release/{inside.NEW}")
+    box.root(f"test -d /opt/boxmunge/vm-test/release/{inside.NEW}")
     r.deploy(f"upgrade --target {inside.NEW}", timeout=3000,
              say=("Access: 2 owner keys", "2 projects enrolled; plugin access unchanged."))
     r.deploy("version", say=inside.NEW)
@@ -65,7 +66,7 @@ def sign_in(r):
            say=(steps.OWNER_KEYS, steps.PROJECT_KEYS.rsplit("/", 1)[1], "forcecommand", "exposeauthinfo yes"))
     r.root("sshd -T -C user=supervisor,host=localhost,addr=127.0.0.1 | grep -iE '^(authorizedkeysfile|forcecommand) '",
            not_say=steps.OWNER_KEYS)
-    r.root(f"cut -d' ' -f1-2 /root/vm-owner-keys; grep -v '^#' {steps.OWNER_KEYS}",
+    r.root(f"cut -d' ' -f1-2 /opt/boxmunge/vm-test/owner-keys; grep -v '^#' {steps.OWNER_KEYS}",
            say=box.public("owner").split()[1])
 
 
@@ -107,6 +108,7 @@ def health(r):
 
 @row("U.10", "AppArmor and AIDE say nothing about /etc/boxmunge", base="s141 in probation", source="p2 row 9")
 def quiet(r):
+    rebuilt(r)
     r.root("journalctl -k -b --no-pager | grep -i 'apparmor=\"DENIED\"' | grep -c boxmunge || true", say="0")
     out = r.root("systemctl list-units --all --no-pager | grep -i aide; aide --version 2>&1 | head -1; "
                  "aide --config=/etc/aide/aide.conf --check 2>&1 | grep -E 'AIDE found|/etc/boxmunge|/var/lib/boxmunge' | head; true",

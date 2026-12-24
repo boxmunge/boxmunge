@@ -174,13 +174,13 @@ def redeploy(r):
 def replaced(r):
     ref = inside.put_bundle("alpha", 120, manifest=GRANTS)
     path = f"/opt/boxmunge/inbox/alpha-{ref}.tar.gz"
-    box.push(inside.bundle(inside.project_files("alpha", "swapped", manifest=GRANTS), "alpha"), "/root/vm-swap.tar.gz")
+    box.push(inside.bundle(inside.project_files("alpha", "swapped", manifest=GRANTS), "alpha"), "/opt/boxmunge/vm-test/swap.tar.gz")
     server = "$(readlink -f /opt/boxmunge/env-active)/bin/boxmunge-server"
     box.root(f"s={server}; cp -p $s $s.real; printf '%s\\n' '#!/bin/sh' "
              "'[ \"$1\" = prod-deploy ] && [ -n \"$BOXMUNGE_RELEASE_PIN\" ] && { touch /tmp/vm-between; sleep 12; }' "
              "\"exec $s.real \\\"\\$@\\\"\" > $s; chmod 755 $s; rm -f /tmp/vm-between; "
              "systemd-run --unit=vm-swap --collect sh -c 'while ! [ -e /tmp/vm-between ]; do sleep 0.2; done; "
-             f"cp /root/vm-swap.tar.gz {path}'")
+             f"cp /opt/boxmunge/vm-test/swap.tar.gz {path}'")
     try:
         steps.unchanged(r, "alpha", lambda: r.deploy(f"prod-deploy alpha --ref {ref}", identity="keeper",
                                                      expect=(1, 2, 126), not_say="Traceback"))
@@ -205,7 +205,7 @@ def borrowed_id(r):
 
 @row("S.15", "a command= in deploy.keys is overridden by the global ForceCommand", base="s141", source="G8a")
 def force_command(r):
-    box.root(f"cp -p {steps.OWNER_KEYS} /root/vm-deploy.keys; "
+    box.root(f"cp -p {steps.OWNER_KEYS} /opt/boxmunge/vm-test/deploy.keys; "
              f"sed -i 's|^\\(ssh-\\)|command=\"id > /tmp/vm-forced; id\" \\1|; s|^restrict,|command=\"id > /tmp/vm-forced\",restrict,|' "
              f"{steps.OWNER_KEYS}")
     try:
@@ -213,7 +213,7 @@ def force_command(r):
         r.deploy("access whoami", say="owner", not_say="uid=")
         r.root("ls /tmp/vm-forced", expect=2)
     finally:
-        box.root(f"cp -p /root/vm-deploy.keys {steps.OWNER_KEYS}")
+        box.root(f"cp -p /opt/boxmunge/vm-test/deploy.keys {steps.OWNER_KEYS}")
 
 
 @row("S.16", "a missing or damaged SSH_USER_AUTH file is refused", base="s141", source="G8c")

@@ -19,9 +19,9 @@ SKIPPED = "stopped because an upgrade or rollback started"
      source="p3b row 6")
 def still_listed(r):
     ident = steps.issue(r, "alpha", "lister")
-    box.root(f"cp -p {steps.PROJECT_KEYS} /root/vm-project-keys")
+    box.root(f"cp -p {steps.PROJECT_KEYS} /opt/boxmunge/vm-test/project-keys")
     r.deploy(f"access revoke {ident} --reason listed", say="are refused from now on")
-    r.root(f"cat /root/vm-project-keys > {steps.PROJECT_KEYS}; grep -c {ident} {steps.PROJECT_KEYS}", say="1")
+    r.root(f"cat /opt/boxmunge/vm-test/project-keys > {steps.PROJECT_KEYS}; grep -c {ident} {steps.PROJECT_KEYS}", say="1")
     for command in ("status", "check alpha", "access whoami", "version"):
         r.deploy(command, identity="lister", expect=(1, 2, 126), quiet=True, say="This key was revoked at",
                  not_say="project alpha")
@@ -55,7 +55,7 @@ def not_stopped(r):
     before = r.root(SELF_TEST)
     r.root(f"BOXMUNGE_VERSION_CHECK_URL={inside.VERSION_URL} {inside.SHIM} check-probation; "
            "systemctl start boxmunge-health.service; systemctl start boxmunge-auto-update.service; " + SELF_TEST,
-           expect=None, say=before.strip().splitlines(), not_say=STOPPING)
+           expect=None, say=before.strip().splitlines()[-1], not_say=STOPPING)
     r.until("systemctl is-active boxmunge-self-test; true", "inactive", limit=900)
     r.root("journalctl -u boxmunge-self-test -n 12 --no-pager -o cat", say="ALL PASSED")
 

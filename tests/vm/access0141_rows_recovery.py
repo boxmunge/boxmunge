@@ -18,6 +18,11 @@ LEFT = ("{ docker ps -a --format '{{.Names}}'; docker volume ls -q; docker netwo
 PRODUCTION = "docker ps --no-trunc --format '{{.ID}} {{.Names}}' | grep -vE 'rehearsal|selftest' | sort | sha256sum"
 
 
+# initdb's own first server listens on the socket only, so this asks over TCP.
+READY = {"healthcheck": {"test": ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"], "interval": "2s",
+                         "timeout": "3s", "retries": 20}}
+
+
 def record(r, project: str = "alpha") -> dict:
     return json.loads(r.root(f"cat /opt/boxmunge/state/recovery/{project}.json"))
 
@@ -36,15 +41,47 @@ def deploy_ref(r, project: str, number: int, **options) -> str:
 @row("V.1", "a production restore of alpha leaves the access file byte for byte as it was", base="s141", source="G6")
 def restore(r):
     steps.issue(r, "alpha", "restorer")
+    steps.issue(r, "alpha", "ended")  # a revoked key, so that the record of ended keys exists
+    r.deploy(f"access revoke {steps.kept('ended')} --reason vm-test", expect=0)
     before = r.root(f"sha256sum {steps.ACCESS} {steps.LEDGER}")
     r.deploy("restore alpha --yes", timeout=1800, expect=0)
     r.root(f"sha256sum {steps.ACCESS} {steps.LEDGER}", say=before.strip().replace("\n", " "))
     r.deploy("check alpha", identity="restorer")
 
 
+@row("V.14", "a rehearsal of a project whose postgres has no healthcheck passes", base="s141", source="found here (F7)")
+def no_healthcheck(r):
+    fresh_backup(r)
+    r.deploy("rehearse alpha", timeout=1800, say="PASSED: alpha")
+
+
+# Healthy as soon as the server initdb starts for itself answers on the socket.
+SOCKET = {"healthcheck": {"test": ["CMD-SHELL", "pg_isready -U postgres"], "interval": "1s", "timeout": "3s",
+                          "retries": 60}}
+
+
+@row("V.15", "the same when its healthcheck asks over the socket, which answers during initdb too: three runs",
+     base="s141", source="after the fix for F7")
+def socket_healthcheck(r):
+    deploy_ref(r, "alpha", 28, db=SOCKET)
+    fresh_backup(r)
+    for _ in range(3):
+        r.deploy("rehearse alpha", timeout=1800, say="PASSED: alpha")
+
+
+@row("V.16", "the same with a first start that keeps initdb's own server up for 8 s", base="s141",
+     source="after the fix for F7")
+def slow_first_start(r):
+    deploy_ref(r, "alpha", 29, files={"init/10-slow.sh": "sleep 8\n"},
+               db={**SOCKET, "volumes": ["pgdata:/var/lib/postgresql/data", "./init:/docker-entrypoint-initdb.d:ro"]})
+    fresh_backup(r)
+    r.deploy("rehearse alpha", timeout=1800, say="PASSED: alpha")
+
+
 @row("V.2", "a rehearsal passes; production, the proxy's network and the access file are as before; nothing is left",
      base="s141", source="G6, p6 rows 1, 5")
 def passes(r):
+    deploy_ref(r, "alpha", 30, db=READY)
     fresh_backup(r)
     before = r.root(f"{PRODUCTION}; sha256sum {steps.ACCESS}")
     r.deploy("rehearse alpha", timeout=1800, say="PASSED: alpha")
@@ -63,9 +100,13 @@ def by_key(r):
     r.deploy("rehearse schedule off", identity="restorer", expect=(1, 2, 126))
 
 
+# A directory a service writes starts empty in the copy, so what a smoke test is to find there is
+# in one it only reads.
+CONF = {"volumes": ["./data/uploads:/uploads", "./conf:/conf:ro"]}
+SWITCH = "/opt/boxmunge/projects/alpha/conf/reach"
 REACH = """#!/bin/sh
 wget -q -O- -T 5 http://127.0.0.1:8080/ >/dev/null || exit 1
-case "$(cat /uploads/reach 2>/dev/null)" in on) ;; *) exit 0 ;; esac
+case "$(cat /conf/reach)" in on) ;; *) exit 0 ;; esac
 gw=$(ip route | awk '/default/ {print $3}'); own=$(hostname -i | cut -d. -f1-3).1; said=
 for to in "${gw:-$own}:922" "$own:22" "$own:2019" 10.0.2.15:922 10.0.2.3:53 1.1.1.1:443; do
     if nc -w 3 -z "${to%:*}" "${to#*:}" 2>/dev/null; then said="$said $to"; fi
@@ -79,13 +120,12 @@ exit 1
 @row("V.4", "from inside the copy: gateway, sshd, Caddy's admin port, outside addresses and DNS cannot be reached",
      base="s141", source="G6, p6 row 9")
 def isolated(r):
-    deploy_ref(r, "alpha", 31, smoke=REACH)
-    box.root("d=/opt/boxmunge/projects/alpha/data/uploads; echo on > $d/reach; chmod 644 $d/reach")
+    deploy_ref(r, "alpha", 31, smoke=REACH, db=READY, web=CONF, files={"conf/reach": "off\n"})
+    box.root(f"echo on > {SWITCH}")
     fresh_backup(r)
     r.deploy("rehearse alpha", timeout=1800, expect=1, say=("FAILED: alpha", "reached: nothing"))
     r.deploy("check alpha", expect=None)
-    box.root("rm /opt/boxmunge/projects/alpha/data/uploads/reach")
-    fresh_backup(r)
+    box.root(f"echo off > {SWITCH}")
 
 
 @row("V.5", "a failing smoke test: failed and named; the timer's run sends one alert; the last pass is kept", base="s141",
@@ -93,9 +133,7 @@ def isolated(r):
 def failing(r):
     r.deploy("rehearse alpha", timeout=1800, say="PASSED")
     r.deploy("rehearse schedule off bravo")
-    box.root("echo on > /opt/boxmunge/projects/alpha/data/uploads/reach")
-    fresh_backup(r)
-    box.root("rm /opt/boxmunge/projects/alpha/data/uploads/reach")
+    box.root(f"echo on > {SWITCH}")
     before = len(steps.alerts())
     for _ in range(2):
         r.root("systemctl start boxmunge-rehearsal.service; journalctl -u boxmunge-rehearsal -n 25 --no-pager -o cat",
@@ -106,18 +144,22 @@ def failing(r):
     r.check("last_pass" in record(r), "the last pass is kept")
     r.deploy("health", expect=(0, 1), say="rehears")
     r.deploy("rehearse schedule on bravo")
-    fresh_backup(r)
+    box.root(f"echo off > {SWITCH}")
     r.deploy("rehearse alpha", timeout=1800, say="PASSED")
 
 
 @row("V.6", "the off-site copy gone: missing. The store unreachable: could not run", base="s141", source="G6, p6 row 3")
 def gone(r):
     fresh_backup(r)
-    r.root(f"cd {STORE} && ls -la alpha/backups | tail -4; mkdir -p /root/vm-gone; "
+    # The store keeps its listings for a while, so it is started again after each change behind its back.
+    r.root(f"cd {STORE} && ls -la alpha/backups | tail -4; mkdir -p /opt/boxmunge/vm-test/gone; "
            "n=$(ls -t alpha/backups | grep -v -E '[.](sig|json|minisig)$' | head -1); echo newest $n; "
-           "mv alpha/backups/$n* /root/vm-gone/", say="newest")
-    r.deploy("rehearse alpha", expect=1, timeout=900, say=("MISSING: alpha", "no longer on the remote"))
-    box.root(f"mv /root/vm-gone/* {STORE}/alpha/backups/; docker stop vm-offsite")
+           "mv alpha/backups/$n* /opt/boxmunge/vm-test/gone/; docker restart vm-offsite; sleep 3", say="newest")
+    try:
+        r.deploy("rehearse alpha", expect=1, timeout=900, say=("MISSING: alpha", "no longer on the remote"))
+    finally:
+        box.root(f"mv /opt/boxmunge/vm-test/gone/* {STORE}/alpha/backups/; docker restart vm-offsite; sleep 3")
+    box.root("docker stop vm-offsite")
     r.deploy("rehearse alpha", expect=IDLE, timeout=900, say=("COULD NOT RUN: alpha", "could not be listed"))
     box.root("docker start vm-offsite; sleep 3")
     r.deploy("rehearse alpha --snapshot no-such", expect=2, say="nothing was run")
@@ -125,12 +167,12 @@ def gone(r):
 
 @row("V.7", "too little free disk: deferred, and nothing was made", base="s141", source="G6, p6 row 4")
 def full(r):
-    box.root("a=$(df --output=avail -B1M / | tail -1); fallocate -l $((a - 2600))M /root/vm-fill")
+    box.root("a=$(df --output=avail -B1M / | tail -1); fallocate -l $((a - 2600))M /opt/boxmunge/vm-test/fill")
     try:
         r.deploy("rehearse alpha", expect=IDLE, say=("DEFERRED: alpha", "MB free"))
         r.root(LEFT, say="0")
     finally:
-        box.root("rm -f /root/vm-fill")
+        box.root("rm -f /opt/boxmunge/vm-test/fill")
 
 
 @row("V.8", "the disk fills while a restore runs: could not run, naming the disk, and no alert", base="s141",
@@ -138,26 +180,31 @@ def full(r):
 def filling(r):
     before = len(steps.alerts())
     box.push(b"""until docker ps --format '{{.Names}}' | grep -q -- -rehearsal; do sleep 0.2; done
-a=$(df --output=avail -B1M / | tail -1); fallocate -l $((a - 1500))M /root/vm-fill\n""", "/root/vm-fill.sh")
-    box.root("systemd-run --unit=vm-fill --collect bash /root/vm-fill.sh")
+a=$(df --output=avail -B1M / | tail -1); fallocate -l $((a - 1500))M /opt/boxmunge/vm-test/fill\n""", "/opt/boxmunge/vm-test/fill.sh")
+    box.root("systemd-run --unit=vm-fill --collect bash /opt/boxmunge/vm-test/fill.sh")
     try:
         r.deploy("rehearse alpha", expect=IDLE, timeout=900, say=("COULD NOT RUN: alpha", "less than the"))
     finally:
-        box.root("systemctl stop vm-fill 2>/dev/null; rm -f /root/vm-fill")
+        box.root("systemctl stop vm-fill 2>/dev/null; rm -f /opt/boxmunge/vm-test/fill")
     r.root(LEFT, say="0")
     r.check(not [a for a in steps.alerts_since(r, before) if "alpha" in a["title"]], "no alert")
+
+
+# Until the copy's containers are there; says what the run said when they never come.
+COPY_UP = ("for n in $(seq 400); do docker ps --format '{{.Names}}' | grep -q -- -rehearsal && break; sleep 0.3; done; "
+           "docker ps --format '{{.Names}}' | grep -q -- -rehearsal || "
+           "{ journalctl -u vm-rehearse -n 30 --no-pager -o cat; exit 1; }; ")
 
 
 @row("V.9", "killed, and cut by a power loss: the next tick clears it and records it as interrupted", base="s141",
      source="p6 row 7")
 def interrupted(r):
-    start = ("systemd-run --unit=vm-rehearse --collect -p User=root boxmunge-server rehearse --scheduled; "
-             "until docker ps --format '{{.Names}}' | grep -q -- -rehearsal; do sleep 0.3; done; ")
-    r.root(start + "systemctl kill -s KILL vm-rehearse; sleep 2; " + LEFT)
+    start = "systemctl reset-failed vm-rehearse 2>/dev/null; systemd-run --unit=vm-rehearse --collect boxmunge-server "
+    r.root(f"{start} rehearse --scheduled; {COPY_UP}" "systemctl kill -s KILL vm-rehearse; sleep 2; " + LEFT)
     steps.tick(r)
     r.root(LEFT, say="0")
     r.root("grep -l interrupted /opt/boxmunge/state/recovery/*.json", say="json")
-    box.root("systemctl reset-failed vm-rehearse 2>/dev/null; " + start + "true")
+    r.root(f"{start} rehearse alpha; {COPY_UP}")
     box.power_off(cut=True)
     box.start()
     r.until("docker info >/dev/null 2>&1 && echo docker is up", "docker is up")
@@ -169,25 +216,46 @@ def interrupted(r):
 
 @row("V.10", "health and the scans do not report the copy while it runs", base="s141", source="p6 row 10")
 def unseen(r):
-    box.root("systemd-run --unit=vm-rehearse --collect boxmunge-server rehearse alpha; "
-             "until docker ps --format '{{.Names}}' | grep -q -- -rehearsal; do sleep 0.3; done")
+    r.root(f"systemd-run --unit=vm-rehearse --collect boxmunge-server rehearse alpha; {COPY_UP}")
     r.root("docker ps --format '{{.Names}}' | grep -- -rehearsal; boxmunge-server health; "
            "boxmunge-server status", expect=(0, 1), not_say=("alpha-rehearsal is", "unknown container"))
     r.until("systemctl is-active vm-rehearse; true", "inactive", limit=900)
 
 
-@row("V.11", "files the container's own user keeps to itself (0600) are read in the copy", base="s141 (remapped)",
-     source="p6 rows 8, 11")
+@row("V.11", "remapped: the copy's service writes its directory and reads its files; one private to another user is named",
+     base="s141 (remapped)", source="p6 rows 8, 11; OPERATIONS 'Recovery rehearsal'")
 def private(r):
     smoke = ("#!/bin/sh\nwget -q -O- -T 5 http://127.0.0.1:8080/ >/dev/null || exit 1\n"
-             "[ \"$(cat /uploads/private 2>&1)\" = kept ] || { echo 'smoke: the private file is not readable' >&2; exit 1; }\n")
+             "[ \"$(cat /conf/kept)\" = kept ] && echo written > /uploads/smoke && cat /uploads/smoke\n")
     r.root("docker info --format '{{.SecurityOptions}}'", say="userns")
-    box.root("docker exec $(docker ps -qf name=alpha-web | head -1) "
-             "sh -c 'echo kept > /uploads/private; chmod 600 /uploads/private; ls -ln /uploads'")
-    deploy_ref(r, "alpha", 32, smoke=smoke)
-    r.root("ls -ln /opt/boxmunge/projects/alpha/data/uploads")
+    deploy_ref(r, "alpha", 32, smoke=smoke, db=READY, web=CONF, files={"conf/kept": "kept\n"})
     fresh_backup(r)
     r.deploy("rehearse alpha", timeout=1800, say="PASSED: alpha")
+    file = "/opt/boxmunge/projects/alpha/conf/kept"
+    r.root(f"was=$(stat -c %u:%g {file}); echo $was > /opt/boxmunge/vm-test/kept-owner; "
+           f"chown $(stat -c %u:%g /opt/boxmunge/projects/alpha/data/uploads/smoke) {file}; chmod 600 {file}; ls -ln {file}", say="-rw-------")
+    try:
+        r.deploy("check alpha")
+        r.deploy("rehearse alpha", expect=IDLE, timeout=1800, say=("COULD NOT RUN: alpha", "conf"))
+        r.root(LEFT, say="0")
+    finally:
+        box.root(f"chown $(cat /opt/boxmunge/vm-test/kept-owner) {file}; chmod 644 {file}")
+    r.deploy("rehearse alpha", timeout=1800, say="PASSED: alpha")
+
+
+@row("V.17", "a real restore of a project without a healthcheck whose database volume is gone: the data is back",
+     base="s141", source="after the fix for F7")
+def volume_gone(r):
+    sql = "docker exec alpha-db-1 psql -U postgres vm -tAc "
+    r.root(sql + "\"create table kept (word text); insert into kept values ('still here')\"", say="INSERT 0 1")
+    r.deploy("backup alpha")
+    r.root("docker inspect -f '{{if .State.Health}}healthcheck{{else}}no healthcheck{{end}}' alpha-db-1; "
+           "docker rm -f alpha-web-1 alpha-db-1; docker volume rm alpha_pgdata; docker volume ls -q | grep alpha; true",
+           say="no healthcheck")
+    r.root("docker volume ls -q | grep -c '^alpha_pgdata$'; true", say="0")
+    r.deploy("restore alpha --yes --no-safety-snapshot", timeout=1800, expect=0)
+    r.root(sql + "'select word from kept'", say="still here")
+    r.deploy("check alpha")
 
 
 @row("V.12", "in probation the weekly run is skipped", base="s141p", source="p6 row 6")
@@ -233,7 +301,7 @@ def ends(r):
     deploy_ref(r, "slow", 44, web={"command": ["sh", "-c", "echo gone >&2; exit 3"], "restart": "no", **CHECK},
                expect=(1, 2))
     r.note(f"took {time.time() - began:.0f} s")
-    r.deploy("check slow")
+    r.deploy("check slow", expect=1, say="no running container")
 
 
 @row("W.4", "never healthy but the smoke test passes: the deploy succeeds and warns, naming the service",

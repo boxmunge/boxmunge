@@ -136,7 +136,7 @@ def wrap_when_installed(condition: str, says: str) -> None:
     twice, so this goes on until the row stops it."""
     wrapper = (f"#!/bin/sh\n# made to fail by the VM test\n{condition} && {{ echo '{says}'; exit 2; }}\n"
                'exec "$0.real" "$@"\n')
-    box.push(wrapper.encode(), "/root/vm-wrapper", mode="0755")
+    box.push(wrapper.encode(), "/opt/boxmunge/vm-test/wrapper", mode="0755")
     script = """#!/bin/sh
 live=$(readlink -f /opt/boxmunge/env-active)
 case $live in *env-a) s=/opt/boxmunge/env-b ;; *) s=/opt/boxmunge/env-a ;; esac
@@ -145,13 +145,13 @@ ls -d $s/lib/python*/site-packages/boxmunge_server-0.14.1*.dist-info >/dev/null 
 [ -f $s/bin/boxmunge-server ] || continue
 grep -q 'made to fail' $s/bin/boxmunge-server && continue
 mv $s/bin/boxmunge-server $s/bin/boxmunge-server.real
-cp -p /root/vm-wrapper $s/bin/boxmunge-server.new
+cp -p /opt/boxmunge/vm-test/wrapper $s/bin/boxmunge-server.new
 mv $s/bin/boxmunge-server.new $s/bin/boxmunge-server
 echo wrapped
 done
 """
-    box.push(script.encode(), "/root/vm-wrap.sh", mode="0755")
-    box.root("systemctl reset-failed vm-wrap 2>/dev/null; systemd-run --unit=vm-wrap --collect /root/vm-wrap.sh")
+    box.push(script.encode(), "/opt/boxmunge/vm-test/wrap.sh", mode="0755")
+    box.root("systemctl reset-failed vm-wrap 2>/dev/null; systemd-run --unit=vm-wrap --collect /opt/boxmunge/vm-test/wrap.sh")
 
 
 def failed_upgrade(r, condition: str, where: str, says: str = "made to fail") -> None:
@@ -271,8 +271,8 @@ def oldest(r):
 def reinstall(r):
     r.root("boxmunge-server init-host --help >/dev/null 2>&1; boxmunge-server init-host", expect=None, timeout=1800)
     r.deploy("version", say=inside.BASE)
-    r.root(f"rm -rf /root/vm-again; mkdir /root/vm-again; cd /root/vm-again; "
-           f"tar xzf /root/vm-release/{inside.BASE}/boxmunge-{inside.BASE}.tar.gz; "
+    r.root(f"rm -rf /opt/boxmunge/vm-test/again; mkdir /opt/boxmunge/vm-test/again; cd /opt/boxmunge/vm-test/again; "
+           f"tar xzf /opt/boxmunge/vm-test/release/{inside.BASE}/boxmunge-{inside.BASE}.tar.gz; "
            "bash boxmunge/install.sh </dev/null", expect=None, timeout=3000)
     r.deploy("version", say=inside.BASE)
     r.deploy("status", identity="forced", expect=(1, 2, 126, 255), quiet=True, not_say="alpha")

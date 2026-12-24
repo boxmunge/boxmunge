@@ -20,7 +20,7 @@ AUDIT = "/opt/boxmunge/logs/audit.jsonl"
 UPGRADE_LOCK = "/opt/boxmunge/upgrade-root/upgrade.lock"
 OWNER_KEYS = "/etc/boxmunge/ssh/deploy.keys"
 PROJECT_KEYS = "/opt/boxmunge/env-active/project.keys"
-DECIDED = "/root/vm-resolve"
+DECIDED = "/opt/boxmunge/vm-test/resolve"
 
 # Every (plugin, project, operation) and whether the box permits it, on both releases.
 RESOLVE = """import itertools, json, types

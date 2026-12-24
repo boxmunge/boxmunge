@@ -25,6 +25,7 @@ row = box.row
 MARKER = "/opt/boxmunge/upgrade-root/aide-rules-written"
 RECORD = "/opt/boxmunge/upgrade-root/aide-rebaseline.json"
 JOB = "boxmunge-aide-rebaseline.service"
+ACCEPT, OWN = "sudo aideinit -y -f", "/etc/vm-owner-file"
 OURS = ("/etc/boxmunge", "/var/lib/boxmunge")
 JOB_ENDED = f"while [ \"$(systemctl show -P LoadState {JOB})\" = loaded ]; do sleep 3; done"
 # One line whenever something changes: the job, aide itself, the marker, and who holds the upgrade
@@ -63,8 +64,8 @@ def serve_offers() -> None:
     """The version service without a unit: a process of this boot only."""
     inside.wrap_tools()
     inside.offer(None)
-    box.push(inside.VERSION_SERVICE.encode(), "/usr/local/lib/vm-staging/version_service.py")
-    box.root("setsid nohup python3 -I /usr/local/lib/vm-staging/version_service.py >/dev/null 2>&1 </dev/null & "
+    inside.version_service_file()
+    box.root("setsid nohup python3 -I /opt/boxmunge/vm-test/staging/version_service.py >/dev/null 2>&1 </dev/null & "
              f"sleep 2; curl -fsS {inside.VERSION_URL}/ >/dev/null")
 
 
@@ -83,18 +84,21 @@ def watched_upgrade(r, command: str, **options) -> str:
     return seen[0]
 
 
-def beyond(r, paths: list[str], name: str) -> list[str]:
-    """Which of the listed paths boxmunge's own filter does not vouch for, by directory."""
-    box.push("\n".join(paths).encode(), "/tmp/vm-paths.txt")
-    box.push(b"from pathlib import Path\nfrom boxmunge.aide_rebaseline import outside\n"
-             b"print(*outside(Path('/tmp/vm-paths.txt').read_text().splitlines(), Path('/opt/boxmunge')), 'end', sep='\\n')\n",
+def beyond(r, name: str) -> list[str]:
+    """Which entries of a report `listed` kept would make the rebuild refuse, by the product's own
+    reader and filter."""
+    report = (box.EVIDENCE / f"aide-check-{name}.txt").read_text()
+    box.push(report.encode(), "/tmp/vm-report.txt")
+    box.push(b"from pathlib import Path\nfrom boxmunge.aide_rebaseline import outside, reported_paths\n"
+             b"paths = reported_paths(Path('/tmp/vm-report.txt').read_text())\n"
+             b"print(*outside(paths, Path('/opt/boxmunge')), len(paths), 'end', sep='\\n')\n",
              "/tmp/vm-outside.py")
     said = box.root(f"{steps.PYTHON} -I /tmp/vm-outside.py").splitlines()
     r.check(said[-1:] == ["end"], "the filter ran to its end")
-    left = said[:-1]
+    left, read = said[:-2], said[-2]
     (box.EVIDENCE / f"aide-outside-{name}.txt").write_text("\n".join(left) + "\n")
     places = Counter("/".join(p.split("/")[:4]) for p in left)
-    r.note(f"{len(left)} of {len(paths)} listed paths are ones the filter does not vouch for (aide-outside-{name}.txt):\n"
+    r.note(f"{len(left)} of the {read} entries that differ in more than times are ones the filter does not vouch for (aide-outside-{name}.txt):\n"
            + "\n".join(f"{n:5} {place}" for place, n in places.most_common()))
     return left
 
@@ -103,7 +107,8 @@ def rebuilt(r) -> None:
     """The job has ended with a rebuilt database; when it refused, what it refused for is kept."""
     said = r.root(f"{JOB_ENDED}; journalctl -u {JOB} --no-pager -o short-iso; cat {MARKER} {RECORD}", timeout=2400)
     if '"status": "rebuilt"' not in said:
-        beyond(r, listed(r, f"{r.ident}-refused"), f"{r.ident}-refused")
+        listed(r, f"{r.ident}-refused")
+        beyond(r, f"{r.ident}-refused")
         r.fail("the database was not rebuilt: " + " ".join(box.root(f"cat {RECORD}").split())[:500])
     r.root(f"cat {MARKER}", say="3")
 
@@ -161,6 +166,58 @@ def upgraded_same_boot(r):
     rebuilt(r)
 
 
+@row("A.11", "a change of the owner's own: no rebuild, and the command health gives accepts it", base="plain140",
+     source="after fix/0.14.1-aide-rebuild")
+def refused_on_purpose(r):
+    serve_offers()
+    r.root(f"echo 'made by the owner' > {OWN}; ls -la {OWN}", say=OWN)
+    r.root(inside.upgrade(inside.NEW), timeout=3000, say="Upgrade to 0.14.1 complete")
+    r.root(f"{JOB_ENDED}; cat {MARKER} {RECORD}", timeout=2400, say=('"status": "refused"', OWN))
+    listed(r, f"{r.ident}-refused")
+    left = beyond(r, f"{r.ident}-refused")
+    r.check(left == [OWN], f"the file is the only path the filter does not vouch for, not {left[:20]}")
+    aide_row = "boxmunge-server health | grep ' aide '"
+    r.root(aide_row, say=("OK", "database not rebuilt", OWN, f"with: {ACCEPT}"))
+    r.run("supervisor", ACCEPT, timeout=2400)
+    r.root("systemctl start boxmunge-health.service; systemctl status boxmunge-health.service --no-pager | head -5; true",
+           timeout=900, say="boxmunge-health")
+    r.root(aide_row, say=("OK", "AIDE installed with database"), not_say=("not rebuilt", ACCEPT))
+    r.deploy("health", expect=None, say="AIDE installed with database", not_say="not rebuilt")
+    r.check(OWN not in listed(r, "after-accepting"), "aide --check no longer lists the file")
+
+
+@row("A.13", "how `aide --check` writes a file that became a directory, and one that became a link", base="after A.11",
+     source="after fix/0.14.1-aide-rebuild")
+def other_type(r):
+    now_dir, now_link = "/etc/issue.net", "/etc/issue"
+    r.root(f"stat -c '%n %F' {now_dir} {now_link}; mkdir -p {inside.SCRATCH}/types; "
+           f"mv {now_dir} {now_link} {inside.SCRATCH}/types/; mkdir {now_dir}; ln -s /etc/hostname {now_link}; "
+           f"stat -c '%n %F' {now_dir} {now_link}", say=("regular file", "directory", "symbolic link"))
+    try:
+        listed(r, "other-type")
+        left = beyond(r, "other-type")
+    finally:
+        box.root(f"rmdir {now_dir}; rm {now_link}; mv {inside.SCRATCH}/types/* /etc/")
+    report = (box.EVIDENCE / "aide-check-other-type.txt").read_text()
+    lines = re.findall(rf"^\S.*: (?:{now_dir}|{now_link})$", report, re.M)
+    r.note("the summary lines:\n" + "\n".join(lines))
+    r.check(len(lines) == 2 and {now_dir, now_link} <= set(left), "both are listed, and the rebuild would refuse for them")
+
+
+@row("A.12", "cloud-init's cache touched after it finished the boot: no rebuild, and it is named", base="plain140",
+     source="after fix/0.14.1-aide-rebuild")
+def cache_touched(r):
+    serve_offers()
+    look = "cd /var/lib/cloud/instances; stat -c '%n mtime %y ctime %z' */obj.pkl */boot-finished; sha256sum */obj.pkl"
+    r.root(f"{look}; touch */obj.pkl; {look}", say=("obj.pkl", "boot-finished"))
+    r.root(inside.upgrade(inside.NEW), timeout=3000, say="Upgrade to 0.14.1 complete")
+    r.root(f"{JOB_ENDED}; cat {MARKER} {RECORD}", timeout=2400)
+    listed(r, f"{r.ident}-touched")
+    left = beyond(r, f"{r.ident}-touched")
+    r.root(f"cat {RECORD}", say=('"status": "refused"', "obj.pkl"))
+    r.check(len(left) == 1 and left[0].endswith("/obj.pkl"), f"only the cache is refused, not {left[:20]}")
+
+
 @row("A.10", "0.13.2 to 0.14.1: AIDE's database is rebuilt once and the next check is quiet about access", base="plain132",
      source="after fresh-aide")
 def upgraded_132(r):
@@ -207,8 +264,8 @@ def quiet(r):
 def again(r):
     box.root(inside.END_PROBATION)  # A.4 may have stopped before it closed probation
     before = box.root(f"cat {RECORD}").strip()
-    r.root("rm -rf /root/vm-again; mkdir /root/vm-again; cd /root/vm-again; "
-           f"tar xzf /root/vm-release/{inside.NEW}/boxmunge-{inside.NEW}.tar.gz; bash boxmunge/install.sh </dev/null; "
+    r.root("rm -rf /opt/boxmunge/vm-test/again; mkdir /opt/boxmunge/vm-test/again; cd /opt/boxmunge/vm-test/again; "
+           f"tar xzf /opt/boxmunge/vm-test/release/{inside.NEW}/boxmunge-{inside.NEW}.tar.gz; bash boxmunge/install.sh </dev/null; "
            "echo installer ended $?", timeout=3000, say="installer ended 0", not_say="rebuilding its database")
     r.root(f"systemctl show -P LoadState {JOB}; cat {MARKER} {RECORD}", say=("not-found", before))
     steps.settled_lock(r)

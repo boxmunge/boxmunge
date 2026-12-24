@@ -35,8 +35,8 @@ def built(r) -> None:
 
 
 def gate(r, name: str, say) -> None:
-    r.root(f"rm -rf /root/vm-evidence-{name}; python3 /root/vm-gate/gate-check --expect-version {inside.NEW} --profile fresh "
-           f"--only AIDE-DB AIDE-LEFTOVER --evidence-dir /root/vm-evidence-{name}", say=say, not_say="FAIL ")
+    r.root(f"rm -rf /run/vm-evidence-{name}; python3 /root/vm-gate/gate-check --expect-version {inside.NEW} --profile fresh "
+           f"--only AIDE-DB AIDE-LEFTOVER --evidence-dir /run/vm-evidence-{name}", say=say, not_say="FAIL ")
 
 
 @row("N.1", "straight after install.sh: health is OK, the gate harness skips, a forced daily check waits; then all run",

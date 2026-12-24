@@ -103,7 +103,7 @@ def unreadable(r):
 @row("R.6", "a damaged record: health names the repair, the owner works, project keys wait; the repair mends it",
      base="s141 after S", source="p1 row 6")
 def damaged(r):
-    box.root(f"cp -p {steps.LEDGER} /root/vm-ledger; sed -i '2,$d; s/./x/5' {steps.LEDGER}")
+    box.root(f"cp -p {steps.LEDGER} /opt/boxmunge/vm-test/ledger; sed -i '2,$d; s/./x/5' {steps.LEDGER}")
     r.deploy("health", expect=(1, 2), say="access verify --repair")
     r.deploy("status", say="alpha")
     r.deploy("check alpha", identity="watcher", expect=(1, 2, 126), not_say="Traceback")
