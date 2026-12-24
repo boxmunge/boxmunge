@@ -125,11 +125,13 @@ CACHES: tuple[str, ...] = (
     "/dev/disk/by-diskseq",
 )
 
-# What a running system rewrites by itself, so it differs on every box that has been
-# up for a while or has restarted since its database was made. The rebuild accepts it;
-# the daily check still watches it. Trees: gone at a restart, or logs (nothing runs
-# from them). Everything that outlives a restart is named: above all, a file in
-# cloud-init's scripts directories runs at boot, so only those directories are here.
+# What a running system rewrites by itself, so its content differs on every box that
+# has been up for a while or has restarted since its database was made. The rebuild
+# accepts it; the daily check still watches it. Trees: gone at a restart, or logs
+# (nothing runs from them). What outlives a restart is named, and is data that nothing
+# runs, with one exception: AppArmor loads our compiled profiles from its cache, and
+# every release that changes a profile writes them. cloud-init's obj.pkl is loaded as
+# code at boot, so aide_rebaseline accepts it only as the last boot left it.
 RUNTIME_TREES: tuple[str, ...] = ("/run", "/dev", "/var/log")
 RUNTIME_FILES: tuple[str, ...] = (
     "/var/lib/systemd/timers/stamp-*",
@@ -140,23 +142,12 @@ RUNTIME_FILES: tuple[str, ...] = (
     "/var/lib/aide/10_aide_rootrules_cache",
     "/var/cache/apparmor/*",             # the directory per kernel feature set
     "/var/cache/apparmor/*/boxmunge-*",  # our own profiles, compiled
-    "/var/lib/cloud/data",
-    "/var/lib/cloud/data/previous-datasource",
-    "/var/lib/cloud/data/result.json",
     "/var/lib/cloud/data/status.json",
-    "/var/lib/cloud/handlers",
-    "/var/lib/cloud/seed",
-    "/var/lib/cloud/scripts/per-boot",
-    "/var/lib/cloud/scripts/per-once",
-    "/var/lib/cloud/instances",
     "/var/lib/cloud/instances/*/boot-finished",
-    "/var/lib/cloud/instances/*/datasource",
-    "/var/lib/cloud/instances/*/obj.pkl",
-    "/var/lib/cloud/instances/*/sem",
+    # The processed form of the data beside each: written at every boot, never run.
     "/var/lib/cloud/instances/*/user-data.txt.i",
     "/var/lib/cloud/instances/*/vendor-data.txt.i",
     "/var/lib/cloud/instances/*/vendor-data2.txt.i",
-    "/var/tmp/cloud-init",
 )
 
 

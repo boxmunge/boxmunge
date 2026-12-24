@@ -178,6 +178,48 @@ def test_a_database_the_owner_made_since_ends_what_health_says_of_the_rebuild(bo
     assert mod.health_row(paths) is None
 
 
+# Entries as AIDE 0.19 prints them.
+@pytest.mark.parametrize("attributes,kept", [
+    ("f =.... mc..... . ", False), ("d =.... .c.. .. . ", False), ("d =.... mc.. .. . ", False),
+    ("l.=.... mc..  .   ", False),
+    ("f =.... mc..H.. . ", True), ("f >.... mc..... . ", True), ("f =.p.. .c..... . ", True),
+    ("f =..u. .c..... . ", True), ("f =.... mci.... . ", True), ("d =.... mc.n .. . ", True),
+    ("f =.... mc..  . . ", True),   # content not compared
+    ("lL=.... mc..  .   ", True), ("f =.... mc..... A ", True), ("b =.... mc..... . ", True)])
+def test_only_an_entry_whose_times_alone_changed_is_left_out(attributes, kept) -> None:
+    text = REPORT.format(added=0, removed=0, changed=1, added_lines="", removed_lines="",
+                         changed_lines=f"{attributes}: /etc/passwd\n")
+    assert mod.reported_paths(text) == (["/etc/passwd"] if kept else [])
+
+
+def test_an_added_file_is_never_left_out_for_its_attributes() -> None:
+    text = REPORT.format(added=1, removed=0, changed=0, added_lines="f =.... mc..... . : /etc/cron.d/x\n",
+                         removed_lines="", changed_lines="")
+    assert mod.reported_paths(text) == ["/etc/cron.d/x"]
+
+
+def test_cloud_inits_cache_is_accepted_only_as_the_last_boot_left_it(tmp_path, monkeypatch) -> None:
+    cache, done = "/var/lib/cloud/instances/box/obj.pkl", "/var/lib/cloud/instances/box/boot-finished"
+    times: dict[str, int] = {}
+    real = os.lstat
+
+    def lstat(path, *a, **kw):
+        if not str(path).startswith("/var/lib/cloud/"):
+            return real(path, *a, **kw)
+        if path not in times:
+            raise FileNotFoundError(path)
+        return type("Stat", (), {"st_ctime_ns": times[path]})()
+    monkeypatch.setattr(mod.os, "lstat", lstat)
+    assert not mod._as_booted(cache)
+    times[cache] = 10
+    assert not mod._as_booted(cache)            # the boot has not finished
+    times[done] = 20
+    assert mod._as_booted(cache)
+    assert not mod._as_booted(cache + "x") and not mod._as_booted(done)
+    times[cache] = 21
+    assert not mod._as_booted(cache)            # written since
+
+
 def test_the_command_is_root_only_and_registered() -> None:
     from boxmunge.cli import COMMANDS
     from boxmunge.commands.help import HELP_TEXT

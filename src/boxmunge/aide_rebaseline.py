@@ -80,12 +80,23 @@ class Skipped(Exception):
     """Nothing to do: AIDE is not set up, or the release this belongs to is not live."""
 
 
+def _times_only(attributes: str) -> bool:
+    """Whether a changed entry differs in its times alone (`f =.... mc..... .`): AIDE
+    compared the content (the H column; a link's target) and it is the same, and no
+    other column holds a letter. Every boot touches cloud-init's files like this."""
+    compared = {"f": 12, "l": 1}.get(attributes[:1])
+    return (attributes[:1] in ("f", "d", "l") and set(attributes[1:]) <= set(" .=mc")
+            and (compared is None or attributes[compared:compared + 1] == "."))
+
+
 def reported_paths(report: str) -> list[str]:
-    """Every path in the report's added, removed and changed entry lists.
+    """Every path in the report's added, removed and changed entry lists, except
+    those whose times alone changed.
     Raises ValueError when the counts in its summary do not match what was
     read, so a format this does not understand never passes as clean."""
     counts: dict[str, int] = {}
     paths: list[str] = []
+    listed = 0
     section = None
     for line in report.splitlines():
         head = re.match(r"^\s*(Added|Removed|Changed) entries:\s+(\d+)\s*$", line)
@@ -95,10 +106,12 @@ def reported_paths(report: str) -> list[str]:
             section = line.strip()
         elif line.startswith("Detailed information"):
             section = None
-        elif section and (entry := re.match(r"^[^/\s][^/]*?:\s(/.*)$", line)):
-            paths.append(entry.group(1).strip())
-    if sum(counts.values()) != len(paths):
-        raise ValueError(f"the report counts {sum(counts.values())} difference(s) but lists {len(paths)}")
+        elif section and (entry := re.match(r"^([^/\s][^/]*?):\s(/.*)$", line)):
+            listed += 1
+            if section != "Changed entries:" or not _times_only(entry.group(1)):
+                paths.append(entry.group(2).strip())
+    if sum(counts.values()) != listed:
+        raise ValueError(f"the report counts {sum(counts.values())} difference(s) but lists {listed}")
     return paths
 
 
@@ -110,6 +123,21 @@ def _exclusions() -> list[re.Pattern[str]]:
     return [re.compile(line[1:].strip()) for line in lines if line.startswith("!") and line[1:].strip()]
 
 
+_CLOUD_CACHE = re.compile(r"/var/lib/cloud/instances/[^/]+/obj\.pkl\Z")
+
+
+def _as_booted(path: str) -> bool:
+    """Whether `path` is cloud-init's cache, untouched since cloud-init finished the
+    last boot. It rewrites the cache at every boot and loads it at the next one, so a
+    later change (its ctime, which `touch` can't set back) is not cloud-init's."""
+    if not _CLOUD_CACHE.match(path):
+        return False
+    try:
+        return os.lstat(path).st_ctime_ns <= os.lstat(f"{os.path.dirname(path)}/boot-finished").st_ctime_ns
+    except FileNotFoundError:
+        return False
+
+
 def outside(paths_found: list[str], root: Path) -> list[str]:
     """The paths neither excluded by the new rules, nor under boxmunge's root, nor
     files the installer writes, nor what a running system rewrites by itself, nor a
@@ -117,7 +145,8 @@ def outside(paths_found: list[str], root: Path) -> list[str]:
     exclusions = _exclusions()
     left = [p for p in paths_found
             if not any(rx.match(p) for rx in exclusions) and p != str(root) and not p.startswith(f"{root}/")
-            and not installer_writes(p) and not runtime_state(p)]
+            and not installer_writes(p) and not runtime_state(p)
+            and not _as_booted(p)]
     vouched = (unmodified(left) | audit_blessed(left)) if left else set()
     return [p for p in left if p not in vouched]
 
