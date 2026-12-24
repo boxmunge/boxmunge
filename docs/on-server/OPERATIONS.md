@@ -5630,7 +5630,23 @@ and `config/plugin-root-flags.yml` there with the same meaning, and leaves a cop
 of both files in `state/migrations/`. The commands above work as before. Do not
 edit the file by hand.
 
-Everything you remove is also recorded in
+The file holds at most 256 KiB. New projects are enrolled in it up to 80% of
+that, roughly 1,600 projects, so that there is always room for keys and grants.
+Removing works at any size. A project that was not enrolled runs as usual, but
+cannot be given plugin or project key access; delete projects you no longer need
+with `project-delete`.
+
+If the upgrade says that `config/plugin-access.yml` does not exist while plugins
+are installed, put the file back. If it is lost, make it again, owned by
+`root:deploy` with mode 0644, with these two lines, then give each plugin its
+access again with `plugin access add` and repeat the upgrade:
+
+```yaml
+version: 1
+entries: {}
+```
+
+Every grant and key you remove is also recorded in
 `/var/lib/boxmunge/access/access-tombstones.jsonl`, which only ever grows. A
 removed grant stays removed when an older `access.yml` is put back. Neither file
 is in a stash, a project backup or the off-box backup copy, and no restore

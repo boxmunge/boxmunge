@@ -387,6 +387,11 @@ Variables a sudoers file names in `env_keep` still pass, as they would under Deb
 The shim and `install.sh` set `umask 022`, so the venv slots and `bin/` they write are root's and
 not group- or other-writable; `health` (`platform-files`) warns if that, or this rule, drifts.
 
+Through the consent snapshot helper, deploy can enrol a project that is in the
+box's registry, and can end the access of one the registry no longer names,
+with every grant on it. It cannot give any access: a grant comes only from the
+owner, through `sudo boxmunge-server plugin access`.
+
 - `auto` discovers the latest release and upgrades to it.
 - `target <version>` takes exactly one strict-semver argument. It refuses a
   version that is blocklisted on this box and any version below the installed
