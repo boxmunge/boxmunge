@@ -169,8 +169,15 @@ It needs a local build of each release in `.cache/vm-0141/rel/<version>`
     vm-access-0141.py list                      # every row and its base
     vm-access-0141.py report                    # results.md
 
-A row runs on the VM as it is; `list` names the snapshot it starts from. Each
-step's command, exit code and output go to `transcript.md` in the directory
+    vm-access-0141.py prepare fresh141a fresh141 plain140 plain132
+
+A row runs on the VM as it is; `list` names the snapshot it starts from (a row
+"after A.9" follows that row without a restore). The K, V, W, M and T rows start
+from `s141` or `s140`, the F rows from `fresh141`, and the N rows from `raw`. The A
+rows start from `plain140` and `plain132`: a direct install of that release with an
+AIDE database and none of the test's own units. The rows that upgrade 0.14.1 itself
+need a build labelled 0.14.2 whose `install.sh` differs in at least a comment;
+with an identical one the upgrade does not run the installer. Each step's command, exit code and output go to `transcript.md` in the directory
 `VM_0141_EVIDENCE`. The releases are unsigned local builds, so the VM has its own
 curl and cosign wrappers, a version service on loopback and an alert receiver.
 

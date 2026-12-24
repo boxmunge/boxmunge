@@ -87,7 +87,7 @@ def terminal(r):
 def others(r):
     box.root(f"cp /root/vm-owner-keys {AUTHORIZED} 2>/dev/null || sed -i '/^from=/d' {AUTHORIZED}")
     put_line(box.public("owner2"), "~deploy/.ssh/authorized_keys2")
-    steps.after_stop(r)
+    steps.settled(r)
     # A health tick holds the upgrade lock for a moment; the rows here are about the keys.
     box.root("systemctl stop boxmunge-health.timer")
     attempt = f"{inside.SHIM} clear-blocklist {inside.NEW}; {inside.upgrade(inside.NEW)}"
@@ -97,7 +97,7 @@ def others(r):
     box.root("rm ~deploy/.ssh/authorized_keys2; mkdir -p /etc/boxmunge; stat -c '%a' /etc/boxmunge > /root/vm-mode; "
              "chmod 700 /etc/boxmunge")
     try:
-        steps.after_stop(r)
+        steps.settled(r)
         inside.wrap_tools()
         r.root(attempt, expect=(1, 2), timeout=3000, say=("/etc/boxmunge", "chmod"))
         still_old(r, begun=True)
@@ -108,7 +108,7 @@ def others(r):
 @row("K.5", "the installer killed between writing the key files and sshd's reload: the owner signs in; the next try finishes",
      base="after K.4", source="p2 row 8")
 def killed(r):
-    steps.after_stop(r)
+    steps.settled(r)
     inside.wrap_tools()
     box.root("systemctl stop boxmunge-health.timer")
     watcher = (f"until [ -s {steps.OWNER_KEYS} ]; do sleep 0.02; done; pkill -9 -f 'boxmunge-upgrade (target|run)'; "
@@ -188,3 +188,22 @@ def no_terminal(r):
 @row("K.9", "the same started at a terminal whose ssh session drops: one alert", base="s141", source="after fresh-aide")
 def dropped(r):
     r.check(len(_stopping(r, ("-tt",), drop=True)) == 1, "one alert that the upgrade stopped")
+
+
+@row("K.10", "an upgrade that stops early leaves nothing holding its lock: the documented way out works at once",
+     base="s140", source="after watcher-sleep (PR #682)")
+def at_once(r):
+    put_line(option_line())
+    inside.offer(inside.NEW)
+    # A health tick takes the same lock for a moment, which is not what this row looks at.
+    box.root("systemctl stop boxmunge-health.timer")
+    r.deploy(f"upgrade --target {inside.NEW}", expect=None, timeout=3000, say="from=")
+    began = time.time()
+    r.root("pgrep -af 'sleep [6]0'; echo listed; cat /proc/locks", say="listed", not_say="sleep 60")
+    box.root(f"sed -i 's/^from=\"[^\"]*\" //' {AUTHORIZED}")
+    inside.wrap_tools()
+    r.deploy(f"upgrade --clear-blocklist {inside.NEW}", not_say="Another upgrade is in progress")
+    r.note(f"The next try starts {time.time() - began:.0f} s after the stop.")
+    r.deploy(f"upgrade --target {inside.NEW}", timeout=3000, say="Access: 2 owner keys",
+             not_say="Another upgrade is in progress")
+    r.deploy("version", identity="owner2", say=inside.NEW)

@@ -109,7 +109,8 @@ def interrupted(r):
     r.step("root", "kill the installer once AIDE is installed", 0, seen, 0)
     r.check(bool(failed), "the first install did not finish")
     r.check(MARK in seen and "aide.db" not in seen, "the mark is there and no database")
-    install(r)
+    # The first try got past its sshd and firewall steps, so the box answers on its new port only.
+    install(r, user="supervisor", port=box.SSH)
     built(r)
 
 
@@ -121,14 +122,14 @@ def moved_away(r):
     r.root("boxmunge-server health --json | python3 -c \"import json, sys; "
            "print(*[c for c in json.load(sys.stdin)['checks'] if c['name'] == 'aide'])\"", say="aide")
     r.root(COMMAND.removeprefix("sudo ") + f"; cat {RECORD}", say=(*warned, "run aideinit to make one"), expect=None)
-    r.root(HEALTH, say=("missing", "aideinit"))
+    r.root(HEALTH, say=("WARN aide", "database not initialised"))
     serve_offers()
     inside.upload_release(inside.NEXT)
     steps.settled_lock(r)
     r.root(inside.upgrade(inside.NEXT), timeout=3000, say=f"Upgrade to {inside.NEXT} complete")
     r.root(f"{JOB_ENDED}; ls -la /var/lib/aide; test ! -e /var/lib/aide/aide.db && echo still no database",
            say="still no database", timeout=2400)
-    r.root(HEALTH, say=("missing", "aideinit"))
+    r.root(HEALTH, say=("WARN aide", "database not initialised"))
 
 
 @row("N.6", "an image that has AIDE without a database: the install ends with one", base="raw", source="after fresh-aide")

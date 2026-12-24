@@ -309,7 +309,7 @@ def address(r):
 @row("X.2", "what the audit log says about owner, key and dashboard", base="s141 after S", source="p4 rows 4, 5")
 def audit(r):
     r.root(f"tail -400 {steps.AUDIT} | python3 -c \"import json, sys; rows = [json.loads(x) for x in sys.stdin]; "
-           "print(len(rows)); print(json.dumps(rows[-1], indent=1)); "
+           "print(len(rows)); print(json.dumps(max(rows, key=len), indent=1)); "
            "print(sorted({(str(x.get('via')), str(x.get('executor')), bool(x.get('credential')), bool(x.get('project'))) "
            "for x in rows}))\"", say=("principal", "credential", "via"))
     r.deploy("jobs")

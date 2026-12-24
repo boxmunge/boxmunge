@@ -74,6 +74,7 @@ def watched_upgrade(r, command: str, **options) -> str:
     watcher = threading.Thread(target=lambda: seen.append(
         box.ssh("supervisor", box.root_command(WATCH), timeout=3600).stdout))
     watcher.start()
+    time.sleep(3)  # two sessions opened in the same instant have been closed by sshd
     r.root(command, timeout=3000, **options)
     watcher.join(3600)
     if not seen:
@@ -204,6 +205,7 @@ def quiet(r):
 @row("A.5", "the installer run again starts no rebuild; a return to 0.14.0 and a new upgrade starts one more",
      base="after A.4", source="after the VM findings; commit 4eab43bf")
 def again(r):
+    box.root(inside.END_PROBATION)  # A.4 may have stopped before it closed probation
     before = box.root(f"cat {RECORD}").strip()
     r.root("rm -rf /root/vm-again; mkdir /root/vm-again; cd /root/vm-again; "
            f"tar xzf /root/vm-release/{inside.NEW}/boxmunge-{inside.NEW}.tar.gz; bash boxmunge/install.sh </dev/null; "
@@ -263,7 +265,7 @@ def clash(r):
     plain = inside.put_bundle("alpha", 201, manifest=GRANTS)
     r.deploy(f"stage alpha --ref {plain}", identity="clasher", say=general, not_say=others)
     r.deploy("unstage alpha", identity="clasher")
-    r.deploy(f"stage alpha --ref {plain}", say="project bravo")
+    r.deploy(f"stage alpha --ref {inside.put_bundle('alpha', 205, manifest=GRANTS)}", say="project bravo")
     r.deploy("unstage alpha")
     taking = _clashing(202)
     r.deploy(f"prod-deploy alpha --ref {taking}", timeout=1800)
@@ -282,6 +284,7 @@ def clash(r):
 @row("A.8", "`ui enroll --wait` without a terminal shows its link at once and ends when the passkey is there", base="s141",
      source="after the VM findings; U.2")
 def enroll_wait(r):
+    steps.settled(r)
     began = time.time()
     waiting = subprocess.Popen(box.ssh_argv("deploy", "ui enroll --label waiting --wait"), text=True,
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

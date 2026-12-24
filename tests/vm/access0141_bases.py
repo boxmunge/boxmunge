@@ -32,14 +32,14 @@ def boot_raw() -> None:
     box.snapshot("raw")
 
 
-def install(version: str) -> None:
+def install(version: str, *, user: str = "test", port: int = box.FIRST_SSH) -> None:
     """install.sh of a local release on the raw VM; leaves it on port 922."""
-    inside.upload_release(version, port=box.FIRST_SSH)
+    inside.upload_release(version, port=port)
     began = time.time()
-    done = box.ssh("test", box.root_command(
+    done = box.ssh(user, box.root_command(
         f"cd /root && tar xzf vm-release/{version}/boxmunge-{version}.tar.gz && bash boxmunge/install.sh "
         f"--hostname {box.DOMAIN} --ssh-key '{box.public('owner')}' --ssh-port 922 "
-        "--self-signed-tls --no-crowdsec </dev/null"), port=box.FIRST_SSH, timeout=3000)
+        "--self-signed-tls --no-crowdsec </dev/null"), port=port, timeout=3000)
     (box.EVIDENCE / f"install-{version}.log").write_text(done.stdout + done.stderr)
     print(f"install {version}: exit {done.returncode}, {time.time() - began:.0f} s")
     if done.returncode:
@@ -115,7 +115,7 @@ def _plain(name: str, version: str) -> None:
     _logged(name, "boxmunge-server project-add alpha")
     ref = inside.put_bundle("alpha", 1)
     _logged(name, f"prod-deploy alpha --ref {ref}", user="deploy")
-    _logged(name, "aideinit -y -f; ls -la /var/lib/aide; cat /opt/boxmunge/upgrade-root/aide-rules-written")
+    _logged(name, "aideinit -y -f; ls -la /var/lib/aide; cat /opt/boxmunge/upgrade-root/aide-rules-written || echo no marker")
 
 
 def _plain140() -> None:
