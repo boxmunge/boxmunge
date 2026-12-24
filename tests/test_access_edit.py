@@ -182,6 +182,37 @@ def test_a_row_that_is_not_in_force_is_revoked_the_same_way():
     assert entry.fingerprint == make_key(2).fingerprint and len(left.inert) == 2
 
 
+def _later_key(principal):
+    return credential_row(principal, 5, kind="ssh-ed448", public_key="ssh-ed448 AAAA", fingerprint="SHA3:later form")
+
+
+def test_a_fingerprint_of_a_later_form_is_revoked_as_it_is_written():
+    document = make_document()
+    document["credentials"][SECOND] = _later_key(AGENT)
+    access, entries = edit.revoke_principal(_access(document), EMPTY, AGENT, **HOW)
+    assert {entry.id: entry.fingerprint for entry in entries} == {
+        AGENT: None, AGENT_KEY: make_key(2).fingerprint, SECOND: "SHA3:later form"}
+    ledger = read_ledger(_file(entries), access.head)
+    assert (ledger.fault, ledger.entries) == (None, entries)
+    # The file as a later release would have it again: the same words, so the same key.
+    document["credentials"] = {OWNER_KEY: credential_row(OWNER, 1), make_id("cr", 9): _later_key(OWNER)}
+    assert AccessView(_access(document), ledger).newest_for_key("SHA3:later form") == next(
+        entry for entry in entries if entry.id == SECOND)
+
+
+def test_an_owner_key_of_an_unknown_type_is_not_one_that_works():
+    document = make_document()
+    document["credentials"][SECOND] = _later_key(OWNER)
+    access = _access(document)
+    assert edit.credentials_of(access, OWNER) == (OWNER_KEY, SECOND)
+    with pytest.raises(AccessFileError, match="last owner key"):
+        edit.revoke_credential(access, EMPTY, OWNER_KEY, **HOW)
+    left, (entry,) = edit.revoke_credential(access, EMPTY, SECOND, **HOW)
+    assert entry.fingerprint == "SHA3:later form" and left.inert == ()
+    left, _entries = edit.revoke_credential(access, EMPTY, OWNER_KEY, **HOW, supervisor_allows_no_owner_key=True)
+    assert edit.credentials_of(left, OWNER) == (SECOND,)
+
+
 @pytest.mark.parametrize("kept", [0, 1, 2])
 def test_the_same_call_finishes_after_a_stop_partway(kept):
     """The append reached *kept* lines and the file was never written."""

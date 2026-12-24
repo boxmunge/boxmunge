@@ -8,14 +8,14 @@ records the newest tombstone hash it knows (the head). view.py puts the two
 together, and is what callers ask.
 
 What a later release added is kept as parsed and written back, never interpreted:
-an unknown top-level key, and a row with an unknown principal type, preset or
-field, or one that belongs to such a row. That is an InertRow: never in force,
-and named in the notices. The owner's rows are strict, and so is every value of
-a known field: there an unknown field or a wrong value is an error that names it.
+an unknown top-level key, and a row with an unknown field, or an unknown value
+in a field that names one of a list (_LISTS), or one that belongs to such a row.
+That is an InertRow: never in force, and named in the notices. Any other wrong
+value is an error that names it. The owner's rows are strict, but for one thing:
+an owner key of an unknown type is inert, so the owner's other keys still work.
 """
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import datetime
 from types import MappingProxyType
@@ -24,9 +24,9 @@ from typing import Any, Callable, ClassVar, Mapping
 import yaml
 
 from boxmunge.access.ids import (
-    ACCESS_FILE, KEY_KINDS, AccessFileError, IdKind, check_id, data_name, hash_text, id_of, nonce_text,
-    nonempty, nullable, one_of, parse_public_key, plugin_name, text, time_text, true_or_false,
-    unique_list,
+    ACCESS_FILE, FINGERPRINT_RE, KEY_KINDS, KEY_TYPE_RE, WORD_RE, AccessFileError, IdKind, check_id, data_name,
+    hash_text, id_of, nonce_text, nonempty, nullable, one_of_or_later, parse_public_key, plugin_name, text,
+    time_text, true_or_false, unique_list,
 )
 from boxmunge.access.presets import PRESETS
 from boxmunge.closed_manifest import check_fields, shown
@@ -40,8 +40,6 @@ ALL_PROJECTS = "*"
 READS: Mapping[str, str] = MappingProxyType({"logs": "project.logs", "security": "security.project"})
 TIERS = ("observe", "operate", "manage")
 APPROVALS = ("confirm", "envelope")
-
-_LOGGER = logging.getLogger("boxmunge")
 
 
 # --- rows -------------------------------------------------------------------
@@ -176,22 +174,34 @@ class InertRow:
 _PRINCIPAL_ID, _PROJECT_ID = id_of(IdKind.PRINCIPAL), id_of(IdKind.PROJECT)
 _RECEIPT = id_of(IdKind.RECEIPT)
 _LABELLED = {"label": text, "created_at": time_text}
+# The fields that name one of a list, which a later release may add to: what to call it, and the list.
+_LISTS: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType({
+    "type": ("principal type", tuple(cls.TYPE for cls in (OwnerPrincipal, AgentPrincipal, PluginPrincipal,
+                                                          WorkloadPrincipal))),
+    "kind": ("key type", tuple(KEY_KINDS)), "preset": ("preset", tuple(PRESETS)), "tier": ("tier", TIERS),
+    "reads": ("read", tuple(READS)), "approvals": ("approvals", APPROVALS)})
+
+
+def _listed(name):
+    return one_of_or_later(_LISTS[name][1], KEY_TYPE_RE if name == "kind" else WORD_RE)
+
+
 _CHECKS: Mapping[type, dict[str, Callable[[Any, str], Any]]] = {
     Project: {"id": _PROJECT_ID, "enrolled_at": time_text, "origin": text},
     OwnerPrincipal: _LABELLED,
     AgentPrincipal: {**_LABELLED, "issued_by": _PRINCIPAL_ID, "receipt": nullable(_RECEIPT)},
     PluginPrincipal: {"label": text, "plugin": plugin_name, "install_nonce": nullable(nonce_text)},
     WorkloadPrincipal: {**_LABELLED, "project": _PROJECT_ID},
-    Credential: {"principal": _PRINCIPAL_ID, "kind": one_of(tuple(KEY_KINDS)), "fingerprint": text,
+    Credential: {"principal": _PRINCIPAL_ID, "kind": _listed("kind"), "fingerprint": text,
                  "public_key": nonempty, "label": text, "added_at": time_text,
                  "expires_at": nullable(time_text), "origin": text, "reinstates": nullable(hash_text)},
     PresetGrant: {"id": id_of(IdKind.GRANT), "principal": _PRINCIPAL_ID, "project": _PROJECT_ID,
-                  "preset": one_of(tuple(PRESETS)), "granted_at": time_text, "granted_by": _PRINCIPAL_ID,
+                  "preset": _listed("preset"), "granted_at": time_text, "granted_by": _PRINCIPAL_ID,
                   "receipt": nullable(_RECEIPT), "expires_at": nullable(time_text)},
     PluginGrant: {"id": id_of(IdKind.GRANT), "principal": _PRINCIPAL_ID,
                   "project": lambda value, path: value if value == ALL_PROJECTS else _PROJECT_ID(value, path),
-                  "tier": nullable(one_of(TIERS)), "reads": unique_list(one_of(tuple(READS))),
-                  "origin": nonempty, "approvals": one_of(APPROVALS)},
+                  "tier": nullable(_listed("tier")), "reads": unique_list(_listed("reads")),
+                  "origin": nonempty, "approvals": _listed("approvals")},
     Flags: {"security_view": true_or_false},
     PairingConsumer: {"project": _PROJECT_ID, "principal": _PRINCIPAL_ID},
     PairingProvider: {"project": _PROJECT_ID},
@@ -223,7 +233,17 @@ def _known(cls, value, path, extra=()):
             item, nested = _known(_NESTED[cls][name], item, f"{path}.{name}")
             reason = reason or nested
         known[name] = item
-    return known, reason
+    return known, reason or _unknown_value(known)
+
+
+def _unknown_value(row) -> str | None:
+    """Why *row* is inert, when a field of it holds a value this release does not know."""
+    for name, (what, allowed) in _LISTS.items():
+        held = row.get(name)
+        for value in held if isinstance(held, list) else (held,):
+            if isinstance(value, str) and value not in allowed:
+                return f"this release does not know {what} `{shown(value)}`"
+    return None
 
 
 @dataclass(frozen=True)
@@ -286,14 +306,8 @@ _KNOWN = ("version", "owner", "projects", "principals", "credentials", "grants",
 
 
 def parse_access(data: bytes) -> AccessFile:
-    """The access file, checked; an AccessFileError names what is wrong."""
-    access = _parse(data)
-    for notice in access.notices:
-        _LOGGER.warning("%s: %s", ACCESS_FILE, notice)
-    return access
-
-
-def _parse(data: bytes) -> AccessFile:
+    """The access file, checked; an AccessFileError names what is wrong.
+    What is right but not usable here is in its notices, for the caller to show."""
     if len(data) > ACCESS_MAX_BYTES:
         raise AccessFileError(f"{ACCESS_FILE} is over {ACCESS_MAX_BYTES} bytes.")
     try:
@@ -334,8 +348,8 @@ def _access(raw) -> AccessFile:
     principals = {}
     for key, value in _mapped(raw["principals"], "principals").items():
         path = f"principals.{check_id(IdKind.PRINCIPAL, key, f'principals key {shown(key)}')}"
-        kind = text(_mapped(value, path).get("type"), f"{path}.type")
-        cls, row, reason = _PRINCIPAL_TYPES.get(kind), None, f"this release does not know principal type `{shown(kind)}`"
+        kind = _listed("type")(_mapped(value, path).get("type"), f"{path}.type")
+        cls, row, reason = _PRINCIPAL_TYPES.get(kind), None, _unknown_value({"type": kind})
         if cls:
             known, reason = (value, None) if cls is OwnerPrincipal else _known(cls, value, path, ("type",))
             row = _row(cls, known, path, ("type",))
@@ -347,8 +361,9 @@ def _access(raw) -> AccessFile:
     for key, value in _mapped(raw["credentials"], "credentials").items():
         path = f"credentials.{check_id(IdKind.CREDENTIAL, key, f'credentials key {shown(key)}')}"
         of_owner = _mapped(value, path).get("principal") == owner
-        known, reason = (value, None) if of_owner else _known(Credential, value, path)
-        row = _credential(_row(Credential, known, path), path)
+        known, reason = (value, _unknown_value(value)) if of_owner else _known(Credential, value, path)
+        row = _row(Credential, known, path)
+        _check_key(row, path, usable=not reason and row.principal not in unused)
         if in_force("credentials", key, value, reason, row.principal):
             credentials[key] = row
     grants = []
@@ -403,14 +418,17 @@ def _unique(values, path, name):
         seen.add(value)
 
 
-def _credential(row: Credential, path: str) -> Credential:
+def _check_key(row: Credential, path: str, *, usable: bool) -> None:
+    """The key against its type and fingerprint. An inert row's fingerprint may be of a form unknown here."""
     kind, _, encoded = row.public_key.partition(" ")
-    key = parse_public_key(kind, encoded, f"{path}.public_key")
-    if key.kind != row.kind:
+    if kind != row.kind:
         raise ValueError(f"{path}.kind does not match its public key.")
-    if key.fingerprint != row.fingerprint:
+    if kind in KEY_KINDS:
+        sound = parse_public_key(kind, encoded, f"{path}.public_key").fingerprint == row.fingerprint
+    else:
+        sound = FINGERPRINT_RE.fullmatch(row.fingerprint)
+    if not sound and (usable or row.fingerprint.startswith("SHA256:")):
         raise ValueError(f"{path}.fingerprint does not match its public key.")
-    return row
 
 
 def _grant(value, path, principals, unused) -> tuple[Grant | None, str | None]:
@@ -423,8 +441,6 @@ def _grant(value, path, principals, unused) -> tuple[Grant | None, str | None]:
     if cls is None:
         raise ValueError(f"{path}.principal must be a project-agent or plugin principal in this file.")
     known, reason = _known(cls, value, path)
-    if cls is PresetGrant and "preset" in known and text(known["preset"], f"{path}.preset") not in PRESETS:
-        reason = f"this release does not know preset `{shown(known.pop('preset'))}`"
     if reason:                       # a shape of a later release: it may lack fields too
         for name, item in known.items():
             _CHECKS[cls][name](item, f"{path}.{name}")
@@ -466,6 +482,7 @@ def _check_references(access: AccessFile) -> None:
     for key, row in access.credentials.items():
         principal(row.principal, f"credentials.{key}.principal", OwnerPrincipal, AgentPrincipal)
     unique(access.credentials.values(), "credentials", "fingerprint")
+    unique(access.credentials.values(), "credentials", "public_key")      # an inert row may write the first otherwise
     unique(access.grants, "grants", "id")
     _unique([f"{grant.principal} on {grant.project}" for grant in access.grants], "grants", "principal")
     for n, grant in enumerate(access.grants):
@@ -537,7 +554,7 @@ def render_access(access: AccessFile) -> bytes:
         data = dumped.encode("utf-8")
     except (yaml.YAMLError, ValueError, RecursionError) as exc:
         raise AccessFileError(f"{ACCESS_FILE} cannot be written: {exc}") from exc
-    back = _parse(data)
+    back = parse_access(data)
     if replace(back, extra=access.extra, inert=access.inert) != access or not _same(_opaque(back), _opaque(access)):
         raise AccessFileError(f"{ACCESS_FILE} cannot be written: a value would change when read back.")
     return data

@@ -172,6 +172,18 @@ def one_of(allowed):
     return check
 
 
+# What a later release may add to a list of values: a short word, or an SSH key type.
+WORD_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
+KEY_TYPE_RE = re.compile(r"(?:ssh|ecdsa-sha2)-[a-z0-9-]{1,60}(?:@openssh\.com)?|sk-[a-z0-9-]{1,60}@openssh\.com")
+
+
+def one_of_or_later(allowed, form):
+    """One of *allowed*, or a value in the *form* a later release would give a new one."""
+    def check(value, path):
+        return value if isinstance(value, str) and form.fullmatch(value) else one_of(allowed)(value, path)
+    return check
+
+
 def nullable(check):
     return lambda value, path: None if value is None else check(value, path)
 

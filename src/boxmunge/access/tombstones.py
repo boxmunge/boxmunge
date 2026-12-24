@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from boxmunge.access.ids import (
-    ACCESS_FILE, FINGERPRINT_RE, AccessFileError, IdKind, check_id, format_time, is_id, is_service_id, one_of,
+    ACCESS_FILE, AccessFileError, IdKind, check_id, format_time, is_id, is_service_id, one_of,
     text, time_text,
 )
 from boxmunge.closed_manifest import shown
@@ -76,8 +76,8 @@ def _tombstone(record: dict, seq: int, prev: str) -> Tombstone:
     if not is_id(IdKind.PRINCIPAL, record["by"]) and not text(record["by"], "by").startswith("svc:"):
         raise ValueError(_BY)
     fingerprint = record.get("fingerprint")
-    if kind == "credential" and (not isinstance(fingerprint, str) or not FINGERPRINT_RE.fullmatch(fingerprint)):
-        raise ValueError("fingerprint must be a SHA256 key fingerprint.")
+    if kind == "credential":
+        text(fingerprint, "fingerprint")       # as the access file had it; compared as it is
     digest = "sha256:" + hashlib.sha256(_canonical(record)).hexdigest()
     known = {name: record[name] for name in _REQUIRED}
     known["fingerprint"] = fingerprint if isinstance(fingerprint, str) else None

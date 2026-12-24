@@ -2,7 +2,6 @@
 """The access file: what parses and what is written."""
 from __future__ import annotations
 
-import logging
 from datetime import date, datetime
 
 import pytest
@@ -84,8 +83,8 @@ def test_an_unknown_field_in_an_owner_row_or_the_pointer_is_refused_by_name(path
     (["principals", make_id("pr", 8)], {"type": "plugin", "label": "x", "plugin": "starter", "install_nonce": None},
      "principals has plugin starter twice"),
     (["principals", OWNER, "type"], "operator", "owner must name a principal in this file of type owner"),
-    (["principals", AGENT, "type"], ["owner"], "type must be one printable line"),
-    (["principals", AGENT, "type"], DELETE, "type must be one printable line"),
+    (["principals", AGENT, "type"], ["owner"], "type must be owner or project-agent"),
+    (["principals", AGENT, "type"], DELETE, "type must be owner or project-agent"),
     (["principals", AGENT, "label"], "two\nlines", "label must be one printable line"),
     (["principals", PLUGIN, "plugin"], 5, "plugin: Invalid"),
     (["principals", PLUGIN, "install_nonce"], "A" * 32, "install_nonce must be 32"),
@@ -101,16 +100,16 @@ def test_an_unknown_field_in_an_owner_row_or_the_pointer_is_refused_by_name(path
     (["grants", 0, "principal"], WORKLOAD, "must be a project-agent or plugin principal"),
     (["grants", 0, "project"], "*", r"grants\[0\].project must be a project id"),
     (["grants", 0, "project"], make_id("pj", 9), "not enrolled"),
-    (["grants", 0, "preset"], 5, "preset must be one printable line"),
+    (["grants", 0, "preset"], 5, "preset must be observe or maintain"),
     (["grants", 0, "expires_at"], "soon", "expires_at must be a quoted UTC time"),
     (["grants", 1, "id"], AGENT_GRANT, "grants has id"),
-    (["grants", 1, "tier"], "owner", "tier must be observe or operate or manage"),
+    (["grants", 1, "tier"], "Full access", "tier must be observe or operate or manage"),
     (["grants", 1, "reads"], [], "tier may be null only when reads"),
     (["grants", 1, "reads"], ["logs", "logs"], "must not repeat"),
-    (["grants", 1, "reads"], ["backups"], r"reads\[0\] must be logs or security"),
+    (["grants", 1, "reads"], ["Backups"], r"reads\[0\] must be logs or security"),
     (["grants", 1, "reads"], [["logs"]], r"reads\[0\] must be logs or security"),
     (["grants", 2, "reads"], ["logs"], "reads must be empty on project"),
-    (["grants", 1, "approvals"], "never", r"grants\[1\].approvals must be confirm or envelope"),
+    (["grants", 1, "approvals"], "never!", r"grants\[1\].approvals must be confirm or envelope"),
     (["grants", 1, "approvals"], None, r"grants\[1\].approvals must be confirm or envelope"),
     (["flags", AGENT], {"security_view": True}, "of type plugin"),
     (["flags", PLUGIN, "security_view"], 1, "must be true or false"),
@@ -223,10 +222,9 @@ def test_approvals_defaults_to_confirm_and_is_written():
     assert yaml.safe_load(render_access(access))["grants"][1]["approvals"] == "confirm"
 
 
-def test_envelope_is_kept_noticed_and_behaves_as_confirm(caplog):
-    with caplog.at_level(logging.WARNING, logger="boxmunge"):
-        access = parse_document(changed(["grants", 1, "approvals"], "envelope"))
+def test_envelope_is_kept_noticed_and_behaves_as_confirm():
+    access = parse_document(changed(["grants", 1, "approvals"], "envelope"))
     notice = f"{PLUGIN_GRANT}: approvals: envelope needs 0.14.4; treated as confirm until then"
-    assert access.notices == (notice,) and notice in caplog.text
+    assert access.notices == (notice,)
     assert access.grants[1].effective_approvals == "confirm"
     assert yaml.safe_load(render_access(access))["grants"][1]["approvals"] == "envelope"

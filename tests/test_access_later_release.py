@@ -56,10 +56,11 @@ def _sorted(document):
     (["pairings", 0, "consumer"], {("pairings", PAIRING)}), (["pairings", 0, "provider"], {("pairings", PAIRING)}),
 ])
 def test_a_row_with_an_unknown_field_is_kept_and_not_in_force(path, inert, caplog):
-    with caplog.at_level(logging.WARNING, logger="boxmunge"):
+    with caplog.at_level(logging.DEBUG):
         access = _kept(changed([*path, "colour"], ODD))
+    assert caplog.records == []            # every command reads the file: the caller shows the notices
     assert _inert(access) == inert and len(access.notices) == len(inert)
-    assert "(`colour`)" in access.notices[0] and access.notices[0] in caplog.text
+    assert "(`colour`)" in access.notices[0]
     view = AccessView(access, read_ledger(None, GENESIS))
     assert view.credential_refusal(OWNER_KEY, NOW) is None
     in_force = {("grants", grant.id) for id in (AGENT, PLUGIN) for grant in view.grants_for(id, NOW)}
@@ -71,7 +72,7 @@ def test_a_row_with_an_unknown_field_is_kept_and_not_in_force(path, inert, caplo
     (["principals", AGENT, "label"], "", "label must be"), (["credentials", AGENT_KEY, "added_at"], "now", "added_at"),
     (["credentials", AGENT_KEY, "fingerprint"], "SHA256:x", "fingerprint does not match"),
     (["grants", 0, "granted_at"], 5, "granted_at"), (["grants", 0, "preset"], None, "preset"),
-    (["grants", 1, "tier"], "owner", "tier must be"), (["pairings", 0, "events"], "yes", "events must be"),
+    (["grants", 1, "tier"], "Owner", "tier must be"), (["pairings", 0, "events"], "yes", "events must be"),
     (["projects", "shop", "id"], "shop", "projects.shop.id"), (["flags", PLUGIN, "security_view"], 1, "true or false"),
 ])
 def test_a_wrong_value_in_a_known_field_is_still_refused(path, value, message):
@@ -106,6 +107,86 @@ def test_an_unknown_preset_or_grant_shape_is_kept_and_not_in_force():
         document = make_document()
         document["grants"][0] = {"id": AGENT_GRANT, "principal": AGENT} | row
         assert _inert(_kept(document)) == {("grants", AGENT_GRANT)}
+
+
+LATER_TYPES = ["ssh-ed448", "ssh-mldsa44-ed25519@openssh.com", "ecdsa-sha2-nistp777", "sk-ssh-ed448@openssh.com"]
+MALFORMED = ["", " ", "Uppercase", "two words", "a" * 41, "new\nline", "caf\u00e9", "-dash", 5, True, ["x"], {}]
+
+
+@pytest.mark.parametrize("path, value, what", [
+    (["principals", AGENT, "type"], "operator", "principal type `operator`"),
+    (["grants", 0, "preset"], "admin", "preset `admin`"), (["grants", 1, "tier"], "audit-only", "tier `audit-only`"),
+    (["grants", 1, "reads"], ["logs", "backups"], "read `backups`"), (["grants", 1, "approvals"], "never", "approvals `never`"),
+])
+def test_an_unknown_value_makes_its_row_inert(path, value, what):
+    access = _kept(changed(path, value))
+    assert f"is kept but not in force: this release does not know {what}" in access.notices[0]
+    row = make_document()[path[0]][path[1]]
+    assert (path[0], row.get("id", path[1])) in _inert(access)
+    view = AccessView(access, read_ledger(None, GENESIS))
+    assert view.credential_refusal(OWNER_KEY, NOW) is None
+    in_force = {grant.id for id in (AGENT, PLUGIN) for grant in view.grants_for(id, NOW)}
+    assert not in_force & {key for _section, key in _inert(access)} and in_force
+
+
+@pytest.mark.parametrize("path", [
+    ["principals", AGENT, "type"], ["credentials", AGENT_KEY, "kind"], ["credentials", OWNER_KEY, "kind"],
+    ["grants", 0, "preset"], ["grants", 1, "tier"], ["grants", 1, "reads"], ["grants", 1, "approvals"]])
+@pytest.mark.parametrize("value", MALFORMED)
+def test_a_value_no_release_would_write_is_an_error(path, value):
+    with pytest.raises(AccessFileError, match=path[-1]):
+        parse_document(changed(path, [value] if path[-1] == "reads" else value))
+
+
+def _later_key(id, holder, kind="ssh-ed448", **fields):
+    row = credential_row(holder, 2, kind=kind, public_key=f"{kind} AAAA+/=", fingerprint="SHA3:later form")
+    return changed(["credentials", id], row | fields)
+
+
+@pytest.mark.parametrize("kind", LATER_TYPES)
+@pytest.mark.parametrize("principal", [AGENT, OWNER])
+def test_a_key_of_an_unknown_type_is_inert_whoever_holds_it(kind, principal):
+    access = _kept(_later_key(AGENT_KEY, principal, kind))
+    assert _inert(access) == {("credentials", AGENT_KEY)}
+    view = AccessView(access, read_ledger(None, GENESIS))
+    assert view.credential_for_key("SHA3:later form") == AGENT_KEY
+    assert f"does not know key type `{kind}`" in view.credential_refusal(AGENT_KEY, NOW)
+    assert view.credential_refusal(OWNER_KEY, NOW) is None
+
+
+@pytest.mark.parametrize("kind", ["ssh-", "rsa", "sk-ssh-ed448", "ssh-ed448@example.com", "ecdsa-nistp256", "SSH-ED448"])
+def test_a_key_type_of_no_known_form_is_an_error(kind):
+    with pytest.raises(AccessFileError, match="kind must be"):
+        parse_document(_later_key(AGENT_KEY, AGENT, kind))
+
+
+@pytest.mark.parametrize("principal", [AGENT, OWNER])
+@pytest.mark.parametrize("fields, message", [
+    ({"public_key": "ssh-ed25519 AAAA"}, "kind does not match"), ({"expires_at": "soon"}, "expires_at"),
+    ({"fingerprint": "SHA256:short"}, "fingerprint does not match"), ({"fingerprint": "a\nb"}, "fingerprint must be"),
+    ({"fingerprint": "x" * 501}, "fingerprint must be"), ({"principal": "xx_1"}, "principal must be"),
+])
+def test_the_rest_of_a_key_of_an_unknown_type_is_still_checked(principal, fields, message):
+    with pytest.raises(AccessFileError, match=message):
+        parse_document(_later_key(AGENT_KEY, principal, **fields))
+
+
+def test_only_the_key_type_of_an_owner_row_may_be_unknown():
+    with pytest.raises(AccessFileError, match="Unknown field"):
+        parse_document(_later_key(AGENT_KEY, OWNER, colour="red"))
+    with pytest.raises(AccessFileError, match="fingerprint does not match"):
+        parse_document(changed(["credentials", OWNER_KEY, "fingerprint"], "SHA3:later form"))
+    with pytest.raises(AccessFileError, match="of type owner"):
+        parse_document(changed(["principals", OWNER, "type"], "operator"))
+
+
+def test_a_key_is_taken_whatever_form_its_fingerprint_has():
+    document = changed(["credentials", AGENT_KEY, "colour"], 1)
+    document["credentials"][AGENT_KEY]["fingerprint"] = "SHA3:later form"
+    assert _inert(_kept(document)) == {("credentials", AGENT_KEY)}
+    document["credentials"][make_id("cr", 7)] = credential_row(OWNER, 2)
+    with pytest.raises(AccessFileError, match="credentials has public_key .* twice"):
+        parse_document(document)
 
 
 def test_a_row_that_names_nothing_in_the_file_is_still_refused():
@@ -166,7 +247,9 @@ def test_fields_a_later_release_added_are_kept_in_the_chain(fields):
 
 
 @pytest.mark.parametrize("fields", [{"id": 5}, {"kind": ""}, {"revoked_at": "now"}, {"by": "root"}, {"reason": None},
-                                    {"kind": "credential", "id": AGENT_KEY}, {"kind": "grant", "id": "dv_1"}])
+                                    {"kind": "credential", "id": AGENT_KEY},
+                                    {"kind": "credential", "id": AGENT_KEY, "fingerprint": "a\nb"},
+                                    {"kind": "credential", "id": AGENT_KEY, "fingerprint": "x" * 501}, {"kind": "grant", "id": "dv_1"}])
 def test_a_wrong_value_that_every_line_has_is_a_fault(fields):
     data, head = later_chain(fields)
     assert "corrupt at line 1" in read_ledger(data, head).fault
