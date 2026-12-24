@@ -133,6 +133,7 @@ class BoxPaths:
                              else root / "access-state")
         self.access_tombstones = self.access_state / "access-tombstones.jsonl"
         self.access_marker = self.access_state / "migrated"
+        self.access_requests = self.access_state / "requests.jsonl"
         self.version_file = self.config / "version"
         self.system = root / "system"
         self.system_compose = self.system / "compose.yml"
