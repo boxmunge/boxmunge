@@ -236,7 +236,8 @@ def test_a_pass_the_run_recorded_is_not_contradicted(paths, box, root, sent, uni
     sched.alert_time_limit(paths)
     record = rec.load(paths)
     assert record["result"]["outcome"] == "passed" and "scheduled" not in record
-    assert sent == [] and "Weekly self-test not finished" in _log(paths)
+    assert sent == [] and "the result already recorded stands" in _log(paths)
+    assert "Weekly self-test not finished" not in _log(paths)
 
 
 def test_a_pass_before_the_alert_was_delivered_ends_the_retries(paths, box, root, unit,

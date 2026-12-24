@@ -273,7 +273,11 @@ def alert_time_limit(paths: BoxPaths) -> None:
                 return
             log_error(COMPONENT, f"Alert not delivered in {ALERT_RETRY.days * 24} hours ({why}); "
                                  f"it is not sent again", paths)
-        log_error(COMPONENT, f"Weekly self-test not finished: {why}", paths)
+        if result is None:
+            log_operation(COMPONENT, f"Weekly self-test ended early, and the result already "
+                                     f"recorded stands: {why}", paths)
+        else:
+            log_error(COMPONENT, f"Weekly self-test not finished: {why}", paths)
     # Last: an alert that went out and a record that then cannot be written
     # is said again, and the failed write is reported by the tick.
     rec.scheduled_over(paths, stopped["invocation"])
