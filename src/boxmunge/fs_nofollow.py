@@ -390,21 +390,26 @@ def _chown_entry(name: str, dirfd: int, where: str, owner: tuple[int, int]) -> N
         os.close(fd)
 
 
-def copy_entry_nofollow(src_dir: int, name: str, dest_dir: int) -> None:
+def copy_entry_nofollow(src_dir: int, name: str, dest_dir: int, *,
+                        keep_owner: bool = False) -> None:
     """Copy entry ``name`` of the open directory ``src_dir`` into the open
     directory ``dest_dir``, never through a link on either side: a link is
     copied as a link; a regular file through descriptors that refuse a link
     and never block on a FIFO, its destination created exclusively (a name
     planted there is refused, not written through); a directory
     recursively, through directory descriptors. Modes are kept without the
-    setuid and setgid bits. Anything else raises OSError."""
+    setuid and setgid bits. Anything else raises OSError.
+
+    With ``keep_owner`` whoever could read a file or directory can read its
+    copy: owner and group are kept, and where this process may not give them
+    and the mode gives them more than everyone else, OSError is raised."""
     st = os.stat(name, dir_fd=src_dir, follow_symlinks=False)
     # Never setuid or setgid: root makes these files, in a tree deploy owns.
     mode = stat.S_IMODE(st.st_mode) & 0o1777
     if stat.S_ISLNK(st.st_mode):
         os.symlink(os.readlink(name, dir_fd=src_dir), name, dir_fd=dest_dir)
     elif stat.S_ISREG(st.st_mode):
-        _copy_file(src_dir, name, dest_dir, mode)
+        _copy_file(src_dir, name, dest_dir, mode, keep_owner)
     elif stat.S_ISDIR(st.st_mode):
         os.mkdir(name, 0o700, dir_fd=dest_dir)
         src = os.open(name, _DIR_FLAGS, dir_fd=src_dir)
@@ -412,7 +417,9 @@ def copy_entry_nofollow(src_dir: int, name: str, dest_dir: int) -> None:
             dest = os.open(name, _DIR_FLAGS, dir_fd=dest_dir)
             try:
                 for child in sorted(os.listdir(src)):
-                    copy_entry_nofollow(src, child, dest)
+                    copy_entry_nofollow(src, child, dest, keep_owner=keep_owner)
+                if keep_owner:
+                    _give_owner(dest, st, name)
                 os.fchmod(dest, mode)
             finally:
                 os.close(dest)
@@ -422,17 +429,33 @@ def copy_entry_nofollow(src_dir: int, name: str, dest_dir: int) -> None:
         raise OSError(f"{name} is not a file, directory or link; refusing to copy it")
 
 
-def _copy_file(src_dir: int, name: str, dest_dir: int, mode: int) -> None:
+def _give_owner(fd: int, st: os.stat_result, name: str) -> None:
+    now = os.fstat(fd)
+    if (now.st_uid, now.st_gid) == (st.st_uid, st.st_gid):
+        return
+    try:
+        os.fchown(fd, st.st_uid, st.st_gid)
+    except PermissionError as e:
+        mode = stat.S_IMODE(st.st_mode)
+        if (mode >> 6 | mode >> 3) & 0o5 & ~mode:   # read or search, not for others
+            raise OSError(f"{name} belongs to {st.st_uid}:{st.st_gid}, which its copy cannot, "
+                          f"and mode {mode:o} lets only them read it") from e
+
+
+def _copy_file(src_dir: int, name: str, dest_dir: int, mode: int, keep_owner: bool) -> None:
     src = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
                   dir_fd=src_dir)
     try:
-        if not stat.S_ISREG(os.fstat(src).st_mode):
+        st = os.fstat(src)
+        if not stat.S_ISREG(st.st_mode):
             raise OSError(f"{name} changed while it was copied; refusing to copy it")
         dest = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                        0o600, dir_fd=dest_dir)
         try:
             while chunk := os.read(src, 1 << 20):
                 _write_all(dest, chunk, name)
+            if keep_owner:
+                _give_owner(dest, st, name)
             os.fchmod(dest, mode)
         finally:
             os.close(dest)

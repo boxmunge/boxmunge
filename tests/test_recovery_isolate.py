@@ -104,6 +104,25 @@ def test_files_that_are_read_are_copied(bench: Bench) -> None:
     assert bench.problems(bench.resolved()) == []
 
 
+def test_a_copy_a_service_reads_keeps_its_owner_and_an_env_file_is_deploys(
+        bench: Bench, monkeypatch) -> None:
+    (bench.live / "key").write_text("k")
+    (bench.live / "app.env").write_text("KEY=1\n")
+    bench.web["volumes"] = [bench.bind("key", read_only=True)]
+    bench.web["env_file"] = [{"path": str(bench.live / "app.env")}]
+    kept, deploys = [], []
+    real = isolate.copy_entry_nofollow
+
+    def copy(src: int, name: str, dest: int, *, keep_owner: bool) -> None:
+        kept.append((name, keep_owner))
+        real(src, name, dest, keep_owner=keep_owner)
+    monkeypatch.setattr(isolate, "copy_entry_nofollow", copy)
+    monkeypatch.setattr(isolate, "chown_tree_deploy",
+                        lambda holder: deploys.extend(p.name for p in holder.iterdir()))
+    bench.build()
+    assert sorted(kept) == [("app.env", False), ("key", True)] and deploys == ["app.env"]
+
+
 def test_a_directory_that_is_written_starts_as_an_empty_volume(bench: Bench) -> None:
     (bench.live / "uploads").mkdir(mode=0o750)
     (bench.live / "uploads" / "photo").write_text("live data")

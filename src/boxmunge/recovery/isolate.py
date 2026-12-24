@@ -270,8 +270,9 @@ class _Builder:
         return out
 
     def _copy(self, source: Path, *, private: bool = False) -> Path:
-        """A copy of a live file or directory in the run's directory; one
-        only Compose reads is `private`."""
+        """A copy of a live file or directory in the run's directory, with
+        its owner and mode, so a service can read the copy if it can read the
+        original; one only Compose reads is `private`, and deploy's."""
         if source in self.copied:
             return self.copied[source]
         holder = self.directory / f"copy-{len(self.copied)}"
@@ -289,10 +290,11 @@ class _Builder:
                 chmod_nofollow(holder, 0o700 if private else 0o711)
                 dest_dir = open_dir_path(holder)
                 try:
-                    copy_entry_nofollow(src_dir, source.name, dest_dir)
+                    copy_entry_nofollow(src_dir, source.name, dest_dir, keep_owner=not private)
                 finally:
                     os.close(dest_dir)
-                chown_tree_deploy(holder)   # as in a run by deploy, which must be able to clear it
+                if private:
+                    chown_tree_deploy(holder)
             finally:
                 os.close(src_dir)
         except OSError as e:

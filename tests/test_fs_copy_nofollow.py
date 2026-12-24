@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import errno
 import os
+from types import SimpleNamespace
 
 import pytest
 
+from boxmunge import fs_nofollow
 from boxmunge.fs_nofollow import copy_entry_nofollow
 from boxmunge.git_slot import copy_project_entries
 from boxmunge.git_target import GitTarget
@@ -35,6 +37,42 @@ def test_files_dirs_and_links_are_copied_as_they_are(dirs, tmp_path) -> None:
     assert (dest / "tree" / "sub" / "run.sh").stat().st_mode & 0o777 == 0o750
     assert os.readlink(dest / "tree" / "out") == str(tmp_path)
     assert os.readlink(dest / "dirlink") == str(tmp_path)
+
+
+def test_the_owner_is_kept_for_each_file_and_directory_when_asked(dirs, monkeypatch) -> None:
+    src, dest, sfd, dfd = dirs
+    (src / "tree" / "sub").mkdir(parents=True)
+    (src / "tree" / "sub" / "key").write_text("k")
+    (src / "tree" / "sub" / "key").chmod(0o600)
+    os.symlink("sub", src / "tree" / "link")
+    given = []
+    monkeypatch.setattr(fs_nofollow, "_give_owner",
+                        lambda _fd, st, name: given.append((name, st.st_ino)))
+    copy_entry_nofollow(sfd, "tree", dfd, keep_owner=True)
+    assert given == [(p.name, p.stat().st_ino) for p in
+                     (src / "tree/sub/key", src / "tree/sub", src / "tree")]
+    assert (dest / "tree" / "sub" / "key").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("mode, refused", [
+    (0o600, True), (0o640, True), (0o750, True), (0o644, False), (0o755, False), (0o604, False)])
+def test_an_owner_that_cannot_be_kept_matters_when_others_may_read_less(
+        dirs, monkeypatch, mode, refused) -> None:
+    _src, dest, _sfd, _dfd = dirs
+    asked = []
+
+    def fchown(_fd: int, uid: int, gid: int) -> None:
+        asked.append((uid, gid))
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(os, "fchown", fchown)
+    original = SimpleNamespace(st_uid=4242, st_gid=4343, st_mode=0o100000 | mode)
+    with (dest / "copy").open("w") as f:
+        if refused:
+            with pytest.raises(OSError, match=f"key belongs to 4242:4343.*{mode:o}"):
+                fs_nofollow._give_owner(f.fileno(), original, "key")
+        else:
+            fs_nofollow._give_owner(f.fileno(), original, "key")
+    assert asked == [(4242, 4343)]
 
 
 def test_a_name_planted_at_the_destination_is_refused_not_written_through(dirs,

@@ -5,6 +5,7 @@ the running project left exactly as it was."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import uuid
@@ -16,6 +17,7 @@ from boxmunge.commands.backup_cmd import run_backup
 from boxmunge.commands.backup_sync_cmd import run_backup_sync
 from boxmunge.recovery import COULD_NOT_RUN, FAILED, MISSING, PASSED, budget, cleanup, evidence
 from boxmunge.recovery.run import rehearse
+from boxmunge.userns.offset import remap_offset
 from tests.deploy_helpers import mark_deployed
 from tests.snapshot_signing_helpers import trust_backup_signer
 
@@ -34,14 +36,17 @@ services:
     smoke: boxmunge-scripts/smoke.sh
     writable:
       external: true
+  reader:
+    internal: true
 backup:
   type: custom
   service: app
   dump_command: "cat /data/value"
   restore_command: "cat > /data/value.new && mv /data/value.new /data/value"
 """
-# Loads its data once at startup; joined to a network it shares with others,
-# under a fixed name, with a directory of the host's that it writes.
+# `app` loads its data once at startup; joined to a network it shares with
+# others, under a fixed name, with a directory of the host's that it writes.
+# `reader` is not root, and stops unless it can read a file only it may read.
 COMPOSE = """\
 services:
   app:
@@ -54,6 +59,14 @@ services:
     networks: [shared]
     ports: ["127.0.0.1::3000"]
     volumes: [data:/data, ./uploads:/uploads]
+    depends_on: [reader]
+  reader:
+    image: alpine:3.20
+    init: true
+    restart: unless-stopped
+    user: "{reader}"
+    command: ["sh", "-c", "cat /reader.key && exec sleep 3600"]
+    volumes: ["./reader.key:/reader.key:ro"]
 volumes:
   data:
 networks:
@@ -118,7 +131,13 @@ def shop(int_paths, monkeypatch):
     (shop.dir / "uploads").mkdir()
     (shop.dir / "uploads" / "photo").write_text("live")
     (shop.dir / "manifest.yml").write_text(MANIFEST.format(project=name))
-    (shop.dir / "compose.yml").write_text(COMPOSE.format(project=name))
+    key = shop.dir / "reader.key"
+    key.write_text("only for its owner")
+    key.chmod(0o600)
+    reader = os.getuid() or 1000   # as root, any user will do: the file is given to it
+    if os.getuid() == 0:
+        os.chown(key, remap_offset(int_paths) + reader, -1)
+    (shop.dir / "compose.yml").write_text(COMPOSE.format(project=name, reader=reader))
     (shop.dir / "compose.boxmunge.yml").write_text(OVERLAY)
     (shop.dir / "boxmunge-scripts" / "smoke.sh").write_text(SMOKE)
     mark_deployed(int_paths, name)
@@ -169,9 +188,13 @@ def test_the_off_site_backup_is_restored_beside_the_running_project(shop: Shop) 
     assert (last["outcome"], last["cause"]) == (PASSED, None), last
     assert last["coverage"] == evidence.WITH_CHECKS
     assert {c["name"]: c["result"] for c in last["checks"]} == {
-        "snapshot": "pass", "restore": "pass", "app smoke test": "pass", "app container": "pass"}
+        "snapshot": "pass", "restore": "pass", "app smoke test": "pass", "app container": "pass",
+        "reader container": "pass"}
 
-    [copy] = shop.seen
+    copy, reader = sorted(shop.seen, key=lambda c: c["Name"])
+    [key] = reader["Mounts"]
+    assert "/rehearsal/" in key["Source"] and not key["RW"]
+    assert reader["Config"]["User"] != "0" and reader["State"]["Running"]
     assert set(copy["NetworkSettings"]["Networks"]) == {f"{shop.name}-rehearsal_rehearsal"}
     assert not copy["HostConfig"]["PortBindings"] and not copy["HostConfig"]["Privileged"]
     assert copy["HostConfig"]["RestartPolicy"]["Name"] in ("", "no")
