@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
 
+from boxmunge.access import store
 from boxmunge.api import job_worker
 from boxmunge.api.actions import build_registry
 from boxmunge.api.audit import AuditLog
@@ -15,15 +17,16 @@ from boxmunge.api.invoke import Invoker
 from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.worker_identity import WorkerIdentity
+from tests.access_helpers import OWNER, OWNER_KEY, put_access
 from tests.api.fakes import StubHost
 
 MANIFEST = "id: shop\nsource: bundle\nproject: shop\nhosts: [shop.example.com]\nservices:\n  web:\n    port: 8080\n{backup}"
 
 
-def _invoke(paths):
+def _invoke(paths, principal=Principal.operator(), access=None):
     invoker = Invoker(build_registry(), paths, StubHost(),
-                      AuditLog(paths.audit_log, create=True), jobs=True)
-    return invoker.invoke("project.backup", {"project": "shop"}, Principal.operator())
+                      AuditLog(paths.audit_log, create=True), jobs=True, access=access)
+    return invoker.invoke("project.backup", {"project": "shop"}, principal)
 
 
 def _shop(paths, backup: str) -> None:
@@ -57,7 +60,9 @@ def test_configured_backup_is_queued(paths):
 
 def test_queued_backup_refuses_a_manifest_changed_to_none(paths, monkeypatch):
     _shop(paths, "backup:\n  type: filesystem\n  service: web\n  dump_command: tar c /data\n")
-    job_id = _invoke(paths).data["id"]
+    put_access(paths)
+    access = partial(store.load_view, paths)
+    job_id = _invoke(paths, Principal.owner(OWNER, "ssh", OWNER_KEY), access).data["id"]
     paths.project_manifest("shop").write_text(
         MANIFEST.format(backup="backup:\n  type: none\n"))
     monkeypatch.setattr(job_worker, "current",
@@ -70,7 +75,7 @@ def test_queued_backup_refuses_a_manifest_changed_to_none(paths, monkeypatch):
     monkeypatch.setattr("boxmunge.api.actions.operate_runtime.snapshot_locked",
                         snapshot)
 
-    assert job_worker.run_job(paths, job_id, build_registry(), StubHost()) == 0
+    assert job_worker.run_job(paths, job_id, build_registry(), StubHost(), access=access) == 0
 
     record = json.loads((paths.jobs_dir / f"{job_id}.json").read_text())
     assert record["state"] == "failed"
