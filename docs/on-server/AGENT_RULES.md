@@ -10,13 +10,52 @@ The deploy shell is a **restricted shell** that dispatches commands directly -- 
 
 Run these commands in order:
 
-1. `help` -- see all available commands (`help <command>` shows one command's usage; it never runs the command)
-2. `status` -- check the current state of all projects (a project shown `patched` needs its fix brought into the repo: see "Autofix" below)
-3. `agent-help <topic>` -- read documentation (images, conventions, writable, rules, operations, security, supply-chain, archetypes, cve, cve-incident, upgrade, architecture)
+1. `access whoami` -- see which key you are using, which projects it covers and what it may do (MCP: `access_whoami`)
+2. `help` -- see all available commands (`help <command>` shows one command's usage; it never runs the command)
+3. `status` -- check the current state of all projects (a project shown `patched` needs its fix brought into the repo: see "Autofix" below)
+4. `agent-help <topic>` -- read documentation (images, conventions, writable, rules, operations, security, supply-chain, archetypes, cve, cve-incident, upgrade, architecture)
 
 **Before you write or change a Dockerfile, read `agent-help images`.** Use the smallest official
 image for your stack, pinned by digest, with a multi-stage build. Every OS package in the image can
 trigger a CVE quarantine, including packages your app never uses.
+
+---
+
+## Your Key and Its Limits
+
+The owner may have given you a **project key**: it covers the projects `access whoami` names, and
+only what its preset allows. An owner key covers the whole box. The rest of this document lists
+commands for both, so with a project key some of them are refused.
+
+- **Only with an owner key:** `diff`, `doctor`, `health`, `check-all`, `caddy-status`, `recover`,
+  `restore`, `add-git-project`, `project-delete`, `supply-chain trust`, `upgrade` and its checks, the
+  `plugin` commands, and `secrets ... --host`. With a project key, use `stage <project> --dry-run` in
+  place of `diff`, and `status` and `check <project>` in place of `doctor` and `health`. For the rest,
+  ask the owner to run the command.
+- **Only with `maintain`:** everything that changes the project, `validate`, `--dry-run` and reading
+  secrets included. An `observe` key only looks.
+- **A refusal is an answer.** Never work around one: no other route, no other key, no release changed
+  to hide what was refused, no second project. Report it, with its text, and say what you wanted to do.
+- **Need more access? Ask for it.** `access request project <project> [--observe]` asks for a project,
+  `access request key <project> --label <text> --public-key <key>` for another key, and
+  `access request plugin <plugin> --project <project> --level <level>` for a plugin's level (MCP:
+  `access_request`). Ask for the least that does the job, once, and tell the owner why in your reply.
+- **Then wait.** `access requests` shows what became of it. Only the owner can approve, with a passkey
+  or from the supervisor account; no key can, so do not look for a way. A request lasts 7 days; 16 of
+  yours can wait at a time, over all your keys.
+- **"needs an SSH review"** means that the release changes something only the owner changes: any
+  manifest field except `ref`, ports, volumes, networks, limits, a host hook, and so on. If the change
+  is not needed, take it out. If it is, hand the release to the owner with the reason.
+- **Your release failed part-way.** The install stays open, and your key can start no other release.
+  The owner finishes it (`prod-deploy <project>`) or abandons it (`prod-deploy <project> --abandon`).
+  Tell them which, and why it failed.
+- **Just after a platform upgrade** the box watches itself for 6 hours. Your `prod-deploy`, `promote`
+  or `rollback` ends that watch. Ask the owner first.
+- **You see jobs and `log` entries only from when the project was enrolled for keys.** Older ones exist
+  and are hidden; do not report them as missing.
+- **`prod-deploy <project> --redeploy` works in the shell and over MCP**, not as `job run project.deploy`.
+- **Secret reads are recorded** with your key and the secret's name, never its value. Read a secret only
+  when the task needs it, and do not repeat it in your reply.
 
 ---
 
@@ -63,7 +102,8 @@ https://boxmunge.dev/#privacy.
 
 ## What You Can Do
 
-These operations are safe to run without human confirmation:
+These operations are safe to run without human confirmation, where your key allows them
+([Your Key and Its Limits](#your-key-and-its-limits) names those that need an owner key):
 
 | Goal | Command |
 |---|---|
@@ -196,7 +236,7 @@ The restricted shell does not allow:
 
 If a task requires any of the above, it requires the **supervisor** user. Note this in your response and let the human operator handle it.
 
-The agent tier exists on MCP only. There, the action API refuses an agent the govern actions and flags (`recover`, `prod-deploy --abandon`, `--no-snapshot`, `--allow-security-regression`, `--accept-stale-kev` and the like). Over the deploy shell, whoever holds the deploy key is the operator (`operator:ssh`), an agent included, so the shell runs those commands if you type them. That does not make them your decision: the rules in this document still say when to stop and hand it to the operator.
+With a project key, the owner's commands and flags are refused on every route: the shell, MCP and jobs. With an owner key, MCP and the shell differ. Over MCP, the action API refuses the govern actions and flags (`recover`, `prod-deploy --abandon`, `--no-snapshot`, `--allow-security-regression`, `--accept-stale-kev` and the like). The deploy shell cannot tell who holds an owner key, so it runs those commands if you type them. That does not make them your decision: the rules in this document still say when to stop and hand it to the operator.
 
 ---
 
@@ -285,10 +325,10 @@ trust back, `supply-chain untrust <project> <decision id>` (MCP: `supply_chain_u
 
 ## Safe Practices
 
-- Use `diff <project>` before deploying to preview changes
+- Use `diff <project>` before deploying to preview changes (with a project key: `stage <project> --dry-run`)
 - Use `stage` + `promote` instead of `prod-deploy` when you want to verify first
 - Run `validate <project>` before deploying -- it catches config errors early
-- Run `doctor` if anything seems wrong or unexpected
+- Run `doctor` if anything seems wrong or unexpected (with a project key: `status` and `check <project>`)
 - Read error messages carefully -- boxmunge gives clear, actionable errors; do not skip them
 - Check `status` before and after making changes, and always before deploying: a project it shows as `patched` runs images autofix patched on the box, and its next deploy is refused until the fix is in the repo (see "Autofix" below)
 - Do not retry a failed operation blindly -- understand why it failed first
@@ -349,7 +389,7 @@ What each autofix alert means, and the one step for it:
 ### Updating an existing project
 
 1. `inbox` -- confirm new bundle arrived (or use git)
-2. `diff <project>` -- preview changes (bundle projects)
+2. `diff <project>` -- preview changes (bundle projects; with a project key, `stage <project> --dry-run`)
 3. `stage <project>` -- stage the update
 4. Verify the staging site at `https://staging.<host>` (stage prints it)
 5. `promote <project>` -- promote to production
@@ -358,7 +398,7 @@ What each autofix alert means, and the one step for it:
 
 ## Keep edited dashboard layouts in source control
 
-For source plugins, run `plugin-layouts NAME` over the deploy key to fetch a
+For source plugins, run `plugin-layouts NAME` over SSH with an owner key to fetch a
 normalised tar of saved `layouts/<id>.json` overrides. `plugin-layouts NAME
 --id ID` fetches one file's bytes. Status, sizes and hashes go to stderr;
 stdout contains only the tar or JSON. Check SSH success before using the
@@ -373,7 +413,7 @@ for commands and limits.
 
 ## When In Doubt
 
-Run `doctor` and `status`.
+Run `access whoami` and `status`, and `doctor` if you have an owner key.
 
 If you are still unsure what to do, stop and ask the human operator. It is always safer to pause than to take an action you cannot confidently justify.
 

@@ -35,9 +35,10 @@ parameter schema, a result schema and a tier. Names are `<noun>.<verb>`.
 
 **Principal.** Who is calling. A plugin's principal is `plugin:<name>`, fixed by the socket it
 connects through. Nothing you send can change it. An MCP session is `agent:mcp(<client>)`, and
-"not open to agents" below means not open to it. The agent/operator split exists on MCP only:
-over the deploy shell, the deploy key is the operator (`operator:ssh`), so an agent using that
-key has the operator's authority, short of the supervisor-only actions.
+"not open to agents" below means not open to it. Over the deploy shell, an owner key has the
+operator's authority, short of the supervisor-only actions, whoever holds it. A project key is
+checked against its own projects and preset on every route
+([Delegating a project](on-server/OPERATIONS.md#delegating-a-project)).
 
 **Consent.** Project exposure has three levels, separate from the action tiers
 above. The plugin cannot request access in its own schema-4 manifest.
@@ -783,7 +784,8 @@ are open to agents (MCP). A request changes nothing until the owner approves it,
 at the gate's `/approvals` page with a passkey that may approve access, or with
 `sudo boxmunge-server access approve`. The owner gets a notice when one is
 waiting, at most once an hour for each key holder, and `health.get` says how many
-are: the number only.
+are: the number only. A plugin's level on a project can be asked for this way too:
+`boxmunge access request plugin <plugin> --project <project> --level <observe|operate|manage|none>`.
 
 | Action | Parameters | Returns |
 |---|---|---|

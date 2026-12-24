@@ -473,7 +473,7 @@ For six hours after the upgrade the box watches its own health. A new health err
 checks in a row (5 minutes apart) makes it roll back to your old release on its own (see below). During probation:
 
 - `legacy-stage` waits for probation to end.
-- A deploy, rollback, restore or `backup` ends probation early and keeps the new release,
+- A deploy, promote, rollback, restore or `backup` ends probation early and keeps the new release,
   so from then on nothing rolls back automatically. The upgrade log shows
   `Probation ended early: user interaction (deploy)`. A `backup` by a project key does not
   end it, and the log says that it stays active.

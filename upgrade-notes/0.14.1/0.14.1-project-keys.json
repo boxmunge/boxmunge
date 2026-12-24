@@ -1,0 +1,12 @@
+{
+ "id": "0.14.1-project-keys",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "You can give out a key for one project",
+ "change": "An owner key can now make a project key: `access add PROJECT --label TEXT --public-key KEY`, with --observe for read-only. The restricted shell, MCP and the action API each check its project on the server. It cannot run a host hook or change the project's governed policy: a release that changes a manifest field other than ref, or a port, volume, network or limit, needs you. So does a release of its own that failed part-way. Any key can ask for more with `access request`; you approve with a passkey on the sign-in host's /approvals page or with `sudo boxmunge-server access approve ID`. A project key sees jobs and log entries only from when its project was enrolled, which for existing projects is this upgrade. Its prod-deploy, promote or rollback ends the 6-hour watch after an upgrade; its backup does not. Nothing changes until you add a key. See OPERATIONS.md, \"Delegating a project\".",
+ "verify": "access whoami, with an owner key, lists every key on the box.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
