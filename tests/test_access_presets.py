@@ -14,7 +14,7 @@ from boxmunge.access.presets import ACTION_SCOPES, CLASSES, FLAGS, HELP_FLAGS, P
 
 # Named by the contract, added by later 0.14.1 parcels.
 NEW_COMMANDS = {"access", "rehearse"}
-NEW_ACTIONS = {"project.rehearse", "access.whoami", "access.request", "access.requests"}
+NEW_ACTIONS = {"access.whoami", "access.request", "access.requests"}
 
 
 @pytest.mark.guard
