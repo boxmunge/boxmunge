@@ -44,6 +44,7 @@ def not_copied(source: object, e: OSError) -> Ended:
         return could_not_run("isolation", f"{source} could not be copied: {e}")
     return could_not_run("isolation", (
         f"{source} is another user's, and private to that user, so no copy of it can be made "
-        f"({e}). No rehearsal of this project can run until that changes: ship the file in the "
-        f"bundle, readable by everyone, or give the app the value with `secrets set`. See "
-        f"Recovery rehearsal in OPERATIONS.md"))
+        f"({e}). No rehearsal of this project can run until that changes. A password, a key or "
+        f"a file that holds one: give the app the value with `secrets set`. Only a file with "
+        f"nothing secret in it: ship it in the bundle, readable by everyone. See Recovery "
+        f"rehearsal in OPERATIONS.md"))

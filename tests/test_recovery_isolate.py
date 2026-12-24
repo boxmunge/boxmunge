@@ -200,6 +200,8 @@ def test_a_file_private_to_another_user_says_what_its_owner_can_do(
     for reason in said:
         assert str(bench.live / "key") in reason and str(error) in reason
         assert ("in the bundle" in reason and "`secrets set`" in reason) == advised
+        if advised:   # a key is never to be shipped readable by everyone
+            assert reason.index("`secrets set`") < reason.index("nothing secret in it: ship")
         assert "sudo" not in reason and private.Private().scrub(reason) == reason
 
 
