@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_BOX
 from boxmunge.api.actions._common import PROJECT_PARAM, existing_project
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
@@ -97,14 +98,14 @@ def _shield_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 ACTIONS = (
     Action(
-        name="traffic.get", tier=Tier.OBSERVE,
+        name="traffic.get", tier=Tier.OBSERVE, scope=SCOPE_BOX,
         summary="Web traffic box-wide and per project over 15 min and 24 h: requests per second, "
                 "status mix, bytes out and p50/p95 latency, from Caddy's metrics (10 s steps).",
         params=obj({"project": PROJECT_PARAM}, optional=("project",)),
         result=TRAFFIC, handler=_traffic_get,
     ),
     Action(
-        name="shield.get", tier=Tier.OBSERVE,
+        name="shield.get", tier=Tier.OBSERVE, scope=SCOPE_BOX,
         summary="The box's defences in counts: active and new CrowdSec bans, the last day's top "
                 "attack kinds in plain words, failed passkey sign-ins, and packets the firewall "
                 "(UFW, CrowdSec's bans) dropped in the last 5 min and 24 h, with the most blocked ports "

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from boxmunge import cli
+from boxmunge.access.presets import PRESETS
 from boxmunge.api.actions import build_registry
 from boxmunge.api.dev.fixture_host import FixtureHost
 from boxmunge.api.jobs import JobStore
@@ -58,6 +59,42 @@ GOVERN_JOBS = {"project.recover", "project.abandon_install"} | GOVERN_DECISIONS
 GOVERN_HOST = {"supply_chain.trust_host", "supply_chain.untrust_host"}
 GOVERN_IDENTITY = {f"identity.{n}" for n in ("realms", "status", "rotate_secret", "invite", "members",
                                               "disable", "enable", "reinvite")}
+
+
+# Every action and what it touches. A new action is added here with its scope;
+# "box" is the owner's and is the answer when in doubt.
+SCOPES = {
+    "project": {
+        "project.get", "project.health", "project.logs", "project.tls_log", "project.stage",
+        "project.unstage", "project.promote", "project.deploy", "project.rollback",
+        "project.pause", "project.resume", "project.backup", "project.restore",
+        "project.certs_retry", "project.rescan", "project.recover", "project.abandon_install",
+        "backups.list", "security.project", "supply_chain.project", "supply_chain.approve",
+        "supply_chain.pin", "supply_chain.unpin", "supply_chain.untrust", "supply_chain.trust",
+        "supply_chain.skip_cooldown", "supply_chain.accept_drift", "identity.status",
+        "identity.rotate_secret", "app.catalog", "app.data", "app.action"},
+    "filtered": {
+        "status.get", "projects.list", "jobs.list", "job.get", "job.events", "oplog.query",
+        "security.summary", "supply_chain.summary", "domains.list", "domain.lookup",
+        "inbox.list", "platform.info"},
+    "box": WALL_ACTIONS | WALL_READS | THEME_READS | SETTINGS_WRITES | SETTINGS_READS
+    | SETTINGS_SESSION | GOVERN_HOST | {
+        "appearance.get", "appearance.set", "health.get", "metrics.get", "schedule.get",
+        "sessions.end", "shield.get", "traffic.get", "usage.get", "identity.realms",
+        "identity.members", "identity.invite", "identity.enable", "identity.disable",
+        "identity.reinvite"},
+}
+
+
+def test_every_action_has_its_scope() -> None:
+    declared = {scope: {a.name for a in REGISTRY.actions() if a.scope == scope} for scope in SCOPES}
+    assert declared == SCOPES
+
+
+def test_a_preset_allows_no_box_action() -> None:
+    for preset in PRESETS.values():
+        assert not {a.name for a in REGISTRY.actions()
+                    if a.scope == "box" and preset.allows_action(a.name)}
 
 
 def _subschemas(schema: dict, path: str = "$"):

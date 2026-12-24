@@ -35,7 +35,7 @@ def _never_run(params, ctx):
 def _registry() -> Registry:
     registry = Registry()
     registry.register(Action(
-        name="project.stage", tier=Tier.OPERATE, summary="Stage a release.",
+        name="project.stage", tier=Tier.OPERATE, scope="project", summary="Stage a release.",
         params=obj({"project": PROJECT}), result=obj({"ok": BOOLEAN}),
         handler=_never_run, job=True, locks=("project",)))
     return registry

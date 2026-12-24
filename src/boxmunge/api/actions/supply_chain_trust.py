@@ -27,6 +27,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_BOX, SCOPE_PROJECT
 from boxmunge.api.actions._operate import PROJECT, non_blank, operate_job, run_core
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
@@ -131,7 +132,7 @@ def _untrust_host(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 
 TRUST = Action(
-    name="supply_chain.trust", tier=Tier.GOVERN,
+    name="supply_chain.trust", tier=Tier.GOVERN, scope=SCOPE_PROJECT,
     summary="Trust a publisher's signing identity for one project, after verifying its images "
             "and with a written attestation: its signed digests skip the cooldown "
             "(supply-chain trust).",
@@ -151,7 +152,7 @@ ACTIONS = (
         param_check=lambda params: None if "id" in params else "id is required",
     ), mcp=True),
     Action(
-        name="supply_chain.trust_host", tier=Tier.GOVERN,
+        name="supply_chain.trust_host", tier=Tier.GOVERN, scope=SCOPE_BOX,
         summary="Trust a publisher's signing identity for every project and Caddy, after "
                 "verifying the box's images it covers (supply-chain trust --host, "
                 "operator-only).",
@@ -160,7 +161,7 @@ ACTIONS = (
         cli="supply-chain", supervisor_only=True, param_check=_identity_check,
     ),
     Action(
-        name="supply_chain.untrust_host", tier=Tier.GOVERN,
+        name="supply_chain.untrust_host", tier=Tier.GOVERN, scope=SCOPE_BOX,
         summary="Take back a host-wide publisher trust (supply-chain untrust --host, "
                 "operator-only).",
         params=obj({"id": DECISION_ID}), result=NO_RESULT, handler=_untrust_host,

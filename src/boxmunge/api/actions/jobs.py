@@ -6,6 +6,7 @@ from typing import Any
 from copy import deepcopy
 import json
 
+from boxmunge.access.presets import SCOPE_FILTERED
 from boxmunge.api.actions._common import PROJECT_PARAM
 from boxmunge.api.context import ActionContext
 from boxmunge.api.live_state.reads import LIVE_FIELDS, LIVE_OPTIONAL, cached_read
@@ -82,7 +83,7 @@ def _require_job(store: JobStore, job_id: str) -> dict[str, Any]:
 
 ACTIONS = (
     Action(
-        name="jobs.list", tier=Tier.OBSERVE,
+        name="jobs.list", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Recent jobs, newest first, optionally for one project.",
         params=obj({
             "project": PROJECT_PARAM,
@@ -98,12 +99,12 @@ ACTIONS = (
         }, optional=("unreadable", *LIVE_OPTIONAL)), handler=_jobs_list, mcp=True,
     ),
     Action(
-        name="job.get", tier=Tier.OBSERVE,
+        name="job.get", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="One job's record: action, principal, state, times and error.",
         params=obj({"id": JOB_ID_PARAM}), result=WIRE_JOB_SCHEMA, handler=_job_get, mcp=True,
     ),
     Action(
-        name="job.events", tier=Tier.OBSERVE,
+        name="job.events", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="A job's events in order; pass after to fetch only newer ones.",
         params=obj({
             "id": JOB_ID_PARAM,

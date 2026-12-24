@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_FILTERED, SCOPE_PROJECT
 from boxmunge.api.actions._common import (
     AUTOFIXING_SCHEMA, NO_PARAMS, PATCH_RECORD_SCHEMA, PROJECT_PARAM, QUARANTINE_SCHEMA,
     SEVERITY, autofix_view, deployed_project, machine_enum, machine_value,
@@ -223,13 +224,13 @@ def _machine(finding: dict[str, Any], key: str, cls: Any) -> str | None:
 
 ACTIONS = (
     Action(
-        name="security.summary", tier=Tier.OBSERVE,
+        name="security.summary", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Fleet CVE view: postures, quarantines, at-risk projects, suppressions, KEV catalog.",
         params=NO_PARAMS, result=SUMMARY, handler=_security_summary,
         cli="security", mcp=True,
     ),
     Action(
-        name="security.project", tier=Tier.OBSERVE,
+        name="security.project", tier=Tier.OBSERVE, scope=SCOPE_PROJECT,
         summary="One project's CVE findings, dispositions, quarantine, suppressions and "
                 "autofix patches.",
         params=obj({"project": PROJECT_PARAM}), result=PROJECT_SECURITY,

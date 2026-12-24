@@ -156,7 +156,7 @@ class _Counted:
 def _counted_registry(handler: _Counted) -> Registry:
     registry = Registry()
     registry.register(Action(
-        name="project.backup", tier=Tier.OPERATE, summary="Back up a project.",
+        name="project.backup", tier=Tier.OPERATE, scope="project", summary="Back up a project.",
         params=obj({"project": PROJECT}), result=obj({"n": INTEGER}),
         handler=handler, locks=("project",), job=True, cli="backup"))
     return registry

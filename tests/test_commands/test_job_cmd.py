@@ -38,11 +38,11 @@ def _fails(params, ctx):
 def _registry(handler=_ok) -> Registry:
     registry = Registry()
     registry.register(Action(
-        name="project.backup", tier=Tier.OPERATE, summary="Back up a project.",
+        name="project.backup", tier=Tier.OPERATE, scope="project", summary="Back up a project.",
         params=obj({"project": PROJECT}), result=obj({"n": INTEGER}),
         handler=handler, locks=("project",), job=True, cli="backup"))
     registry.register(Action(
-        name="status.get", tier=Tier.OBSERVE, summary="Status.", params=obj({}),
+        name="status.get", tier=Tier.OBSERVE, scope="box", summary="Status.", params=obj({}),
         result=obj({"n": INTEGER}), handler=lambda p, c: {"n": 1}))
     return registry
 
