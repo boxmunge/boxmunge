@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import traceback
+from dataclasses import replace
+from datetime import datetime, timezone
 
 import pytest
 
@@ -15,6 +17,7 @@ from boxmunge.api.plans import PlanUnavailable
 from boxmunge.commands.capture import capture_tool_call
 from boxmunge.commands.container_update_cmd import _failed
 from boxmunge.commands.log_cmd import query_log
+from boxmunge.commands.rebuild_bases import rebuild_installed_locked
 from boxmunge.commands.validate import run_validate
 from boxmunge.compose_guard import ComposeRefused, _Unstartable, check_start
 from boxmunge.compose_validate import ComposeSecurityError, StandingRefusal
@@ -22,7 +25,9 @@ from boxmunge.container_update_targets import UpdateTarget
 from boxmunge.fleet import report_project_failure
 from boxmunge.intake import IntakeError, report_refusal, validate_release_tree
 from boxmunge.name_clash import Clash, ToldError, full, reworded, told
+from boxmunge.project_registry import add_project
 from boxmunge.release_pin import SESSION_VAR
+from boxmunge.supply_chain.ledger import Approval, Entry, update_ledger
 from tests.test_proxy_names_project_key import (
     ANOTHER, _fresh, _names_it, clashing,
 )
@@ -116,6 +121,28 @@ def test_a_container_updates_failure_entry(paths, clashing, refuse):
         "x", paths.project_dir("x"), ["compose.yml"], "recreate", False, 0), refuse(paths))
     assert result["status"] == "failed"
     assert not _names_it(_entries(paths, "container-update"))
+
+
+def test_a_nightly_rebuilds_failure_entry(paths, clashing):
+    """The rebuild keeps what the deploy path printed, for its alert: that is
+    the owner's text. The project's log entry does not repeat it."""
+    add_project("x", paths)
+    service, old, new = "florist-vase", "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    was = Approval(old, "deploy", datetime(2026, 11, 1, tzinfo=timezone.utc))
+    base = Entry("python:3.13", "docker.io/library/python", was, None, (), None, None)
+    update_ledger(paths, "x", lambda ledger: replace(
+        ledger, bases={service: {"python:3.13": base}}))
+    assert rebuild_installed_locked(
+        paths, "x", {service: {"python:3.13": new}},
+        hows={service: {"python:3.13": "cooldown"}}, strategy="leave_broken") != 0
+    failed = "base image rebuild failed"
+    entries = query_log(paths).entries
+    mine = [e for e in entries if e["project"] == "x"]
+    assert not _names_it(json.dumps(mine)), mine
+    (entry,) = [e["msg"] for e in mine if failed in e["msg"]]
+    assert "production runs as it did" in entry and "log entries before this one" in entry
+    (whole,) = [e["msg"] for e in entries if e["project"] is None and failed in e["msg"]]
+    assert _names_it(whole) and _names_it(clashing[-1])
 
 
 # Where the refusal is shown, the owner still reads which project it is.
