@@ -218,3 +218,17 @@ def test_a_running_state_timeout_leaves_the_file_unchanged(tmp_path) -> None:
     assert result.returncode == 1
     assert "did not finish within 1s" in result.stderr
     assert caddyfile.read_text() == INSTALLED
+
+
+def test_a_lock_the_caller_holds_is_free_once_the_script_ends(tmp_path) -> None:
+    # The upgrade runs this with its own lock's descriptor open: nothing the
+    # script started may keep that lock after it.
+    import fcntl
+    _, env = _box(tmp_path, INSTALLED, RUNNING)
+    with open(tmp_path / "upgrade.lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True,
+                                text=True, timeout=30, pass_fds=(held.fileno(),))
+    assert result.returncode == 0, result.stderr
+    with open(tmp_path / "upgrade.lock", "w") as again:
+        fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
