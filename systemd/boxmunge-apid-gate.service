@@ -34,6 +34,17 @@ CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
 # and a replace needs the directory. The release slots stay read-only here: the SSH
 # keys, one file of which is in a slot, are written by boxmunge-access-render.service.
 ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs /opt/boxmunge/config /var/lib/boxmunge/access
+# Of what is in config/, the gate writes access.yml, ui-state/ and the two files access.yml
+# replaced (it deletes leftovers of them). It only reads the rest, or never needs it. A new
+# file in config/ goes on one of these lists; tests/test_access_render_unit.py checks that.
+# "-": most of them exist only on some boxes. A line covers the file that is there when the
+# gate starts. If a root process replaces or creates one after that, the gate sees the new
+# file at once, without the line, until it starts again. That is accepted.
+ReadOnlyPaths=-/opt/boxmunge/config/boxmunge.yml -/opt/boxmunge/config/version -/opt/boxmunge/config/cosign.pub -/opt/boxmunge/config/backup-signing.pub -/opt/boxmunge/config/suppressions.yml
+ReadOnlyPaths=-/opt/boxmunge/config/plugins.yml -/opt/boxmunge/config/plugins.lock -/opt/boxmunge/config/plugin-policy.yml -/opt/boxmunge/config/plugin-admission.yml -/opt/boxmunge/config/plugin-consent -/opt/boxmunge/config/plugin-runtime
+ReadOnlyPaths=-/opt/boxmunge/config/ui.json -/opt/boxmunge/config/ui-admission.key -/opt/boxmunge/config/ui-admission.pub -/opt/boxmunge/config/ui-proof.key -/opt/boxmunge/config/ui-claim.json -/opt/boxmunge/config/ui-setup.lock
+ReadOnlyPaths=-/opt/boxmunge/config/identity -/opt/boxmunge/config/identity-auth-hosts.json -/opt/boxmunge/config/gate-probe.json -/opt/boxmunge/config/offsite-holds.json -/opt/boxmunge/config/caddy-approvals.json
+InaccessiblePaths=-/opt/boxmunge/config/backup.key -/opt/boxmunge/config/rclone -/opt/boxmunge/config/signing -/opt/boxmunge/config/secrets.env -/opt/boxmunge/config/app-keys -/opt/boxmunge/config/ui-proxy.key
 MemoryMax=128M
 TasksMax=32
 # apid exits (status 0) after five idle minutes (api/idle_exit.py); the socket

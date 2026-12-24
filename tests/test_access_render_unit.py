@@ -2,6 +2,7 @@
 """The gate's route to the SSH key files: a root unit writes them, and the gate waits."""
 from __future__ import annotations
 
+import ast
 import configparser
 import subprocess
 from pathlib import Path
@@ -10,10 +11,17 @@ import pytest
 
 from boxmunge.access import keys_file, render_unit, store
 from boxmunge.access.ids import AccessFileError
+from boxmunge.paths import BoxPaths
 from tests.test_access_keys_file import accepted, live, revoke_key  # noqa: F401
 from tests.test_access_migration import box, keys  # noqa: F401
 
-UNITS = Path(__file__).resolve().parents[1] / "systemd"
+REPO = Path(__file__).resolve().parents[1]
+UNITS = REPO / "systemd"
+CONFIG = "/opt/boxmunge/config/"
+# What the gate writes in config/: an approval, sign-in, and leftovers of the first access files.
+GATE_WRITES = {"access.yml", "ui-state", *store.V1_FILES}
+# What it has no use for: the box's own keys and secrets.
+GATE_NEVER_READS = {"backup.key", "rclone", "signing", "secrets.env", "app-keys", "ui-proxy.key"}
 
 
 def unit(name):
@@ -91,3 +99,37 @@ def test_the_units_fit_each_other():
     # What the gate writes in an approval, and no release slot.
     assert unit("boxmunge-apid-gate.service")["Service"]["ReadWritePaths"].split() == [
         "/opt/boxmunge/state", "/opt/boxmunge/logs", "/opt/boxmunge/config", "/var/lib/boxmunge/access"]
+
+
+def config_names():
+    """Every name in config/ the code uses: those in BoxPaths, and `paths.config / name` with a
+    literal or a constant of the module."""
+    paths = BoxPaths(Path("/box"))
+    names = {path.name for path in vars(paths).values() if isinstance(path, Path) and path.parent == paths.config}
+    for file in (REPO / "src/boxmunge").rglob("*.py"):
+        tree = ast.parse(file.read_text())
+        constants = {target.id: node.value.value for node in tree.body
+                     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                     for target in node.targets if isinstance(target, ast.Name)}
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
+                    and isinstance(node.left, ast.Attribute) and node.left.attr == "config"):
+                name = (node.right.value if isinstance(node.right, ast.Constant)
+                        else constants.get(node.right.id) if isinstance(node.right, ast.Name) else None)
+                if isinstance(name, str):
+                    names.add(name.partition("/")[0])
+    return names
+
+
+def test_the_gate_unit_names_every_file_in_config():
+    """A new file in config/ goes on a list in the unit, or in GATE_WRITES if the gate writes it."""
+    listed = {"ReadOnlyPaths": [], "InaccessiblePaths": []}
+    for text in (UNITS / "boxmunge-apid-gate.service").read_text().splitlines():
+        key, _, value = text.partition("=")
+        if key in listed:
+            listed[key] += [path for path in value.split() if CONFIG in path]
+    assert all(path.startswith("-" + CONFIG) for paths in listed.values() for path in paths)
+    read_only, never = ([path.removeprefix("-" + CONFIG) for path in paths] for paths in listed.values())
+    named = [*read_only, *never, *GATE_WRITES]
+    assert len(named) == len(set(named)) and set(never) == GATE_NEVER_READS
+    assert set(named) == config_names() | GATE_WRITES
