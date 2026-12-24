@@ -7,9 +7,10 @@ waits for it (longer than an attempt may take), and an upgrade or rollback
 the owner starts stops the run (self_test_stop), or kills it after 90
 seconds; either is then a skip. The lock is let go between attempts. The run
 is skipped, and the reason recorded, while an upgrade holds the lock or is in
-probation (a restore ends probation, which is not this run's to do), while a
-user-namespace migration is open, and when a shutdown is scheduled within the
-time a run can take.
+probation (it may still be rolled back, and the run's hold on upgrade.lock
+would make the shim's check-probation skip its turns), while a user-namespace
+migration is open, and when a shutdown is scheduled within the time a run can
+take.
 
 Only a run that could not get as far as judging the backup is tried again,
 one that found another self-test running included.

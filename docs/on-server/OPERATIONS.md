@@ -4514,9 +4514,9 @@ self-test
 ```
 
 A platform upgrade (`upgrade`, or auto-update) does not run it: to check a new release at once, run
-it yourself when the upgrade is out of probation. Only `boxmunge upgrade` called directly, not
-through the upgrade shim, runs one of its own. One run goes at a time; a second says one is already
-running. Each run ends in one of three ways:
+it yourself. You can do that during probation, and it does not end it. Only `boxmunge upgrade`
+called directly, not through the upgrade shim, runs one of its own. One run goes at a time; a second
+says one is already running. Each run ends in one of three ways:
 
 | Result | Meaning | What you get |
 |---|---|---|

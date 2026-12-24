@@ -12,10 +12,11 @@ import pytest
 
 from boxmunge import self_test_alerts, self_test_schedule as sched
 from boxmunge import self_test_record as rec
+from boxmunge.commands import restore
 from boxmunge.commands import self_test_cmd as st
 from boxmunge.commands.backup_cmd import BackupResult
 from boxmunge.state import StateError, read_state, write_state
-from boxmunge.upgrade_state import UpgradeInProgress, UpgradeStateError
+from boxmunge.upgrade_state import UpgradeInProgress, UpgradeStateError, write_probation
 from tests.test_self_test.conftest import Stopped
 
 REAL_PREFLIGHT = st._step_preflight
@@ -53,6 +54,17 @@ def test_the_step_that_failed_decides_the_outcome(paths, box, sent, broken, outc
     assert ("last_pass" in record) == (outcome == "passed")
     assert "running" not in record
     assert sent == [], "a run somebody started tells them itself"
+
+
+def test_a_run_by_hand_leaves_probation_as_it_was(paths, box, monkeypatch):
+    write_probation(paths, "0.14.1", "a")
+    before = paths.probation.read_bytes()
+    monkeypatch.setattr(restore, "_run_restore_inner", lambda *_a: 0)
+    plan = restore._RestorePlan("db", "restore", "dump")
+    monkeypatch.setattr(restore, "run_restore", lambda name, paths, yes, canary:
+                        restore._restore_verified(name, paths, None, plan, True, canary, None))
+    assert st.run_self_test(paths) == 0
+    assert paths.probation.read_bytes() == before
 
 
 def test_the_reason_keeps_what_docker_said(paths, box):
