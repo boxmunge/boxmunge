@@ -57,18 +57,36 @@ stop_self_test_for_upgrade() {
     write_root_file "$SELF_TEST_STOPPED_FILE" "$invocation"
     timeout "$SELF_TEST_LOCK_SECS" systemctl stop --no-block "$SELF_TEST_SERVICE" \
         || log "WARN: systemctl stop $SELF_TEST_SERVICE failed"
-    ! flock -w "$SELF_TEST_STOP_SECS" 9 || return 0
-    [[ "$(self_test_invocation)" == "$invocation" ]] || die_lock_taken
+    if flock -w "$SELF_TEST_STOP_SECS" 9; then clear_self_test_stop "$invocation"; return 0; fi
+    [[ "$(self_test_invocation)" == "$invocation" ]] || die_lock_taken "$invocation"
     log "The self-test did not stop within $SELF_TEST_STOP_SECS seconds; killing it"
     bm_log warn upgrade "The weekly self-test did not stop within $SELF_TEST_STOP_SECS seconds; killing it"
     # Without a --kill-whom, the signal goes to every process of the unit.
     timeout "$SELF_TEST_LOCK_SECS" systemctl kill --signal=SIGKILL "$SELF_TEST_SERVICE" \
         || log "WARN: systemctl kill $SELF_TEST_SERVICE failed"
-    ! flock -w "$SELF_TEST_LOCK_SECS" 9 || return 0
-    [[ "$(self_test_invocation)" == "$invocation" ]] || die_lock_taken
+    if flock -w "$SELF_TEST_LOCK_SECS" 9; then clear_self_test_stop "$invocation"; return 0; fi
+    [[ "$(self_test_invocation)" == "$invocation" ]] || die_lock_taken "$invocation"
     die_logged "The weekly self-test still holds upgrade.lock after it was killed, so nothing was changed. See it as supervisor: systemctl status $SELF_TEST_SERVICE"
 }
 
+# clear_self_test_stop <invocation>: a stop from here leaves the service
+# "failed" in systemctl until its next run; clear that, for this start of it
+# only. Never fatal: what is left is a stale line in `systemctl --failed`.
+clear_self_test_stop() {
+    local shown
+    # The lock is let go before the process ends: wait for the stop to finish.
+    if ! timeout "$SELF_TEST_LOCK_SECS" systemctl stop "$SELF_TEST_SERVICE" \
+            || ! shown="$(systemctl show "$SELF_TEST_SERVICE" -p ActiveState -p InvocationID)"; then
+        log "WARN: cannot tell whether $SELF_TEST_SERVICE has stopped; systemctl may list it as failed until its next run"
+        return 0
+    fi
+    grep -qx "ActiveState=failed" <<< "$shown" && grep -qx "InvocationID=$1" <<< "$shown" || return 0
+    systemctl reset-failed "$SELF_TEST_SERVICE" \
+        || log "WARN: systemctl reset-failed $SELF_TEST_SERVICE failed; systemctl lists it as failed until its next run"
+}
+
+# die_lock_taken <invocation>: the self-test let go, and something else took the lock.
 die_lock_taken() {
+    clear_self_test_stop "$1"
     die_logged "The weekly self-test was stopped, but another process holds upgrade.lock now (an upgrade that was waiting for it, perhaps), so nothing was changed. Try again when that has finished. Find the holder as supervisor: sudo lslocks | grep upgrade.lock"
 }

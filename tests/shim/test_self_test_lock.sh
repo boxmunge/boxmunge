@@ -12,9 +12,10 @@ STOPPING="Stopping the weekly self-test"
 HOLDER=""
 
 # A systemctl that knows the self-test service: MainPID from $BOXMUNGE_ROOT/main-pid,
-# a stop that
-# ends that process ($STUBBORN: one that does not; $TAKEN: the holder is then no
-# longer the service), and a kill that does ($UNKILLABLE: one that does not).
+# a stop that ends that process ($STUBBORN: one that does not; $TAKEN: the
+# holder is then no longer the service), a kill that does ($UNKILLABLE: one
+# that does not), and a service that is failed after either ($RESTARTED: it is
+# another start of it by then; $NO_RESET: that cannot be cleared).
 SELFTEST_SYSTEMCTL="$(mktemp -d)"
 cat > "$SELFTEST_SYSTEMCTL/systemctl" <<STUB
 #!/usr/bin/env bash
@@ -22,8 +23,12 @@ if [[ "\$*" != *boxmunge-self-test.service* ]]; then exec "$SYSTEMD_RUN_STUB/sys
 echo "systemctl \$*" >> "\$BOXMUNGE_ROOT/calls"
 pid="\$(cat "\$BOXMUNGE_ROOT/main-pid")"
 case "\$1" in
-    show) printf 'MainPID=%s\nInvocationID=%s\n' "\$pid" "$INVOCATION" ;;
-    stop) cp "\$BOXMUNGE_ROOT/upgrade-root/self-test-stopped" "\$BOXMUNGE_ROOT/marker-at-stop"
+    show) id=$INVOCATION
+          [[ -z "\${RESTARTED:-}" || "\$*" != *ActiveState* ]] || id=fedcba9876543210fedcba9876543210
+          printf 'ActiveState=failed\nMainPID=%s\nInvocationID=%s\n' "\$pid" "\$id" ;;
+    reset-failed) [[ -z "\${NO_RESET:-}" ]] ;;
+    stop) [[ "\$2" == --no-block ]] || exit 0
+          cp "\$BOXMUNGE_ROOT/upgrade-root/self-test-stopped" "\$BOXMUNGE_ROOT/marker-at-stop"
           [[ -z "\${TAKEN:-}" ]] || echo 0 > "\$BOXMUNGE_ROOT/main-pid"
           [[ -n "\${STUBBORN:-}" ]] || kill "\$pid" ;;
     kill) [[ -n "\${UNKILLABLE:-}" ]] || kill -9 "\$pid" ;;
@@ -65,6 +70,7 @@ time.sleep(120)' "$lock" "$BOXMUNGE_ROOT/held" &
 let_go() { kill "$HOLDER" 2>/dev/null || true; wait "$HOLDER" 2>/dev/null || true; drop_root; }
 calls() { cat "$BOXMUNGE_ROOT/calls" 2>/dev/null || true; }
 killed() { [[ "$(calls)" == *"systemctl kill --signal=SIGKILL boxmunge-self-test.service"* ]]; }
+cleared() { [[ "$(calls)" == *"systemctl reset-failed boxmunge-self-test.service"* ]]; }
 stopped() { [[ "$(calls)" == *"systemctl stop --no-block boxmunge-self-test.service"* ]]; }
 
 # expect_stopped <what>: the last run stopped the self-test, after recording which.
@@ -85,6 +91,7 @@ for verb in "target 1.2.3" "force-target 0.12.5"; do
     PATH="$FAILVISUDO:$PATH" run_shim $verb
     expect 1 "failed visudo" "$verb goes ahead while a self-test runs"
     expect_stopped "$verb"
+    cleared && pass "$verb clears the failed state it caused" || fail "$verb: $(calls)"
     killed && fail "$verb killed a self-test that stopped" || pass "$verb kills nothing that stops"
     let_go
 done
@@ -164,21 +171,41 @@ expect 1 "failed visudo" "an upgrade goes ahead after it killed the self-test"
 expect_stopped "an upgrade that has to kill"
 killed && [[ "$(grep -c "killing it" <<< "$OUT")" == 1 ]] \
     && pass "it kills the whole service, and says so in one line" || fail "no kill: $OUT $(calls)"
-[[ "$(calls | grep -E 'flock -w|systemctl (stop|kill)' | cut -d' ' -f1-3)" == \
+[[ "$(calls | grep -E 'flock -w|systemctl (stop --no|kill)' | cut -d' ' -f1-3)" == \
    $'systemctl stop --no-block\nflock -w 90\nsystemctl kill --signal=SIGKILL\nflock -w 30' ]] \
     && pass "it waits 90 seconds before the kill and 30 after" || fail "order: $(calls)"
+cleared && pass "the kill's failed state is cleared too" || fail "not cleared: $(calls)"
 let_go
 
 # Another command took the lock when the self-test let go of it.
 stubborn TAKEN
 expect 1 "another process holds upgrade.lock now" "a lock another command took is a refusal that says so"
 killed && fail "killed when the self-test no longer held the lock" || pass "nothing is killed for another holder"
+cleared && pass "and the stopped self-test is not left failed" || fail "not cleared: $(calls)"
 let_go
 
 stubborn UNKILLABLE
 expect 1 "still holds upgrade.lock after it was killed" "a lock held after the kill is a plain refusal"
 [[ "$OUT" != *visudo* ]] && pass "and nothing was changed" || fail "went on: $OUT"
+cleared && fail "cleared a self-test that still runs" || pass "nothing is cleared while it runs"
 let_go
+
+# --- clearing the failed state -------------------------------------------------
+for var in NO_RESET RESTARTED; do
+    new_root a
+    mark_remapped
+    hold; echo "$HOLDER" > "$BOXMUNGE_ROOT/main-pid"
+    export "$var=1"
+    PATH="$FAILVISUDO:$PATH" run_shim target 1.2.3
+    unset "$var"
+    expect 1 "failed visudo" "$var: the upgrade goes ahead"
+    if [[ "$var" == NO_RESET ]]; then
+        [[ "$OUT" == *"WARN: systemctl reset-failed"* ]] && pass "a failed clearing is said" || fail "said: $OUT"
+    else
+        cleared && fail "cleared another start's failure" || pass "another start's failure stays"
+    fi
+    let_go
+done
 
 rm -rf "$SELFTEST_SYSTEMCTL" "$IMPATIENT"
 finish
