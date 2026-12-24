@@ -98,7 +98,7 @@ def _is_right(file: Path, body: bytes, owner: tuple[int, int]) -> bool:
         fd = open_regular_nofollow(file, os.O_RDONLY)
     except OSError:
         return False
-    with open(fd, "rb") as held:
+    with os.fdopen(fd, "rb") as held:
         st = os.fstat(fd)
         return ((st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode), st.st_size) == (*owner, MODE, len(body))
                 and held.read() == body)
