@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The weekly rehearsal (boxmunge-rehearsal.timer), one project a week, and
+the health tick's tidy-up after a run that was killed.
+
+It is on when an off-site backup is set up, unless the owner turned it off
+(`rehearse schedule off`). It is never tried again within the week: a run
+that could not be made is recorded, and the next one is a week away.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from boxmunge.host_config_alert import load_for_job
+from boxmunge.log import log_operation
+from boxmunge.paths import BoxPaths
+from boxmunge.recovery import cleanup, evidence
+from boxmunge.recovery.run import COMPONENT, rehearse
+
+
+def run_scheduled(paths: BoxPaths, echo: Callable[[str], None] = print) -> dict[str, Any] | None:
+    """The record of the project whose turn it was, or None when there is
+    nothing to do. Raises ConfigError, StateError, OSError, AlreadyRunning."""
+    if not load_for_job(paths, COMPONENT, reads=("backup_remote",)).get("backup_remote"):
+        echo("rehearse: no off-site backup is set up, so there is nothing to rehearse")
+        return None
+    if not evidence.schedule_on(paths):
+        echo("rehearse: the weekly rehearsal is off (rehearse schedule on turns it on)")
+        return None
+    turns = evidence.rotation(paths)
+    if not turns:
+        echo("rehearse: no project has a backup off-site yet")
+        return None
+    echo(f"rehearse: {turns[0]}")
+    return rehearse(paths, turns[0], evidence.SCHEDULED, echo=echo)
+
+
+def tick(paths: BoxPaths) -> None:
+    """Close and clear what a killed run left. A live run holds the run lock
+    and is left alone."""
+    if not cleanup.left_over(paths) and not evidence.marked_running(paths):
+        return
+    try:
+        with evidence.run_lock(paths):
+            closed = evidence.close_interrupted(paths)
+            cleared = cleanup.sweep(paths)
+    except evidence.AlreadyRunning:
+        return
+    log_operation(COMPONENT, f"Tidied up after an interrupted rehearsal: "
+                             f"{', '.join(cleared or closed)}", paths)

@@ -167,6 +167,7 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 # rise fails. A lower count is welcome, and the baseline may be lowered to
 # match when convenient.
 RAW_READS: dict[str, int] = {
+    "recovery/budget.py": 2,  # /proc/meminfo and /proc/locks are the kernel's
     "identity/contract_schema.py": 1,  # the vendored contract schemas: package data in the installed code
     "identity/image_pin.py": 2,  # image_source.json and image_pin.json: package data in the installed code
     "identity/seccomp.py": 2,  # the vendored seccomp profiles.json and profiles: package data in the installed code

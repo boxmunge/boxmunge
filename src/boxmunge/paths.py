@@ -291,6 +291,12 @@ class BoxPaths:
         # snapshot and off-site copy, and the all-projects sync's own record.
         self.backup_state = self.state / "backup"
         self.backup_sync_state = self.state / "backup-sync.json"
+        # Rehearsals (boxmunge.recovery): each project's record, whether the
+        # weekly run is off, the lock one run holds, and the runs' own copies.
+        self.recovery_state = self.state / "recovery"
+        self.rehearsal_schedule = self.state / "rehearsal-schedule.json"
+        self.rehearsal_lock = self.state / ".rehearsal.lock"
+        self.rehearsal_runs = self.state / "rehearsal"
         # Hosts without a valid certificate, since when, and when alerted (cert_watch).
         self.cert_watch_state = self.state / "cert-watch.json"
         # When `certs retry` last forced a Caddy reload, and for which project:
@@ -448,6 +454,11 @@ class BoxPaths:
         """A project's newest good snapshot and off-site copy (backup_evidence)."""
         name = _checked(name)
         return self.backup_state / f"{name}.json"
+
+    def project_recovery_state(self, name: str) -> Path:
+        """What a project's rehearsals showed (recovery.evidence)."""
+        name = _checked(name)
+        return self.recovery_state / f"{name}.json"
 
     def project_staging_caddy_site(self, name: str) -> Path:
         name = _checked(name)
