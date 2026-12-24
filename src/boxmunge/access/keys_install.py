@@ -59,6 +59,7 @@ def install(paths, *, run=subprocess.run) -> list[str]:
     old = version1.authorized_keys()
     if old is None:
         raise AccessFileError("This box has no deploy user. Run the installer with --hostname and --ssh-key first.")
+    store.ensure_state_directory(paths)        # the gate's unit names it, and is installed after this
     if store.migrated(paths):
         keys_file.refresh(paths)
         return []

@@ -156,6 +156,16 @@ const needs = W.needs({status: {projects: [{project: 'billing', status: 'quarant
 assert.deepEqual(Array.from(needs, n => n.why), ['Known-exploited flaw · deploy a fixed release', 'Health check fails · see logs', 'Database refused · 8 h ago']);
 assert.match(needs[2].tip, /Check the database is running/); assert.doesNotMatch(JSON.stringify(needs), /pg_dump/);
 
+// Access requests: a number, and a link to the sign-in host only
+const askedSnap = n => ({...snapWith([]), health: {checks: [], access_requests_waiting: n}});
+assert.equal(W.needs(askedSnap(1))[0].title, '1 access request is waiting');
+assert.equal(W.needs(askedSnap(3))[0].title, '3 access requests are waiting'); assert.ok(W.needs(askedSnap(3))[0].approvals);
+assert.equal(W.needs(askedSnap(null))[0].title, 'Access requests cannot be read');
+for (const n of [0, undefined]) assert.equal(W.needs(askedSnap(n)).length, 0);
+assert.equal(H.approvalsHref({auth_origin: 'https://auth.example.com'}), 'https://auth.example.com/approvals');
+for (const ui of [null, {auth_origin: null}, {auth_origin: 'javascript:1'}, {auth_origin: 'https://a.example/x'}, {fixture: true, auth_origin: 'https://auth.example.com'}])
+  assert.equal(H.approvalsHref(ui), null);
+
 // Check details through the state glossary
 assert.equal(W.checkDetail('lifecycle', 'quarantined: billing (CVE-2026-32003); paused: blog'), 'billing offline; blog paused.');
 assert.doesNotMatch(W.checkDetail('project-containers', 'All 2 checked project(s) have running containers (2 blocked — see `lifecycle`)'), /blocked|lifecycle|`/);

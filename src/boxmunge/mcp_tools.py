@@ -303,6 +303,37 @@ def _tool_identity_status(project: str) -> dict:
     return mcp_result("identity.status", {"project": project}, _get_paths())
 
 
+# --- Access: what any key may do, for itself ---
+
+def _tool_access_whoami() -> dict:
+    from boxmunge.commands.action_call import mcp_result
+    return mcp_result("access.whoami", {}, _get_paths())
+
+
+def _tool_access_requests() -> dict:
+    from boxmunge.commands.action_call import mcp_result
+    return mcp_result("access.requests", {}, _get_paths())
+
+
+def _tool_access_request(change: str, name: str, on_project: str | None = None, **options: Any) -> dict:
+    """The command's options, as arguments. `project` always names one that the key holds,
+    and a request may name another, so it is `on_project` here."""
+    from boxmunge.access.request_kinds import CHANGES
+    from boxmunge.commands import access_requests_cmd as command
+    from boxmunge.commands.action_call import mcp_result
+    given = {f"--{option.replace('_', '-')}": value for option, value in {**options, "project": on_project}.items()
+             if value is not False and value is not None}
+    try:
+        problem = command.misfit(change, given) if change in CHANGES else f"change is one of: {', '.join(CHANGES)}"
+        if problem:
+            raise ValueError(problem)
+        values = command.request_values(change, name, given)
+    except ValueError as exc:
+        return {"success": False, "exit_code": 2, "data": {}, "messages": [f"ERROR: {exc}"]}
+    values = {key: value for key, value in values.items() if value is not None}
+    return mcp_result("access.request", {"change": change, "values": values}, _get_paths())
+
+
 # --- Supply chain: the views, and the decisions an agent may make ---
 
 def _tool_supply_chain(project: str | None = None) -> dict:

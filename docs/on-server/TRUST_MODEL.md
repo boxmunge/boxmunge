@@ -371,10 +371,12 @@ before root's command checks them again: the consent snapshot (`publish` or
 `remove` and one project), app keys (`ensure` and one project), `boxmunge-ui`
 (`enable` and one auth host, `theme install` and one absolute package path,
 which root reads only as files the caller owns, or `theme remove` and one theme
-id) and `boxmunge-docker-patch` (exactly `now`):
+id), `boxmunge-docker-patch` (exactly `now`), `boxmunge-identity` and
+`boxmunge-access` (`request`, `issue` or `revoke`, the calling key's id and one
+JSON object):
 
 ```text
-Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *, /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist *, /opt/boxmunge/bin/boxmunge-backup-sign check, /opt/boxmunge/bin/boxmunge-backup-sign sign *, /opt/boxmunge/bin/boxmunge-consent-snapshot publish *, /opt/boxmunge/bin/boxmunge-consent-snapshot remove *, /opt/boxmunge/bin/boxmunge-app-keys ensure *, /opt/boxmunge/bin/boxmunge-ui enable *, /opt/boxmunge/bin/boxmunge-ui theme install *, /opt/boxmunge/bin/boxmunge-ui theme remove *, /opt/boxmunge/bin/boxmunge-docker-patch now
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *, /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist *, /opt/boxmunge/bin/boxmunge-backup-sign check, /opt/boxmunge/bin/boxmunge-backup-sign sign *, /opt/boxmunge/bin/boxmunge-consent-snapshot publish *, /opt/boxmunge/bin/boxmunge-consent-snapshot remove *, /opt/boxmunge/bin/boxmunge-app-keys ensure *, /opt/boxmunge/bin/boxmunge-identity *, /opt/boxmunge/bin/boxmunge-ui enable *, /opt/boxmunge/bin/boxmunge-ui theme install *, /opt/boxmunge/bin/boxmunge-ui theme remove *, /opt/boxmunge/bin/boxmunge-docker-patch now, /opt/boxmunge/bin/boxmunge-access request *, /opt/boxmunge/bin/boxmunge-access issue *, /opt/boxmunge/bin/boxmunge-access revoke *
 Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 ```
@@ -392,6 +394,8 @@ box's registry, and can end the access of one the registry no longer names,
 with every grant on it. Deploy maintains that registry, so in effect it can end
 the access of any project. It cannot give any access: a grant comes only from
 the owner, through `sudo boxmunge-server plugin access`.
+
+The process that serves dashboard sign-in and approvals (`boxmunge-apid --gate`, root) may write `state/`, `logs/`, `/var/lib/boxmunge/access` and, in `config/`, the access file and `ui-state/`; its unit makes the other files there read-only for it, and hides the backup key, the backup signing key, the rclone config, host secrets and app keys. This is a second barrier, for the files as they were when the process started: one that root replaces while it runs is covered again when it next starts, and it ends after five idle minutes.
 
 - `auto` discovers the latest release and upgrades to it.
 - `target <version>` takes exactly one strict-semver argument. It refuses a

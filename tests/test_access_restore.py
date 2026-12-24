@@ -5,10 +5,11 @@ import tarfile
 import pytest
 
 from boxmunge import stash
-from boxmunge.access import downgrade, migration, store
+from boxmunge.access import approving, asking, downgrade, migration, requests, store
 from boxmunge.paths import BoxPaths
 from boxmunge.plugin_access import BoxConsent
 from boxmunge.version import write_installed_version
+from tests.access_p5_helpers import make_box, agent, written_keys
 from tests.test_access_migration import box, keys  # noqa: F401
 from tests.test_access_store import tiers
 
@@ -78,3 +79,34 @@ def test_an_older_access_file_put_back_by_hand_revives_nothing(moved):
         moved.access_file.write_bytes(data)
         assert ("blog", "later") not in tiers(moved) and ("shop", "optimus") not in tiers(moved)
         assert store.load_view(moved).ledger.fault is None
+
+
+@pytest.mark.parametrize("ended", ["used", "voided", "denied"])
+def test_a_request_that_ended_stays_ended_after_the_stash_restore_of_a_rollback(moved, monkeypatch, ended):
+    make_box(moved)
+    written_keys(monkeypatch)
+    id = asking.ask(moved, agent(moved), "project",
+                    {"project": "blog", "preset": "observe", "expires_at": None})["id"]
+    archive = stash.create_stash(moved).path            # the request is still pending here
+    shown = approving.show(moved, id)
+    approver, bound = approving.Approver("supervisor"), {"hash": shown.hash, "revision": shown.revision}
+    if ended == "denied":
+        approving.deny(moved, id, approver)
+    elif ended == "used":
+        approving.approve(moved, id, approver, **bound)
+    else:                                               # stopped after the marker, before the change
+        with monkeypatch.context() as stopped:
+            def stop(*args, **kwargs):
+                raise KeyboardInterrupt
+            stopped.setattr(store, "write_access", stop)
+            with pytest.raises(KeyboardInterrupt):
+                approving.approve(moved, id, approver, **bound)
+        approving.settle(moved)
+    before = moved.access_requests.read_bytes(), moved.access_file.read_bytes()
+    stash.restore_stash(moved, archive)
+    assert (moved.access_requests.read_bytes(), moved.access_file.read_bytes()) == before
+    [row] = [row for row in requests.listing(moved, store.now()) if row.id == id]
+    assert row.state == ended
+    with pytest.raises(requests.RequestError, match=f"is {ended}"):
+        approving.approve(moved, id, approver, **bound)
+    assert moved.access_file.read_bytes() == before[1]

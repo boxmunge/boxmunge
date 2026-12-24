@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The installer's step for deploy's keys: import once, render always, or stop."""
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -56,6 +57,45 @@ def test_a_box_that_has_not_moved_gets_its_owner_keys(slot, home):
     assert make_key(2).line in slot.deploy_keys.read_text()
 
 
+def test_the_directory_the_gates_unit_names_is_there_first(slot, home):
+    """The unit has it without a `-`, so the gate cannot start without it. On a box from before
+    the access store it is made here, whatever becomes of the keys."""
+    shutil.rmtree(slot.access_state, ignore_errors=True)
+    with pytest.raises(AccessFileError):
+        keys_install.install(slot, run=sshd(returncode=1))
+    assert slot.access_state.is_dir()
+
+
+def _steps(script):
+    lines = (REPO / script).read_text().replace("\\\n", " ").splitlines()
+    return [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def test_the_gates_unit_is_installed_after_that_directory_is_made():
+    """On a fresh install and on an upgrade: install.sh runs both steps, unconditionally and in this
+    order, and stops when the first fails. Until then an upgrade from 0.14.0 has the unit of that
+    release, which does not name the directory. A changed unit always runs install.sh again."""
+    unit = (REPO / "systemd/boxmunge-apid-gate.service").read_text().splitlines()
+    (writable,) = [line for line in unit if line.startswith("ReadWritePaths=")]
+    assert "/var/lib/boxmunge/access" in writable.partition("=")[2].split()
+    install = _steps("install.sh")
+    assert "set -euo pipefail" in install
+    (made,) = [i for i, line in enumerate(install) if "bootstrap/deploy-keys.sh" in line]
+    (units,) = [i for i, line in enumerate(install) if "bootstrap/systemd-units.sh" in line]
+    assert made < units
+    assert install[made].startswith("BOXMUNGE_ROOT=") and install[made].endswith('/bootstrap/deploy-keys.sh"')
+    # Neither is inside an `if`: every block opened before it is closed.
+    for at in (made, units):
+        words = [line.split()[0].rstrip(";") for line in install[:at] if line[0] not in " \t"]
+        one_line = sum(line.startswith("if ") and line.rstrip().endswith("fi") for line in install[:at])
+        assert words.count("if") - one_line == words.count("fi")
+    copies = [line for script in ("install.sh", *(f"bootstrap/{file.name}" for file in (REPO / "bootstrap").glob("*.sh")))
+              for line in _steps(script) if ".service" in line and line.split()[0] in ("cp", "install", "ln", "mv")]
+    assert [line.split()[0] for line in copies] == ["cp"] and '"${DEST}/"' in copies[0]
+    fingerprint = (REPO / "scripts/boxmunge-upgrade.d/system.sh").read_text()
+    assert "-o -path './systemd/*'" in fingerprint
+
+
 def test_a_box_that_has_moved_is_only_rendered(slot, home):
     migration.migrate(slot)
     before = slot.access_file.read_bytes()
@@ -71,6 +111,17 @@ def test_the_installer_stops_when_no_owner_key_is_left(slot, home):
     revoke_key(slot, 1)
     with pytest.raises(AccessFileError, match="no owner key"):
         keys_install.install(slot, run=never)
+
+
+@pytest.mark.parametrize("moved", [True, False])
+def test_the_state_directory_the_gate_s_unit_names_exists_afterwards(slot, home, moved):
+    if moved:
+        migration.migrate(slot)
+    shutil.rmtree(slot.access_state, ignore_errors=True)
+    if moved:
+        store.write_marker(slot, "test\n")
+    keys_install.install(slot, run=sshd())
+    assert slot.access_state.is_dir() and store.migrated(slot) is moved
 
 
 def test_no_deploy_user(slot, monkeypatch):

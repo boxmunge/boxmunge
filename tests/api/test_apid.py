@@ -324,6 +324,9 @@ API_FRONTENDS = frozenset({
     "commands/tls_log_cmd.py",  # tls-log: project.tls_log via action_call
     "commands/supply_chain_decide.py",  # supply-chain pin/unpin/approve/...: decisions for the CLI and MCP
     "shell.py",  # refuses `job run` of a supervisor_only action (registry lookup only)
+    "access/granting.py", "access/approving.py",  # access given, ended and approved: recorded in the action audit log
+    "access/requests.py",  # the audit log's canonical JSON for request records
+    "commands/access_cmd.py", "commands/access_helper_cmd.py",  # AuditError as a message, not a trace
     "access/session.py",  # who a session is, as the principal its audit entries and jobs name
     "access/repair.py",  # a repair of the tombstone file is recorded in the action audit log
     "access/caller.py",  # who is calling, for every command and MCP call (Principal only)

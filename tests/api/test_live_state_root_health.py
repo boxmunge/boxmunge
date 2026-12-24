@@ -58,7 +58,7 @@ def ran(monkeypatch):
 
 
 def _collect(paths) -> dict:
-    tiers = HealthTiers(LiveHost(paths))
+    tiers = HealthTiers(LiveHost(paths), paths)
     for tier in ("fast", "slow"):
         tiers.run(tier, now=0.0, wall=WALL)
     return tiers.answer()

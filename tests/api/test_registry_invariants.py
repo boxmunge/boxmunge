@@ -57,6 +57,9 @@ GOVERN_DECISIONS = {"supply_chain.skip_cooldown", "supply_chain.accept_drift",
 GOVERN_JOBS = {"project.recover", "project.abandon_install"} | GOVERN_DECISIONS
 # Host-wide: no project, so no job and no project lock; supervisor_only, inline.
 GOVERN_HOST = {"supply_chain.trust_host", "supply_chain.untrust_host"}
+# The key that calls asks about itself; the approval is the supervisor's.
+ACCESS_READS = {"access.whoami", "access.requests"}
+ACCESS_ACTIONS = ACCESS_READS | {"access.request", "access.approve"}
 GOVERN_IDENTITY = {f"identity.{n}" for n in ("realms", "status", "rotate_secret", "invite", "members",
                                               "disable", "enable", "reinvite")}
 
@@ -76,13 +79,13 @@ SCOPES = {
     "filtered": {
         "status.get", "projects.list", "jobs.list", "job.get", "job.events", "oplog.query",
         "security.summary", "supply_chain.summary", "domains.list", "domain.lookup",
-        "inbox.list", "platform.info"},
+        "inbox.list", "platform.info", *ACCESS_READS, "access.request"},
     "box": WALL_ACTIONS | WALL_READS | THEME_READS | SETTINGS_WRITES | SETTINGS_READS
     | SETTINGS_SESSION | GOVERN_HOST | {
         "appearance.get", "appearance.set", "health.get", "metrics.get", "schedule.get",
         "sessions.end", "shield.get", "traffic.get", "usage.get", "identity.realms",
         "identity.members", "identity.invite", "identity.enable", "identity.disable",
-        "identity.reinvite"},
+        "identity.reinvite", "access.approve"},
 }
 
 
@@ -109,10 +112,10 @@ def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
         PHASE_A_ACTIONS | THEME_READS | WALL_ACTIONS | WALL_READS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS
         | GOVERN_JOBS | GOVERN_HOST | GOVERN_IDENTITY | SETTINGS_WRITES | SETTINGS_READS | SETTINGS_SESSION
-        | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set", "project.rehearse"})
+        | ACCESS_ACTIONS | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set", "project.rehearse"})
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
     assert {a.name for a in observe} == (PHASE_A_ACTIONS | THEME_READS | WALL_READS | SETTINGS_READS
-                                         | {"app.catalog", "app.data"})
+                                         | ACCESS_READS | {"app.catalog", "app.data"})
     assert all(a.kinds == frozenset({PrincipalKind.PLUGIN}) for a in observe
                if a.name in WALL_READS | SETTINGS_READS)
     assert not any(a.job or a.locks for a in observe if not a.name.startswith("app."))
@@ -125,9 +128,10 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
     assert {a.name for a in operate} == (RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | WALL_ACTIONS
                                          | SETTINGS_WRITES | SETTINGS_SESSION
-                                         | {"app.action", "sessions.end", "appearance.set", "project.rehearse"})
+                                         | {"app.action", "sessions.end", "appearance.set", "access.request",
+                                            "project.rehearse"})
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
-    assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST | GOVERN_IDENTITY
+    assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST | GOVERN_IDENTITY | {"access.approve"}
     for action in operate + govern:
         if action.name in WALL_ACTIONS | SETTINGS_WRITES | SETTINGS_SESSION | {"app.action", "sessions.end", "appearance.set"}:
             assert action.kinds == frozenset({PrincipalKind.PLUGIN})
@@ -138,6 +142,11 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
         if action.name in WALL_ACTIONS | SETTINGS_WRITES:
             from boxmunge.api.risk import Risk
             assert not action.job and action.locks == () and action.risk is Risk.HIGH
+            continue
+        if action.name in ACCESS_ACTIONS:
+            # Inline: the request store and the access file have locks of their own.
+            assert (action.job, action.locks) == (False, ()), action.name
+            assert action.supervisor_only is (action.name == "access.approve"), action.name
             continue
         if action.name in SETTINGS_SESSION:
             # A test alert with the saved keys: inline, the login session only.

@@ -143,7 +143,8 @@ for old in boxmunge-cve-scan.timer boxmunge-container-update.timer; do
 done
 
 # Every service is copied, and none is enabled itself: the timers start most;
-# the scans start boxmunge-autofix.service when they queue a patch; and
+# the scans start boxmunge-autofix.service when they queue a patch; the gate
+# starts boxmunge-access-render.service after an approval; and
 # boxmunge-jobs.path starts boxmunge-jobs.service, at boot and whenever a job
 # is queued. boxmunge-idp.service (the identity service) is copied only: the
 # first identity deploy enables it, and with it the identity timers (see

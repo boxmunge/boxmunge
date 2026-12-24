@@ -159,6 +159,7 @@ SHELL_FORMS: dict[str, tuple[str, list[str]]] = {
     "identity_realms": ("identity", ["realms"]),
     "identity_status": ("identity", ["status"]),
     "certs": ("certs", ["retry"]),
+    **{f"access_{verb}": ("access", [verb]) for verb in ("whoami", "request", "requests")},
     "supply_chain_pin": ("supply-chain", ["pin"]),
     "supply_chain_unpin": ("supply-chain", ["unpin"]),
     "supply_chain_approve": ("supply-chain", ["approve"]),

@@ -86,7 +86,7 @@ class LiveState:
         self._log = log or (lambda message: _log_error(paths, message))
         self._cond = threading.Condition()
         self._sections = {name: _Section() for name in SECTIONS}
-        self._health = HealthTiers(host)
+        self._health = HealthTiers(host, paths)
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
         self._slow: threading.Thread | None = None

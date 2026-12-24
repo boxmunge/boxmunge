@@ -39,6 +39,7 @@ OPERATION_NEEDS = MappingProxyType({
     **{op: Need.SECURITY_VIEW(op) for op in ('sessions.end', 'security.summary', 'supply_chain.summary', 'supply_chain.project')},
 })
 REFUSED_OPERATIONS = frozenset({
+    'access.approve', 'access.request', 'access.requests', 'access.whoami',
     'domain.lookup', 'domains.list', 'inbox.list', 'job.events', 'oplog.query', 'platform.info',
     'project.abandon_install', 'project.certs_retry', 'project.promote',
     'project.recover', 'project.rehearse', 'project.rescan', 'project.stage', 'project.tls_log', 'project.unstage',

@@ -62,7 +62,8 @@ def _old_file(view: AccessView) -> list[str]:
     if gone := [f"{key} ({row.label})" for key, row in view.access.credentials.items()
                 if row.origin == KEY_ORIGIN and row.fingerprint not in listed
                 and view.credential_refusal(key, now) is None]:
-        notes.append(f"{unread}: a key removed from it still works until it is revoked: {', '.join(gone)}")
+        notes.append(f"{unread}: a key removed from it still works until it is revoked: {', '.join(gone)}. End one "
+                     "with `sudo boxmunge-server access revoke ID`")
     return notes
 
 

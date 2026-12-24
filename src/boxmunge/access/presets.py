@@ -93,6 +93,8 @@ HELP_FLAGS = frozenset({"-h", "--help"})
 # action parameter, the parameter's x-tier says the same thing.
 FLAGS: Mapping[str, FormFlags] = MappingProxyType({
     "access whoami": _flags("--json"),
+    "access request": _flags("--label --public-key --observe --expires --project --level"),
+    "access requests": _flags("--json"),
     "status": _flags("--json"),
     "project-list": _flags("--json"),
     "check": _flags("--json"),

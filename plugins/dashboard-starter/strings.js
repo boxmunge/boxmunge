@@ -340,6 +340,12 @@
           why: at ? `${f.short} · ${BM.fmt.ago(at)}` : f.short, tip: `${f.what}. ${f.next}`, act: "project.backup"});
       }
     }
+    // A box that has no such count is an older one. Null is a count the box could not make.
+    const asked = snap.health?.access_requests_waiting;
+    if (asked) out.push({project: null, tone: "warn", icon: "key", title: `${many(asked, "1 access request is", "N access requests are")} waiting`,
+      why: "Approve or deny on the sign-in page", tip: "Nothing changes until you decide. It takes a passkey that may approve access.", approvals: true});
+    else if (asked === null) out.push({project: null, tone: "warn", icon: "key", title: "Access requests cannot be read",
+      why: "See the reason over SSH: boxmunge-server access requests", tip: "Until it is put right, no request can be made or approved."});
     // Every box check that is not fine needs the owner: the verdict counts these, so it can never say
     // "All fine" while the checks grid shows one failing. The projects check is left out only when every
     // project it names is already listed above.

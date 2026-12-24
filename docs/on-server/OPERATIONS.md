@@ -5842,7 +5842,8 @@ over, so give them again.
 From 0.14.1, sshd reads deploy's keys from files that boxmunge writes from the access file.
 It does not read `~deploy/.ssh/authorized_keys` any more. The upgrade enrols the keys in that
 file as the owner's. To add a key of yours later, add its line to that file and run
-`sudo boxmunge-server access import-keys`. Taking a line out does not end a key that is enrolled.
+`sudo boxmunge-server access import-keys`. Taking a line out does not end a key that is enrolled;
+`sudo boxmunge-server access revoke ID` does, and `health` names the ID.
 
 - The owner's keys are in `/etc/boxmunge/ssh/deploy.keys`.
 - Project keys are in `project.keys` inside the live release's own directory. A release before

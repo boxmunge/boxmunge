@@ -12,7 +12,7 @@ from gate.app import ASSETS, GENERATED_ASSETS, THEME_ASSET_PATHS, Gate
 from gate.security import CSP
 from tests.test_gate import KEY, TOKEN, headers
 
-PAGES = ["/login", "/enroll/abc", "/approve/abc"]
+PAGES = ["/login", "/enroll/abc", "/approve/abc", "/approvals"]
 REF = re.compile(r'(?:href|src)="([^"]+)"|url\(["\']?([^)"\']+)["\']?\)')
 # Paths a script loads at run time: fetch("/x"), json("/x"), src = "/x" and the like.
 SCRIPT_REF = re.compile(r'["\'`](/[A-Za-z0-9_.-]+\.(?:css|js|json|svg|woff2|txt))["\'`]')
@@ -85,5 +85,5 @@ def test_the_auth_host_routes_exactly_the_files_the_gate_serves():
     # name in assets.json (gate/app.py); a page or script may load any of
     # them at run time, so the matcher carries exactly that set.
     served = {*THEME_ASSET_PATHS, "/gate.js", "/gate.css", "/appearance.js", *("/" + name for name in GENERATED_ASSETS)}
-    routed = {p for p in _gate_matcher() if p not in ("/login", "/enroll/*", "/approve/*", "/api/*")}
+    routed = {p for p in _gate_matcher() if p not in ("/login", "/approvals", "/enroll/*", "/approve/*", "/api/*")}
     assert routed == served

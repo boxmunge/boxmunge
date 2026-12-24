@@ -64,7 +64,8 @@ def test_the_old_file_no_longer_counts(moved, keys):  # noqa: F811
     assert "not enrolled (line 2)" in detail and "sudo boxmunge-server access import-keys" in detail
     assert make_key(2).line not in detail
     keys.write_text("")
-    assert "still works until it is revoked" in warning(moved)
+    detail = warning(moved)
+    assert "still works until it is revoked" in detail and "sudo boxmunge-server access revoke ID" in detail
     keys.write_text('from="192.0.2.1" ' + make_key(1).line + "\n")
     assert "cannot be imported" in warning(moved)
     keys.unlink()

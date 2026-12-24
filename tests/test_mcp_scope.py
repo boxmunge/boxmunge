@@ -21,13 +21,14 @@ from tests.access_helpers import AGENT, AGENT_GRANT, AGENT_KEY, make_document, m
 OWNER_TOOLS = {"restore", "upgrade", "upgrade_howto", "upgrade_check", "self_test", "health", "identity_realms",
                "supply_chain_trust", "project_add", "project_delete"}
 READ_TOOLS = {"agent_help", "handshake", "status", "project_list", "check", "log", "domains", "domain", "tls_log",
-              "identity_status", "supply_chain", "inbox"}
+              "identity_status", "supply_chain", "inbox", "access_whoami", "access_requests", "access_request"}
 NAMES = sorted(definition["name"] for definition in _TOOL_DEFS)
 # A value for each argument that is not a project.
 VALUES = {"ref": "v1", "domain": "a.example.com", "since": "1h", "component": "deploy", "level": "error",
           "tail": 5, "version": "0.14.1", "topic": "deploy", "service": "web", "reason": "why", "id": "t1",
           "snapshot": "s", "args": ["list", "shop"], "publisher": "p", "issuer": "i", "subject_regexp": "s",
-          "match_prefix": "m", "attestation": "a", "source_repository": "r"}
+          "match_prefix": "m", "attestation": "a", "source_repository": "r", "change": "key", "label": "l", "public_key": "k",
+          "expires": "30d", "on_project": "shop"}
 
 
 @pytest.fixture
@@ -146,8 +147,8 @@ def test_a_tool_never_reaches_another_project(tool, box, ran, monkeypatch):
         assert "owner's" in refused(call_tool(tool, given)) and ran == []
     elif "blog" in str(given):
         assert "blog" in refused(call_tool(tool, given)) and ran == []
-    elif tool == "agent_help" or tool == "handshake":
-        assert kind == SESSION and call_tool(tool, given)["success"]
+    elif kind == SESSION:
+        assert call_tool(tool, given)["success"]
     else:
         assert tool in set(mcp_scope._VIEWS) | mcp_scope.NARROWED
 
@@ -200,7 +201,8 @@ def test_the_listing_holds_what_the_credential_may_call(box, monkeypatch, tmp_pa
     put_access(box, observe())
     assert set(mcp_scope.listed(box, None, NAMES)) == READ_TOOLS
     put_access(box, None, {"kind": "grant", "id": AGENT_GRANT})
-    assert set(mcp_scope.listed(box, None, NAMES)) == {"agent_help", "handshake"}
+    assert set(mcp_scope.listed(box, None, NAMES)) == {
+        "agent_help", "handshake", "access_whoami", "access_requests", "access_request"}
     open_with_key(monkeypatch, tmp_path, 1)
     assert mcp_scope.listed(box, None, NAMES) == NAMES
 

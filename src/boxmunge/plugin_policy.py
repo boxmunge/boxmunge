@@ -76,6 +76,7 @@ UI_ROLE_OPERATIONS = MappingProxyType({
 # Kept explicit so this module does not import the API package. New catalogue
 # operations remain unavailable until deliberately classified here.
 BOX_WIDE_ACTIONS = frozenset({
+    "access.approve", "access.request", "access.requests", "access.whoami",
     "appearance.get", "appearance.set", "domain.lookup", "domains.list",
     "health.get", "identity.disable", "identity.enable", "identity.invite", "identity.members",
     "identity.realms", "identity.reinvite", "inbox.list", "job.events", "job.get", "jobs.list",

@@ -109,7 +109,7 @@ ALLOWED_COMMANDS: set[str] = {
 # their fixed sudo helpers), and the userns migration (the shim's userns-*
 # subcommands).
 NOT_OPERATOR_COMMANDS: frozenset[str] = frozenset({
-    "init-host", "userns", "staging-teardown-all", "app-keys", "plugin-consent",
+    "init-host", "userns", "staging-teardown-all", "app-keys", "access-helper", "plugin-consent",
     "_discover-update", "_audit-rotate", "_run-job", "_job-runner",
     "_plugin-runner", "_supply-chain-caddy-seed", "_supply-chain-grandfather",
     "_caddy-trust-apply", "_caddy-metrics-apply", "_caddy-sites-check", "_caddy-ingress-restore", "_crowdsec-apply",
@@ -164,7 +164,7 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
     deploy shell.
     """
     if command == "access" and args[:1] and args[0] in ROOT_VERBS:
-        return f"access {args[0]} writes root's files: sudo boxmunge-server access {args[0]}"
+        return f"access {args[0]} is the supervisor account's step: sudo boxmunge-server access {args[0]}"
     if command == "security" and args[:1] in (["suppress"], ["unsuppress"]) \
             and "--host" in args:
         return (

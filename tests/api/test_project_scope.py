@@ -22,6 +22,7 @@ from tests.access_helpers import (
     AGENT, AGENT_GRANT, AGENT_KEY, BLOG, OWNER, OWNER_KEY, SHOP, changed, make_chain,
     make_document, make_view, parse_document,
 )
+from tests.access_p5_helpers import make_box
 from tests.api.fakes import StubHost, read_audit
 
 REGISTRY = build_registry()
@@ -209,6 +210,7 @@ def test_access_is_checked_again_before_the_handler(fixture_paths):
 
 @pytest.fixture
 def both(fixture_paths):
+    make_box(fixture_paths)
     api = invoker(fixture_paths, source())
     return (lambda name, params=None: api.invoke(name, params or {}, agent()).data,
             lambda name, params=None: api.invoke(name, params or {}, OPERATOR).data)

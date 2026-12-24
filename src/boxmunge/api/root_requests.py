@@ -11,6 +11,21 @@ from boxmunge.api.server import ApiApp
 from boxmunge.api.worker_identity import WorkerIdentity, is_alive
 from boxmunge.userns.offset import required_offset
 
+# What may not go through deploy's account once a project key uses it, and the supervisor's command.
+PASSKEY_CHANGES = {"enroll": "enroll", "enrollment": "enrollment ID", "passkeys.remove": "passkeys remove ID"}
+
+
+def _project_keys(paths) -> bool:
+    """Whether a project key is enrolled on this box and has not ended. While
+    the revocations cannot be read, every enrolled one counts."""
+    from boxmunge.access import store
+    try:
+        view, now = store.load_view(paths), store.now()
+    except (OSError, ValueError) as exc:
+        raise ActionError(ErrorCode.UNAVAILABLE, f"Cannot read who has access on this box: {exc}") from exc
+    return any(row.principal != view.access.owner and (
+        view.ledger.fault or view.credential_refusal(id, now) is None) for id, row in view.access.credentials.items())
+
 
 class RootRequests:
     def __init__(self, service):
@@ -35,7 +50,7 @@ class RootRequests:
                     "execution": execution, "evidence": evidence}
         if isinstance(doc.get('operation'), str) and doc['operation'].startswith('walls.') and peer[1] != 0:
             raise ActionError(ErrorCode.FORBIDDEN, 'Status screen administration requires root.')
-        return self.operator(doc)
+        return self.operator(doc, peer)
 
     def app(self, peer):
         auth = self.invoker._authorization
@@ -92,7 +107,7 @@ class RootRequests:
             raise ActionError(ErrorCode.FORBIDDEN, "The peer is not this job's active worker.")
         return record
 
-    def operator(self, doc):
+    def operator(self, doc, peer):
         from boxmunge.api.passkeys import PasskeyStore
         if set(doc) != {"operation", "value"} or not isinstance(doc["value"], str) or len(doc["value"]) > 2048:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid operator request fields.")
@@ -113,6 +128,9 @@ class RootRequests:
             manifest = load_manifest(self.invoker.paths.project_manifest(doc["value"]))
             return listener(self.invoker.paths, doc["value"], manifest, local=True) or {
                 "status": "ok", "message": "No admin listener declared."}
+        if doc["operation"] in PASSKEY_CHANGES and peer[1] != 0 and _project_keys(self.invoker.paths):
+            raise ActionError(ErrorCode.FORBIDDEN, "a project key exists on this box, so passkey changes need the "
+                              "supervisor account: sudo boxmunge-server ui " + PASSKEY_CHANGES[doc["operation"]])
         ceremonies = self.invoker._authorization.ceremonies
         principal = Principal.operator("ssh")
         if doc["operation"] == "sessions.list":

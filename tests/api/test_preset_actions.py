@@ -10,7 +10,8 @@ ALLOWED = [action for action in build_registry().actions()
 
 # A preset stands in for an action's `kinds`, so a preset that allows an
 # action with kinds opens it to a caller its author did not name.
-WITH_KINDS = {"identity.status", "identity.rotate_secret"}
+# The access actions speak about the key that calls, so a plugin has no use for them.
+WITH_KINDS = {"identity.status", "identity.rotate_secret", "access.whoami", "access.requests", "access.request"}
 
 _CADDY = "Reloads Caddy, which checks every project's site file; the answer is this project's."
 _RELEASE = ("Compares the release's hosts with the box's reserved hosts and applies the box's policy; "

@@ -6,6 +6,13 @@ The client works with boxmunge-server 0.10.0 or newer; a feature that needs a
 newer server says which, and the client refuses it on an older server before
 anything is sent.
 
+## Unreleased
+
+- `access` asks for access to a project, gives and ends project keys, and
+  shows who has access. `access add <project> --label TEXT --new` makes the key
+  pair on your machine, sends only the public line, and prints where the
+  private key is. Needs boxmunge-server 0.14.1.
+
 ## 0.6.0
 
 - `server-setup` no longer needs an email address. boxmunge-server 0.12.7

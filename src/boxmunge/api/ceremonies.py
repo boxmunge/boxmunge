@@ -17,11 +17,12 @@ from typing import Any, Callable
 
 from boxmunge.api.admission import canonical, parse
 from boxmunge.api.audit import AuditLog, audit_record
+from boxmunge.api import access_approvers
 from boxmunge.api.param_tiers import param_tier_refusal
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.passkeys import PasskeyStore, _label, _operator
 from boxmunge.api.plans import resolution_lock, require_plugin_plan
-from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
+from boxmunge.api.principal import SUPERVISOR_VIA, Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
 from boxmunge.api.security_ceremony import SECURITY_READS, SETTINGS_OPERATIONS, WALL_OPERATIONS, approval_schema, plan as security_plan
@@ -102,7 +103,7 @@ class Ceremonies:
             quotas = {"approve": 128, "enroll": 32}
             if sum(r["purpose"] == purpose for r in records.values()) >= quotas[purpose]:
                 raise VerificationError("This ceremony capacity is busy; wait two minutes and retry.")
-            if purpose == "approve" and sum(r["purpose"] == "approve" and
+            if payload.get("principal", "").startswith("plugin:") and sum(r["purpose"] == "approve" and
                     r["payload"].get("principal") == payload["principal"] for r in records.values()) >= 4:
                 raise VerificationError("Four approvals are pending for this plugin; finish one or wait two minutes.")
             if before_issue is not None:
@@ -242,7 +243,10 @@ class Ceremonies:
                 challenge = decode(record["challenge"], maximum=32)
                 if purpose == "enroll":
                     key = registration(response, challenge, self.rp_id)
-                    self.keys.add(_enroller(record["payload"]), key, record["payload"]["label"])
+                    enroller = _enroller(record["payload"])
+                    self.keys.add(enroller, key, record["payload"]["label"])
+                    if enroller.name == SUPERVISOR_VIA:
+                        access_approvers.allow(self.paths, key.credential_id)
                 else:
                     key = self.keys.verify(response, challenge, self.rp_id)
                 if purpose == "approve":

@@ -367,7 +367,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `themes.asset` | `id`, `asset` | Base64 `content`, fixed `content_type`, `sha256`; the GET route returns the decoded bytes |
 | `status.get` | `project`? | `projects`: one row per project: `kind` (`plugin` for an installed plugin's own project, such as the dashboard's, else `project`), `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins |
-| `health.get` | `fresh`? | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`, and from the [live state](#live-state) `tier` fast, slow or root and `checked_at`); `fresh: true` runs every check now instead (seconds, not milliseconds) |
+| `health.get` | `fresh`? | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`, and from the [live state](#live-state) `tier` fast, slow or root and `checked_at`), `access_requests_waiting` (how many [access requests](#access-actions-keys-not-plugins) wait for the owner, null when they cannot be read); `fresh: true` runs every check now instead (seconds, not milliseconds) |
 | `metrics.get` | `project`?, `after`? (seq), `limit`? (1-450, default 150) | Live CPU, memory, network and disk `samples`, box-wide and per project, oldest first; see [Live box metrics](#live-box-metrics) |
 | `traffic.get` | `project`? | Web traffic per 15 min and 24 h window, box-wide and per project, with a series per window; see [Web traffic and shield](#web-traffic-and-shield) |
 | `shield.get` | none | CrowdSec bans and the last day's top attack kinds in plain words, failed passkey sign-ins: counts only; see [Web traffic and shield](#web-traffic-and-shield) |
@@ -774,6 +774,23 @@ agent.
 | `identity.disable` | `realm`, `user_id` | the user's state and what was ended |
 | `identity.enable` | `realm`, `user_id` | the user's state |
 | `identity.reinvite` | `realm`, `user_id`, `ttl_seconds`? | a new enrolment link, once |
+
+## Access actions (keys, not plugins)
+
+A session with a key uses these to see its own access and to ask the owner for
+more (`boxmunge access`). No plugin can be granted any of them. The first three
+are open to agents (MCP). A request changes nothing until the owner approves it,
+at the gate's `/approvals` page with a passkey that may approve access, or with
+`sudo boxmunge-server access approve`. The owner gets a notice when one is
+waiting, at most once an hour for each key holder, and `health.get` says how many
+are: the number only.
+
+| Action | Parameters | Returns |
+|---|---|---|
+| `access.whoami` | none | the calling key, its projects and presets, and for the owner every key |
+| `access.requests` | none | the requests this key's holder made and their state; for the owner, all |
+| `access.request` | `change` (`key`, `project` or `plugin`), `values` | the request, its state and the next step |
+| `access.approve` | `id`, `hash`, `revision` | the request's final state; the supervisor account only |
 
 ## Reference dashboards
 

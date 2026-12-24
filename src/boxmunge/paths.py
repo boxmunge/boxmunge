@@ -133,6 +133,7 @@ class BoxPaths:
                              else root / "access-state")
         self.access_tombstones = self.access_state / "access-tombstones.jsonl"
         self.access_marker = self.access_state / "migrated"
+        self.access_requests = self.access_state / "requests.jsonl"
         # The owner's keys, as sshd reads them (access.keys_file).
         self.deploy_keys = (Path("/etc/boxmunge/ssh/deploy.keys") if root == DEFAULT_ROOT
                             else root / "etc-ssh" / "deploy.keys")

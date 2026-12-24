@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The hold alerts read root's records (upgrade-root), so only root's tick runs
-them; so too the self-test's tidy-up and its time-limit alert."""
+them; so too the self-test's tidy-up and its time-limit alert, and the approvals
+that were cut short. A failure of those last does not fail the tick."""
 from __future__ import annotations
 
 import pytest
@@ -27,7 +28,8 @@ def test_root_s_own_steps_run_only_in_its_tick(paths, monkeypatch, root):
     for heal in ("worker_heal", "app_admin_heal", "caddy_ingress_heal", "gate_socket_heal"):
         monkeypatch.setattr(f"boxmunge.{heal}.heal", lambda paths: None)
     monkeypatch.setattr("boxmunge.identity.idp_heal.heal", lambda paths: None)
+    monkeypatch.setattr("boxmunge.access.approving.tick", lambda paths: calls.append("approvals") or 1 / 0)
     monkeypatch.setattr(check_all, "project_dir_names", lambda paths: [])
     paths.projects.mkdir(parents=True, exist_ok=True)
     assert check_all.run_check_all(paths, read_only=False) == 0
-    assert calls == (["holds", "tick", "alert_time_limit"] if root else [])
+    assert calls == (["holds", "tick", "alert_time_limit", "approvals"] if root else [])

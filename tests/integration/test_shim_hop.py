@@ -78,11 +78,13 @@ CONSENT = "/opt/boxmunge/bin/boxmunge-consent-snapshot"
 APP_KEYS = "/opt/boxmunge/bin/boxmunge-app-keys"
 IDENTITY = "/opt/boxmunge/bin/boxmunge-identity"
 UI = "/opt/boxmunge/bin/boxmunge-ui"
+ACCESS = "/opt/boxmunge/bin/boxmunge-access"
 RULE = [f"Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = {SHIM} auto, {SHIM} target *, {SHIM} repair-deps, "
         f"{SHIM} check *, {SHIM} guide *, {SHIM} clear-blocklist *, {SIGNER} check, {SIGNER} sign *, "
         f"{CONSENT} publish *, {CONSENT} remove *, {APP_KEYS} ensure *, {IDENTITY} *, "
         f"{UI} enable *, {UI} theme install *, {UI} theme remove *, "
-        f"/opt/boxmunge/bin/boxmunge-docker-patch now",
+        f"/opt/boxmunge/bin/boxmunge-docker-patch now, "
+        f"{ACCESS} request *, {ACCESS} issue *, {ACCESS} revoke *",
         'Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, '
         'secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
         "deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"]
@@ -222,7 +224,7 @@ def test_below_the_floor_the_release_is_refused_and_the_bridge_release_still_ins
 FLOOR_SHIM = ("boxmunge-upgrade-v0.12.8", BRIDGE_RELEASE)
 # The units this release adds to 0.12.8's, and the ones it retires (none);
 # shim_hop.sh's box starts with 0.12.8's.
-ADDED = ("boxmunge-apid-gate.service", "boxmunge-apid-gate.socket",
+ADDED = ("boxmunge-access-render.service", "boxmunge-apid-gate.service", "boxmunge-apid-gate.socket",
          "boxmunge-apid-worker.service", "boxmunge-apid-worker.socket",
          "boxmunge-apid@.service", "boxmunge-apid@.socket",
          "boxmunge-app-admin.service", "boxmunge-gate.service",
