@@ -6,8 +6,9 @@ again does not start it, so the unit stays inactive and the sign-in site answers
 until someone restarts it. Each tick starts it, three tries per release (heal_tries,
 unit_heal). Nothing is tried, and no try is used, while the UI is not set up, during
 the first minute of boot, while the unit has a start or stop in progress, while Docker
-is not running, or while an upgrade or a `ui` command holds upgrade.lock. A gate the
-owner disabled (ui disable) is never touched. Run as root."""
+is not running, or while an upgrade or a `ui` command holds upgrade.lock. A gate that is
+disabled or masked (as after `ui teardown`) is never touched; a plain `systemctl stop` is
+undone by the next tick. Run as root."""
 from __future__ import annotations
 
 import subprocess

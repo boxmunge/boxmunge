@@ -4,7 +4,7 @@
  "when": "after",
  "kind": "fact",
  "title": "The sign-in gate starts again by itself after Docker was stopped and started",
- "change": "Stopping Docker and starting it again by hand used to leave the sign-in gate down until someone restarted it. Root's health check now starts boxmunge-gate.service again every 5 minutes, up to three tries per release, when the UI is set up and the unit is enabled but not running. It waits while the box is booting, while Docker is down or the unit is starting, and while an upgrade or a ui command is running. A gate switched off with ui disable stays off. If the tries run out, the health row for the gate names the command to run.",
+ "change": "Stopping Docker and starting it again by hand used to leave the sign-in gate down until someone restarted it. Root's health check now starts boxmunge-gate.service again every 5 minutes, up to three tries per release, when the UI is set up and the unit is enabled but not running. It waits while the box is booting, while Docker is down or the unit is starting, and while an upgrade or a ui command is running; while the gate is being started, a manual upgrade may answer that another upgrade is in progress, so run it again a few minutes later. A gate that is disabled or masked, as after ui teardown, stays off; a plain systemctl stop is undone by the next check. If the tries run out, the health row for the gate names the command to run.",
  "verify": "After stopping and starting Docker by hand, boxmunge-server health shows the gate row ok within about 10 minutes; if it does not, run sudo systemctl restart boxmunge-gate.service.",
  "files": [],
  "superseded_by": null,

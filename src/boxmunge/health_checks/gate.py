@@ -62,7 +62,7 @@ def _missing(paths, *, show=None):
         return f"{head}{cause} {fix}"
     head += " Stopping Docker and starting it again by hand can cause this."
     if os.geteuid() != 0:
-        return f"{head} Root's health check starts it again every 5 minutes. {fix}"
+        return f"{head} Root's health check reports whether it is restarting it. {fix}"
     count = gate_heal.failures(paths)
     if count >= MAX_TRIES:
         return f"{head} Root's health check tried {count} times to start it and stopped trying. {fix}"

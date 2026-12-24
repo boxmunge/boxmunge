@@ -109,8 +109,8 @@ def row(request, paths, box, monkeypatch):
 
 def test_row_says_a_repair_is_tried_then_gives_the_command_when_tries_are_used_up(paths, box, row):
     text = row()
-    assert "starts it again every 5 minutes" in text or "is starting it again every 5 minutes" in text
     root = os.geteuid() == 0
+    assert ("is starting it again every 5 minutes" if root else "reports whether it is restarting it") in text
     assert ("sudo systemctl restart" not in text) == root
     box.failed = 3
     if root:
