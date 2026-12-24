@@ -1076,6 +1076,7 @@ The `gate` check runs when UI setup has recorded `config/ui.json`. Without that
 record it skips, including during upgrade probation: the gate sources installed
 on every box do not require a running gate. With the UI configured, a missing,
 stopped or restarting `boxmunge-gate` is an error.
+If Docker was stopped and started by hand and the gate's unit is enabled but down, root's health check starts it again every 5 minutes, three tries per release (not during boot, while Docker is down or an upgrade or `ui` command runs, or for a gate that is disabled or masked, as after `ui teardown`; a plain `systemctl stop boxmunge-gate` is undone by the next tick); once the tries are used up the row gives `sudo systemctl restart boxmunge-gate.service`.
 
 Run health checks for every registered project:
 

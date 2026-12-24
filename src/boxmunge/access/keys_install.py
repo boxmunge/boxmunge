@@ -49,7 +49,7 @@ def _require_no_other_source(paths, old: Path, run) -> None:
             raise AccessFileError(f"{file} also holds keys for deploy, and sshd would no longer read it. Move those "
                                   f"you still use to {old}, remove {file}, then try again.")
     if (command := settings.get("authorizedkeyscommand", "none")) != "none":
-        raise AccessFileError(f"sshd asks {command} for deploy's keys (AuthorizedKeysCommand), which boxmunge does not "
+        raise AccessFileError(f"sshd asks {command.split()[0]} for deploy's keys (AuthorizedKeysCommand), which boxmunge does not "
                               f"support. Put the keys you still use in {old}, remove that setting for deploy, then try "
                               "again.")
 
@@ -67,13 +67,25 @@ def install(paths, *, run=subprocess.run) -> list[str]:
     return migration.import_owner_keys(paths)
 
 
-if __name__ == "__main__":
-    import sys
+def main(argv: list[str]) -> None:
+    from boxmunge.access.keys_install_alert import alert_stop
     from boxmunge.paths import BoxPaths
-    if len(sys.argv) != 2:
+    if len(argv) != 2:
         raise SystemExit("Use: python -m boxmunge.access.keys_install BOX_ROOT")
+    paths = BoxPaths(Path(argv[1]))
     try:
-        for text in install(BoxPaths(Path(sys.argv[1]))):
+        for text in install(paths):
             print(f"  {text}")
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-        raise SystemExit(f"ERROR: deploy's SSH keys are not ready, so sshd's settings were not changed. {exc}")
+        stop = f"ERROR: deploy's SSH keys are not ready, so sshd's settings were not changed. {exc}"
+        alert_stop(paths, stop)
+        raise SystemExit(stop)
+    except Exception as exc:
+        alert_stop(paths, f"ERROR: deploy's SSH keys are not ready, and the installer failed unexpectedly "
+                          f"({type(exc).__name__}); its log has the detail.")
+        raise
+
+
+if __name__ == "__main__":
+    import sys
+    main(sys.argv)

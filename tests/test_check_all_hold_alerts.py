@@ -33,3 +33,29 @@ def test_root_s_own_steps_run_only_in_its_tick(paths, monkeypatch, root):
     paths.projects.mkdir(parents=True, exist_ok=True)
     assert check_all.run_check_all(paths, read_only=False) == 0
     assert calls == (["holds", "tick", "alert_time_limit", "approvals"] if root else [])
+
+
+def test_gate_heal_runs_after_the_project_checks_and_before_root_s_record(paths, monkeypatch):
+    calls = []
+    monkeypatch.setattr(check_all, "running_as_root", lambda: True)
+    monkeypatch.setattr(check_all, "_host_config_usable", lambda paths: True)
+    monkeypatch.setattr(check_all, "_watch_certificates", lambda paths: True)
+    monkeypatch.setattr("boxmunge.health_checks.userns.alert_docker_userns",
+                        lambda paths: HealthCheck("docker-userns", "ok", "remapped"))
+    for target in ("boxmunge.backup_alerts.alert_backups", "boxmunge.health_checks.retention_holds.alert_retention_holds",
+                   "boxmunge.backup_adopt.retry_pending", "boxmunge.self_test_schedule.tick",
+                   "boxmunge.self_test_schedule.alert_time_limit", "boxmunge.worker_heal.heal",
+                   "boxmunge.app_admin_heal.heal", "boxmunge.caddy_ingress_heal.heal",
+                   "boxmunge.gate_socket_heal.heal", "boxmunge.identity.idp_heal.heal",
+                   "boxmunge.access.approving.tick", "boxmunge.recovery.schedule.tick",
+                   "boxmunge.ui_claim.expire", "boxmunge.userns.soak_ledger.finish_tick"):
+        monkeypatch.setattr(target, lambda *a, **k: None)
+    for step in ("_record_firewall_drops", "_record_firewall_detail", "_record_scheduled_jobs", "_update_dashboard"):
+        monkeypatch.setattr(check_all, step, lambda paths: None)
+    monkeypatch.setattr("boxmunge.gate_heal.heal", lambda paths: calls.append("gate heal"))
+    monkeypatch.setattr(check_all, "_write_root_health", lambda paths: calls.append("root record") or True)
+    monkeypatch.setattr(check_all, "project_dir_names", lambda paths: ["site"])
+    monkeypatch.setattr(check_all, "_check_project", lambda *a: calls.append("project") or 0)
+    paths.projects.mkdir(parents=True, exist_ok=True)
+    check_all.run_check_all(paths, read_only=False)
+    assert calls == ["project", "gate heal", "root record"]

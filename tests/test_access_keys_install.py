@@ -167,7 +167,7 @@ def test_sshd_that_names_no_key_file_stops_it(slot, home):
 
 
 @pytest.mark.parametrize("answer,problem", [
-    (sshd(command="/usr/local/bin/keys"), "AuthorizedKeysCommand"), (sshd(returncode=255), "line 3: bad")])
+    (sshd(command="/usr/local/bin/keys --token abc"), r"asks /usr/local/bin/keys for .*AuthorizedKeysCommand"), (sshd(returncode=255), "line 3: bad")])
 def test_keys_boxmunge_cannot_see_stop_it(slot, home, answer, problem):
     with pytest.raises(AccessFileError, match=problem):
         keys_install.install(slot, run=answer)
