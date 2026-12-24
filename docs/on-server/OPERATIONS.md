@@ -2311,6 +2311,19 @@ host namespaces, devices, `privileged`, a mount from outside the project's direc
 file that a service writes, `network_mode: host`, or more than 256 MB of files to copy. That is
 "could not run", not a failure of the backup.
 
+So is a file or directory a service reads that belongs to another user and is private to that user
+or its group (mode 0600 or 0640, say): `deploy`, which runs the rehearsal, cannot read it or cannot
+give the copy the same owner. The result names the file. Every rehearsal of that project ends this
+way until it changes, and `health` warns from the second. Files a bundle ships are not affected, as
+each deploy installs them as `deploy`'s; it takes one put on the box by hand, or written earlier by
+a container. Either
+
+- ship the file in the bundle, readable by everyone, and mount it from there read-only; or
+- for a password or a key, set it with `secrets set` and let the app read it from its environment.
+
+An app that insists on a private file of its own can make one from that value when it starts. If
+the file must stay as it is, `rehearse schedule off` stops the weekly run, for every project.
+
 A rehearsal runs one at a time, and makes way for an upgrade within seconds. Its own process has low
 CPU and disk priority; its containers have a low share of the CPU, but write to disk like any other.
 It starts only with free disk of three times the snapshot plus 3 GB, and is stopped as soon as the

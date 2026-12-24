@@ -27,7 +27,7 @@ from boxmunge.fs_nofollow import (
     open_regular_nofollow,
 )
 from boxmunge.fs_walk import open_dir_path
-from boxmunge.recovery import SUFFIX, Ended, could_not_run, proof
+from boxmunge.recovery import SUFFIX, Ended, could_not_run, not_copied, proof
 from boxmunge.recovery.cleanup import LABEL, label
 
 COMPOSE_FILE = "compose.yaml"
@@ -298,7 +298,7 @@ class _Builder:
             finally:
                 os.close(src_dir)
         except OSError as e:
-            raise self._refuse(f"{source} could not be copied: {e}") from e
+            raise not_copied(source, e) from e
         self.copied[source] = holder / source.name
         return self.copied[source]
 

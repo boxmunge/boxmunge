@@ -229,7 +229,7 @@ class World:
 
 
 def fails(error: BaseException) -> Any:
-    def fail() -> None:
+    def fail(*_a: Any, **_kw: Any) -> None:
         raise error
     return fail
 

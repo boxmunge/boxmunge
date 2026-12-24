@@ -12,7 +12,7 @@ from typing import Any
 
 from boxmunge.fs_nofollow import read_bytes_nofollow
 from boxmunge.paths import BoxPaths
-from boxmunge.recovery import could_not_run
+from boxmunge.recovery import could_not_run, not_copied
 from boxmunge.root_health_scrub import MIN_VALUE, REDACTED, redact, scrub, with_encoded
 from boxmunge.secrets import SecretsFile, SecretsFileError, named_values
 
@@ -92,7 +92,7 @@ def _read(path: str | None) -> str:
     except FileNotFoundError:
         return ""
     except OSError as e:
-        raise could_not_run("isolation", f"{path} could not be read: {e}") from e
+        raise not_copied(path, e) from e
 
 
 def _env_values(text: str) -> Iterator[Named]:

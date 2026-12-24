@@ -68,7 +68,7 @@ def test_an_owner_that_cannot_be_kept_matters_when_others_may_read_less(
     original = SimpleNamespace(st_uid=4242, st_gid=4343, st_mode=0o100000 | mode)
     with (dest / "copy").open("w") as f:
         if refused:
-            with pytest.raises(OSError, match=f"key belongs to 4242:4343.*{mode:o}"):
+            with pytest.raises(PermissionError, match=f"key belongs to 4242:4343.*{mode:o}"):
                 fs_nofollow._give_owner(f.fileno(), original, "key")
         else:
             fs_nofollow._give_owner(f.fileno(), original, "key")

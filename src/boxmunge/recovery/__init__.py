@@ -35,3 +35,15 @@ class Crashed(Exception):
 
 def could_not_run(cause: str, reason: object) -> Ended:
     return Ended(COULD_NOT_RUN, cause, str(reason))
+
+
+def not_copied(source: object, e: OSError) -> Ended:
+    """A file of the project's that a service reads could not be copied, with
+    what its owner can do when it is another user's alone."""
+    if not isinstance(e, PermissionError):
+        return could_not_run("isolation", f"{source} could not be copied: {e}")
+    return could_not_run("isolation", (
+        f"{source} is another user's, and private to that user, so no copy of it can be made "
+        f"({e}). No rehearsal of this project can run until that changes: ship the file in the "
+        f"bundle, readable by everyone, or give the app the value with `secrets set`. See "
+        f"Recovery rehearsal in OPERATIONS.md"))

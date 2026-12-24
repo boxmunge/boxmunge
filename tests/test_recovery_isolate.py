@@ -15,9 +15,9 @@ from pathlib import Path
 import pytest
 
 from boxmunge import compose_guard, docker
-from boxmunge.recovery import COULD_NOT_RUN, Ended, cleanup, isolate, proof
+from boxmunge.recovery import COULD_NOT_RUN, Ended, cleanup, isolate, private, proof
 from boxmunge.staging_isolation import identities
-from tests.recovery_helpers import IMAGES, manifest, model, resolved
+from tests.recovery_helpers import IMAGES, fails, manifest, model, resolved
 
 
 class Bench:
@@ -180,6 +180,27 @@ def test_a_live_link_or_missing_file_refuses(bench: Bench) -> None:
     (bench.live / "link").symlink_to("/etc/hosts")
     bench.web["volumes"] = [bench.bind("link", read_only=True)]
     assert "not a plain file" in bench.refusal()
+
+
+@pytest.mark.parametrize("error, advised", [
+    (PermissionError(13, "Permission denied"), True),
+    (PermissionError("key belongs to 10001:1000"), True), (OSError(5, "I/O error"), False)])
+def test_a_file_private_to_another_user_says_what_its_owner_can_do(
+        bench: Bench, monkeypatch, error, advised) -> None:
+    (bench.live / "key").write_text("k")
+    bench.web["volumes"] = [bench.bind("key", read_only=True)]
+    bench.web["secrets"] = [{"source": "key", "target": "key"}]
+    bench.model["secrets"] = {"key": {"file": str(bench.live / "key")}}
+    monkeypatch.setattr(isolate, "copy_entry_nofollow", fails(error))
+    monkeypatch.setattr(private, "read_bytes_nofollow", fails(error))
+    said = [bench.refusal()]
+    with pytest.raises(Ended) as e:   # looked at first, for the values to leave out
+        private.service_values(bench.model, ["web"], "shop")
+    said.append(e.value.reason)
+    for reason in said:
+        assert str(bench.live / "key") in reason and str(error) in reason
+        assert ("in the bundle" in reason and "`secrets set`" in reason) == advised
+        assert "sudo" not in reason and private.Private().scrub(reason) == reason
 
 
 def test_a_mount_inside_a_written_directory_refuses(bench: Bench) -> None:

@@ -402,7 +402,8 @@ def copy_entry_nofollow(src_dir: int, name: str, dest_dir: int, *,
 
     With ``keep_owner`` whoever could read a file or directory can read its
     copy: owner and group are kept, and where this process may not give them
-    and the mode gives them more than everyone else, OSError is raised."""
+    and the mode gives them more than everyone else, PermissionError is
+    raised."""
     st = os.stat(name, dir_fd=src_dir, follow_symlinks=False)
     # Never setuid or setgid: root makes these files, in a tree deploy owns.
     mode = stat.S_IMODE(st.st_mode) & 0o1777
@@ -438,8 +439,8 @@ def _give_owner(fd: int, st: os.stat_result, name: str) -> None:
     except PermissionError as e:
         mode = stat.S_IMODE(st.st_mode)
         if (mode >> 6 | mode >> 3) & 0o5 & ~mode:   # read or search, not for others
-            raise OSError(f"{name} belongs to {st.st_uid}:{st.st_gid}, which its copy cannot, "
-                          f"and mode {mode:o} lets only them read it") from e
+            raise PermissionError(f"{name} belongs to {st.st_uid}:{st.st_gid}, which its "
+                                  f"copy cannot, and mode {mode:o} lets only them read it") from e
 
 
 def _copy_file(src_dir: int, name: str, dest_dir: int, mode: int, keep_owner: bool) -> None:
