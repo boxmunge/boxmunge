@@ -169,6 +169,15 @@ def test_a_missing_part_of_aide_is_a_failure_with_the_way_out_only_while_the_fir
     assert fresh.job() == 0 and "skipped" in capsys.readouterr().out and not paths.aide_rebaseline.exists()
 
 
+def test_no_first_build_without_boxmunges_rules(fresh, paths, monkeypatch) -> None:
+    monkeypatch.setattr(mod, "RULES", fresh.dir / "no-rules")
+    assert fresh.job() == 1 and not fresh.db.exists()
+    assert paths.aide_first_build.exists() and not paths.aide_rules_written.exists()
+    assert fresh.record()["status"] == "failed" and "rules file" in fresh.record()["message"]
+    status, detail = mod.first_build_row(paths, running=False)
+    assert status == "warn" and "Run the installer again" in detail and "_aide-rebaseline" not in detail
+
+
 def test_a_release_that_is_not_live_leaves_no_record(fresh, paths, monkeypatch) -> None:
     def not_live(paths):
         raise mod.Skipped("not live")

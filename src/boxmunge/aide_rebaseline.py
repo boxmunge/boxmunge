@@ -65,6 +65,9 @@ GENERATION = 3
 # Puts back what may have been removed; without the option dpkg leaves a deleted
 # aide.conf (a conffile) deleted.
 PUT_BACK = "sudo apt-get install --reinstall -o Dpkg::Options::=--force-confmiss aide aide-common"
+# A build without them would take in Docker's data and still count as done.
+NO_RULES = (f"boxmunge's rules file {RULES} is missing. Run the installer again, or wait for the next "
+            "upgrade: either writes the file and then builds the database")
 REFUSED = ("AIDE found changes outside boxmunge's paths; its database was not rebuilt. "
            "Review the AIDE report")
 _SECTIONS = ("Added entries:", "Removed entries:", "Changed entries:")
@@ -207,6 +210,8 @@ def _missing(paths: BoxPaths, what: str, skip: str) -> tuple[str, str]:
 def _first_build(paths: BoxPaths, db: Path, private_conf: str) -> tuple[str, str]:
     """Build the first database and move it into place, then drop the mark: from
     here on this box's database is compared before it is ever replaced."""
+    if not RULES.is_file():
+        return _done(paths, "failed", NO_RULES)
     db_out = db.with_name(PRIVATE_NAME)
     conf: Path | None = None
     try:
@@ -319,6 +324,8 @@ def first_build_row(paths: BoxPaths, running: bool) -> tuple[str, str]:
     """(status, detail) for the AIDE health row while the first database is due."""
     if running:
         return "ok", "AIDE installed; its first database is being built in the background"
+    if CONFIG.is_file() and not RULES.is_file():
+        return "warn", f"AIDE checks nothing yet, because its first database was not built: {NO_RULES}"
     doc = root_record.read_json(paths, paths.aide_rebaseline, "the AIDE rebaseline record")
     why = doc.get("message") if doc.get("status") == "failed" else None
     return "warn", ("AIDE checks nothing yet, because its first database was not built: "
