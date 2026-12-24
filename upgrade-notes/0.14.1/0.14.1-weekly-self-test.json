@@ -4,7 +4,7 @@
  "when": "after",
  "kind": "fact",
  "title": "The self-test runs by itself every week",
- "change": "`boxmunge-self-test.timer` runs `boxmunge self-test` every Tuesday between 13:30 and 14:30 (server time): it backs up, wipes and restores a small project built into boxmunge. Your own projects and their backups are not touched or checked by it. The `self-test` line in `health` shows when it last passed, and warns when it fails or has not passed for 21 days; a failed weekly run sends an alert. The run is skipped while an upgrade is running or in probation, or when a reboot is due; an upgrade you start stops it, which can take a minute or two, and goes ahead. The new unit files show up as a change in the next AIDE report. To turn it off, set `self_test: {weekly: false}` in `/opt/boxmunge/config/boxmunge.yml`.",
+ "change": "`boxmunge-self-test.timer` runs `boxmunge self-test` every Tuesday between 13:30 and 14:30 (server time): it backs up, wipes and restores a small project built into boxmunge. Your own projects and their backups are not touched or checked by it. The `self-test` line in `health` shows when it last passed, and warns when it fails or has not passed for 21 days; a failed weekly run sends an alert. The run is skipped while an upgrade is running or in probation, or when a reboot is due; an upgrade you start stops it, which can take a minute or two, and goes ahead. An upgrade does not run the self-test itself. The new unit files show up as a change in the next AIDE report. To turn it off, set `self_test: {weekly: false}` in `/opt/boxmunge/config/boxmunge.yml`.",
  "verify": "`systemctl list-timers boxmunge-self-test.timer` shows the next run, and `boxmunge health` shows the `self-test` line as ok.",
  "files": [],
  "superseded_by": null,

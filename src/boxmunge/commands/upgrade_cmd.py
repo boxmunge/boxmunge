@@ -9,7 +9,9 @@ Dispatch modes:
   --apply     migrate/regen/reload/restart/version-write, adopt the
               snapshots taken before signing, then start the timers (shim
               handles stash, health, rollback)
-  (default)   full five-step flow with stash, self-test, and health check
+  (default)   full five-step flow with stash, self-test, and health check,
+              when run directly. An upgrade through the shim (the deploy
+              shell's `upgrade`, auto-update) uses --apply: no self-test
 """
 
 import subprocess
@@ -441,7 +443,8 @@ Flags:
                     report; writes nothing. The shim's pre-flight check.
   --apply           Migrate/regen/reload/restart only. The shim calls this
                     after creating its own stash; do not use directly.
-  --skip-self-test  Skip the post-upgrade self-test step.
+  --skip-self-test  Skip the self-test, which only a direct run without
+                    --apply makes; an upgrade through the shim runs none.
   -h, --help        Show this message.
 """
 

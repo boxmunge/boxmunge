@@ -2004,7 +2004,7 @@ names the fix. What a snapshot that cannot be signed does to the operation that 
 | `restore` (its safety snapshot), `data chown`, `pause` | stops before it starts or stops anything, as any failure of that snapshot does |
 | `container-update` and autofix (the pre-update snapshot) | that project's update is aborted, as for any failed pre-update backup: fix the signer, then the next run updates it |
 | `prod-deploy` (the pre-deploy snapshot) | the deploy continues without a data snapshot, as for any failed pre-deploy backup, but loudly: `WARN: Pre-deploy backup NOT taken: the backup signer is not available (...). Fix: ...`. It is recorded as a failed backup (`backup-freshness` reports it until a good backup) and alerted at once. A rollback of that deploy cannot restore data |
-| a full `boxmunge upgrade` | the self-test, whose canary backup needs the signer, is skipped with a warning naming the fix; the upgrade goes on. A signing problem never fails or rolls back an upgrade |
+| a platform upgrade | goes on. `boxmunge upgrade` run directly, not through the upgrade shim, skips its self-test, whose canary backup needs the signer, with a warning naming the fix. A signing problem never fails or rolls back an upgrade |
 
 A snapshot and its signature are one unit: retention prunes them together, `backup-sync` copies
 both, and `project-delete` removes both.
@@ -2084,7 +2084,7 @@ file the same lifecycle rule.
 | The signer cannot sign when a backup starts | the backup fails before it dumps anything; `backup-all` alerts. The pre-deploy snapshot of `prod-deploy` is skipped with a loud warning, and the deploy goes on (table above) |
 | Signing fails after the dump | nothing is published; the temp files are removed; the backup fails with the cause |
 | `restore`, `test-restore` or `rollback` finds no signature, an untrusted key, or altered contents | refused before anything is stopped or changed, with exit code 3 (the cause and fix in "Restore refusals") |
-| A full `upgrade` and the signer | the self-test is skipped with a warning; a signing problem never fails or rolls back an upgrade |
+| A platform upgrade and the signer | it goes on (`boxmunge upgrade` run directly, not through the upgrade shim, skips its self-test with a warning); a signing problem never fails or rolls back an upgrade |
 | Adoption cannot sign a project's snapshots at the upgrade | they are recorded and retried by `check-all`; the upgrade goes on |
 | `backup-signing` health check finds a problem | a warning (never an error): no rollback of a release on probation |
 
@@ -4506,16 +4506,17 @@ PostgreSQL database), backs it up, wipes its database, restores it, checks the r
 and removes it again. It proves that this box's backup and restore work. It does not read or
 restore your own projects' backups: `test-restore <project>` checks that one of those decrypts.
 
-It runs by itself every week, on Tuesday between 13:30 and 14:30 (server time), after each full
-`boxmunge upgrade`, and whenever you ask:
+It runs by itself every week, on Tuesday between 13:30 and 14:30 (server time), at the end of a
+user-namespace migration, and whenever you ask:
 
 ```
 self-test
 ```
 
-One run goes at a time; a second says one is already running. An upgrade whose own self-test
-cannot start because another has run for 15 minutes says so and goes on: that says nothing about
-the new release. Each run ends in one of three ways:
+A platform upgrade (`upgrade`, or auto-update) does not run it: to check a new release at once, run
+it yourself when the upgrade is out of probation. Only `boxmunge upgrade` called directly, not
+through the upgrade shim, runs one of its own. One run goes at a time; a second says one is already
+running. Each run ends in one of three ways:
 
 | Result | Meaning | What you get |
 |---|---|---|
