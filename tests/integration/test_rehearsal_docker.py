@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """A rehearsal with real Docker: the project's off-site backup restored into
 a separate copy, checked by the app's own smoke test, and cleared away, with
-the running project left exactly as it was."""
+the running project left exactly as it was.
+
+It needs a daemon without user-namespace remapping: with it, a container's
+user is another id on the host, and only root could give that id the file
+`reader` must own. That case is run on a remapped box, with the real command."""
 from __future__ import annotations
 
 import json
@@ -17,8 +21,9 @@ from boxmunge.commands.backup_cmd import run_backup
 from boxmunge.commands.backup_sync_cmd import run_backup_sync
 from boxmunge.recovery import COULD_NOT_RUN, FAILED, MISSING, PASSED, budget, cleanup, evidence
 from boxmunge.recovery.run import rehearse
-from boxmunge.userns.offset import remap_offset
+from boxmunge.userns.offset import docker_info
 from tests.deploy_helpers import mark_deployed
+from tests.integration.conftest import REQUIRE_INTEGRATION
 from tests.snapshot_signing_helpers import trust_backup_signer
 
 pytestmark = [pytest.mark.integration,
@@ -124,7 +129,14 @@ class Shop:
 
 
 @pytest.fixture
-def shop(int_paths, monkeypatch):
+def plain_daemon() -> None:
+    if any("name=userns" in option for option in docker_info()["SecurityOptions"]):
+        said = "this test needs a Docker daemon without user-namespace remapping"
+        pytest.fail(said) if REQUIRE_INTEGRATION else pytest.skip(said)
+
+
+@pytest.fixture
+def shop(plain_daemon, int_paths, monkeypatch):
     name = f"rhtest{uuid.uuid4().hex[:8]}"
     shop = Shop(int_paths, name)
     (shop.dir / "boxmunge-scripts").mkdir(parents=True)
@@ -136,7 +148,7 @@ def shop(int_paths, monkeypatch):
     key.chmod(0o600)
     reader = os.getuid() or 1000   # as root, any user will do: the file is given to it
     if os.getuid() == 0:
-        os.chown(key, remap_offset(int_paths) + reader, -1)
+        os.chown(key, reader, -1)
     (shop.dir / "compose.yml").write_text(COMPOSE.format(project=name, reader=reader))
     (shop.dir / "compose.boxmunge.yml").write_text(OVERLAY)
     (shop.dir / "boxmunge-scripts" / "smoke.sh").write_text(SMOKE)
