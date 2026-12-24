@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""access approve | verify: the supervisor's steps. They run as root and are not in deploy's sudo rule."""
+"""access approve | verify | import-keys | render: the supervisor's steps. They run as root
+and are not in deploy's sudo rule."""
 from __future__ import annotations
 
-from boxmunge.access import approving, repair, store
+from boxmunge.access import approving, granting, keys_file, migration, repair, store
 from boxmunge.commands.argv import parse_args
 from boxmunge.commands.confirm import ask
 from boxmunge.fs_walk import running_as_root
@@ -52,4 +53,21 @@ def verify(args: list[str], paths) -> str | None:
     return None
 
 
-VERBS = {"approve": approve, "verify": verify}
+def import_keys(args: list[str], paths) -> str | None:
+    parse_args(COMMAND, args, max_positional=0)
+    _root_only("import-keys")
+    if not store.migrated(paths):
+        return "this box has not moved to the access file yet. The next upgrade imports these keys itself."
+    print("\n".join(granting.recorded_import(paths, migration.import_owner_keys)))
+    return None
+
+
+def render(args: list[str], paths) -> str | None:
+    parse_args(COMMAND, args, max_positional=0)
+    _root_only("render")
+    keys_file.refresh(paths)
+    print("The SSH keys of deploy are written from the access file.")
+    return None
+
+
+VERBS = {"approve": approve, "verify": verify, "import-keys": import_keys, "render": render}

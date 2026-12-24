@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 
-from boxmunge.access import approving, asking, granting, requests, store
+from boxmunge.access import approving, asking, granting, keys_file, requests, store
 from boxmunge.access.approving import Approver, Stale
 from boxmunge.access.ids import AccessFileError
 from boxmunge.access.requests import RequestError
@@ -226,11 +226,9 @@ def test_a_key_that_ended_after_it_was_looked_up_changes_nothing(box):
 
 
 def test_ssh_keys_that_cannot_be_written_are_reported_and_sent_to_the_owner(box, monkeypatch):
-    import sys
-
     def broken(paths):
         raise OSError("disk full")
-    monkeypatch.setattr(sys.modules["boxmunge.access.keys_file"], "refresh", broken)
+    monkeypatch.setattr(keys_file, "refresh", broken)
     result = granting.issue(box, owner(box), key_values(), reinstate=False)
     assert "disk full" in result["problem"] and "access render" in result["problem"]
     assert result["credential"] in store.load_view(box).access.credentials

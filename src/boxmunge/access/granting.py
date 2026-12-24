@@ -10,14 +10,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from boxmunge.access import edit, request_kinds, requests, store
+from boxmunge.access import edit, keys_file, request_kinds, requests, store
 from boxmunge.access.authority import Actor, require_owner, still_valid, supervisor
 from boxmunge.access.ids import AccessFileError, IdKind, is_id, text
 from boxmunge.access.schema import AgentPrincipal, PresetGrant
 from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import record_outcome
 
-RENDER_COMMAND = "sudo boxmunge-server access render"
 ISSUE_ACTION, REVOKE_ACTION, IMPORT_ACTION = "access.issue", "access.revoke", "access.import_keys"
 
 
@@ -47,13 +46,12 @@ def write_ssh_keys(paths) -> str | None:
     The change itself is in force whatever happens here. A failure is returned,
     for whoever made the change, and sent to the owner.
     """
-    from boxmunge.access.keys_file import refresh
     try:
-        refresh(paths)
+        keys_file.refresh(paths)
     except (OSError, ValueError) as exc:
         problem = (f"The change is made, but deploy's SSH keys could not be written: {exc} A new key cannot sign in "
                    f"yet, and a revoked one is refused by boxmunge itself. The supervisor account can run: "
-                   f"{RENDER_COMMAND}")
+                   f"{keys_file.RENDER_COMMAND}")
         notice(paths, "SSH keys not written", problem)
         return problem
     return None
@@ -154,12 +152,15 @@ def recorded_import(paths, run: Callable[[Any], list[str]]) -> list[str]:
     before = store.load_view(paths)
     entry = Entry(paths, supervisor(before), IMPORT_ACTION, {})
     entry.accepted({})
+
+    def added() -> list[str]:
+        return sorted(store.load_view(paths).access.credentials.keys() - before.access.credentials.keys())
     try:
         lines = run(paths)
     except Exception as exc:
-        entry.ended("failed", {}, str(exc))
+        entry.ended("failed", {"ids": added()}, str(exc))      # it can fail after the keys were enrolled
         raise
-    ids = sorted(store.load_view(paths).access.credentials.keys() - before.access.credentials.keys())
+    ids = added()
     entry.ended("succeeded", {"ids": ids})
     if ids:
         notice(paths, "owner keys added", f"Taken from the SSH key file by the supervisor account: {', '.join(ids)}")

@@ -1,22 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A box with an access file, one project key and P2's key writer stood in for."""
+"""A box with an access file and one project key, and a record of when its SSH keys are written."""
 from __future__ import annotations
 
 import json
-import sys
-from types import ModuleType
 
-from boxmunge.access import authority, store
+from boxmunge.access import authority, keys_file, store
 from tests.access_helpers import AGENT_KEY, OWNER_KEY, document_bytes, make_document, make_key
 
 
 def written_keys(monkeypatch) -> list:
-    """Every call that writes deploy's SSH keys, in place of access.keys_file."""
+    """Every call that writes deploy's SSH keys, in place of keys_file.refresh."""
     calls: list = []
-    module = ModuleType("boxmunge.access.keys_file")
-    module.refresh = calls.append
-    monkeypatch.setitem(sys.modules, "boxmunge.access.keys_file", module)
-    monkeypatch.setattr("boxmunge.access.keys_file", module, raising=False)
+    monkeypatch.setattr(keys_file, "refresh", calls.append)
     return calls
 
 

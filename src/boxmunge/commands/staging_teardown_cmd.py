@@ -88,8 +88,9 @@ def _prepare_older_release(paths: BoxPaths, reason: str) -> None:
         failed("boxmunge rollback: plugin access not carried back",
                f"The platform rollback did not write the plugin access and the owner's keys for the older release: "
                f"{str(e).rstrip('.')}. Unless config/plugin-access.yml is there, that release gives plugins no "
-               "access. Check ~deploy/.ssh/authorized_keys for a key you revoked. Then grant plugin access "
-               "again with: sudo boxmunge-server plugin access add PLUGIN --project PROJECT --level LEVEL")
+               "access. Check ~deploy/.ssh/authorized_keys: a key you revoked since the upgrade may still be in it, "
+               "and one you added since may be missing. Then grant plugin access again with: "
+               "sudo boxmunge-server plugin access add PLUGIN --project PROJECT --level LEVEL")
     try:
         strip_identity_fields(paths)
     except Exception as e:

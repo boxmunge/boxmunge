@@ -33,7 +33,7 @@ CHECK_LABELS = {label: tuple(names.split()) for label, names in {
     'Intrusion blocking': 'crowdsec crowdsec-online crowdsec-sshd',
     'Login protection': 'fail2ban',
     'File integrity': 'aide',
-    'SSH settings': 'sshd-hardening sshd-deploy-env',
+    'SSH settings': 'sshd-hardening sshd-deploy-env deploy-keys',
     'Audit log': 'audit-log auditd operational-log recent-errors',
     'Certificates': 'certificates',
     'Backups': 'backup-freshness backup-signing offsite-backup offsite-retention retention-bounds retention-holds age-key',

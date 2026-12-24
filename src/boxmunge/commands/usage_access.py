@@ -14,8 +14,10 @@ Usage: boxmunge access whoami [--json]
        boxmunge access add <project> --label <text> --public-key <key>
                 [--observe] [--expires <30d|12h|YYYY-MM-DD>] [--reinstate]
        boxmunge access revoke <id> [--reason <text>]
-       sudo boxmunge-server access approve <request> [--deny]
-       sudo boxmunge-server access verify [--repair]
+       boxmunge access approve <request> [--deny]
+       boxmunge access verify [--repair]
+       boxmunge access import-keys
+       boxmunge access render
 
 Who has access to this box. A project key is scoped for every request the
 key makes: the restricted shell, MCP and the action API each check its
@@ -38,13 +40,17 @@ one project of a holder (gr_).
   --reason <text>
     Plugins on this box can read the reason; do not put anything private in it.
 
-The supervisor account only (root, not in the deploy shell):
+The supervisor account only: sudo boxmunge-server access <verb>.
 approve shows one request in full and asks for a typed word; --deny turns it
 down. The owner can also approve in the dashboard with a passkey that may
 approve access (ui passkeys approver). No key can approve, the owner's
 included, because agents often hold it. verify checks the access file and its
 record of revocations. --repair writes that record again after damage; it
 always asks at the terminal, and --yes does not answer it.
+sshd reads deploy's keys from files rendered from the access file, not from
+~deploy/.ssh/authorized_keys. import-keys enrols each key in that file that is
+not enrolled yet as the owner's, then renders. render writes sshd's files again,
+for when health says they are out of date.
 
 deploy's shell tells root which key is calling, and root trusts it for that.
 This matters only for code that already runs as the deploy account.""",

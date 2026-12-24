@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import re
-import sys
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
 
 from boxmunge import access_client
-from boxmunge.access import approving, asking, presets, repair, requests, store
+from boxmunge.access import approving, asking, presets, repair, requests, session, store
 from boxmunge.commands import access_cmd, access_helper_cmd
 from boxmunge.commands.usage_access import ACCESS_USAGE
 from tests.access_helpers import AGENT_KEY, OWNER_KEY, make_key
@@ -20,10 +19,6 @@ KEY = make_key(7).line
 BLOG = {"project": "blog", "preset": "observe", "expires_at": None}
 
 
-class Refused(Exception):
-    pass
-
-
 @pytest.fixture
 def box(paths, monkeypatch):
     """A box where `box.key` is the calling key (None: the supervisor), and sudo reaches the real helper."""
@@ -31,16 +26,12 @@ def box(paths, monkeypatch):
     paths.key, paths.sudo, paths.sent = OWNER_KEY, [], []
     paths.keys = written_keys(monkeypatch)
     monkeypatch.setattr("boxmunge.notify.notify", lambda p, title, body, **k: paths.sent.append((title, body)))
-    session = ModuleType("boxmunge.access.session")
-    session.SessionRefused = Refused
 
     def resolve(where, environ, now):
         if paths.key == "unknown":
-            raise Refused("This key is not enrolled (SHA256:x). The owner can add it with: access add")
+            raise session.SessionRefused("This key is not enrolled (SHA256:x). The owner can add it with: access add")
         return SimpleNamespace(credential=paths.key, via="ssh")
-    session.resolve_session = resolve
-    monkeypatch.setitem(sys.modules, "boxmunge.access.session", session)
-    monkeypatch.setattr("boxmunge.access.session", session, raising=False)
+    monkeypatch.setattr(session, "resolve_session", resolve)
 
     def sudo(argv, **options):
         paths.sudo.append(argv)
@@ -113,7 +104,7 @@ def test_any_key_asks_and_sees_only_its_own_requests(box, capsys, args, change):
     ("request", "project", "blog", "--label", "x"), ("request", "plugin", "starter", "--project", "shop"),
     ("request", "project", "blog", "--yes"), ("add",), ("add", "blog"), ("add", "blog", "--new"), ("revoke",),
     ("approve",), ("approve", "rq_x", "--yes"), ("verify", "--yes"), ("verify", "--repair", "--yes"),
-    ("import-keys",), ("render",), ("list",)])
+    ("import-keys", "x"), ("render", "x"), ("list",)])
 def test_other_words_are_refused_before_anything_is_looked_up(box, capsys, monkeypatch, args):
     monkeypatch.setattr(access_client, "caller", lambda paths: pytest.fail("looked up"))
     monkeypatch.setattr(repair, "run", lambda paths: pytest.fail("repaired"))
@@ -234,7 +225,7 @@ def test_usage_names_every_flag_and_the_sentence_about_the_reason():
     assert "Plugins on this box can read the reason; do not put anything private in it." in text
     heads, verb = {}, ""
     for line in text.split("\n\n")[0].splitlines():
-        if named := re.search(r"(?:boxmunge|boxmunge-server) access (\w+)", line):
+        if named := re.search(r"boxmunge access ([a-z-]+)", line):
             verb = named.group(1)
         heads.setdefault(verb, set()).update(re.findall(r"--[a-z-]+", line))
     assert set(heads) == set(access_cmd.VERBS)

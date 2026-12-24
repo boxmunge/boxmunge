@@ -24,6 +24,7 @@ VERBS: dict[str, Callable[[list[str], BoxPaths], str | None]] = {
     **access_issue_cmd.VERBS,
     **access_verify_cmd.VERBS,
 }
+ROOT_VERBS = frozenset(access_verify_cmd.VERBS)
 
 
 def cmd_access(args: list[str]) -> None:

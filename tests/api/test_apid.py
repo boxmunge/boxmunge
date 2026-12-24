@@ -327,6 +327,7 @@ API_FRONTENDS = frozenset({
     "access/granting.py", "access/approving.py",  # access given, ended and approved: recorded in the action audit log
     "access/requests.py",  # the audit log's canonical JSON for request records
     "commands/access_cmd.py", "commands/access_helper_cmd.py",  # AuditError as a message, not a trace
+    "access/session.py",  # who a session is, as the principal its audit entries and jobs name
     "access/repair.py",  # a repair of the tombstone file is recorded in the action audit log
     "access/downgrade.py",  # force-target: finished job records made readable for the older release
     "commands/staging_teardown_cmd.py",  # the same, in every other rollback

@@ -37,6 +37,8 @@ INSTALLER_WRITES: tuple[str, ...] = (
     "/etc/profile.d/boxmunge.sh",
     "/etc/cron.daily/boxmunge-*",
     "/etc/ssh/sshd_config.d/*boxmunge*",
+    "/etc/boxmunge",
+    "/etc/boxmunge/ssh/deploy.keys",
     "/etc/fail2ban/jail.local",
     "/etc/fail2ban/jail.d/boxmunge-*",
     "/etc/aide/aide.conf.d/90_boxmunge*",

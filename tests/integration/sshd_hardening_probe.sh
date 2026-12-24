@@ -59,6 +59,11 @@ for user in deploy supervisor; do
     install -m 600 -o "${user}" -g "${user}" /root/.ssh/id_ed25519.pub "${home}/.ssh/authorized_keys"
 done
 
+# deploy's keys as deploy-keys.sh renders them. The home copy above is what sshd
+# reads in the phases without the drop-in.
+mkdir -p /etc/boxmunge/ssh
+echo "restrict,pty $(cut -d' ' -f1,2 /root/.ssh/id_ed25519.pub) cr_owner" > /etc/boxmunge/ssh/deploy.keys
+
 export SSH_PORT=922 DEPLOY_USER=deploy
 # shellcheck source=/dev/null  # mounted into the container
 . /bootstrap/sshd.sh
@@ -145,7 +150,7 @@ probe_deploy() {
 # maxauthtries come from the main file, which sshd reads after the drop-ins).
 settings() {
     echo "SETTINGS ${PHASE} $1 $(sshd -T -C "user=$1,host=localhost,addr=127.0.0.1" \
-        | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|disableforwarding|allowtcpforwarding|allowstreamlocalforwarding|allowagentforwarding|x11forwarding|permittunnel|gatewayports|permituserrc|permittty|permituserenvironment|acceptenv|port|maxauthtries) ' \
+        | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|disableforwarding|allowtcpforwarding|allowstreamlocalforwarding|allowagentforwarding|x11forwarding|permittunnel|gatewayports|permituserrc|permittty|permituserenvironment|acceptenv|port|maxauthtries|exposeauthinfo|authorizedkeysfile|authorizedkeyscommand) ' \
         | sort | tr '\n' ',')"
 }
 
@@ -230,3 +235,50 @@ printf 'Subsystem sftp internal-sftp\n' > /etc/ssh/sshd_config.d/50-sftp.conf
 PHASE=sftp-before; rm -f "${DROPIN}"; restart_sshd; sftp_probe
 PHASE=sftp-after; bash /bootstrap/sshd-hardening.sh >/dev/null || exit 1
 restart_sshd; sftp_probe
+rm /etc/ssh/sshd_config.d/50-sftp.conf
+
+# Project keys, in the live release's slot. env-a is a release from before them,
+# and a rollback is only the switch of env-active: nothing else runs.
+PHASE=keys; restart_sshd
+mv /opt/boxmunge/env-active /opt/boxmunge/env-b
+cp -a /opt/boxmunge/env-b /opt/boxmunge/env-a
+ln -s env-b /opt/boxmunge/env-active
+switch() { ln -sfn "$1" /opt/boxmunge/env-active; }
+ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/project
+project_file() {
+    echo "restrict,pty$1 $(cut -d' ' -f1,2 /root/.ssh/project.pub) cr_project" > /opt/boxmunge/env-b/project.keys
+}
+# The stand-in names the key the session resolves to, from sshd's own file.
+cat > /usr/local/bin/boxmunge-server <<'SERVER'
+#!/usr/bin/python3
+import os, sys
+sys.path.insert(0, "/src")
+from boxmunge.access.session import _session_key
+print("KEY", _session_key(os.environ).fingerprint)
+SERVER
+as_key() {   # as_key <channel> <private key> [ssh option...]
+    local channel="$1" key="$2" out; shift 2
+    out="$(env -u SSH_AUTH_SOCK "${SSH[@]}" -o IdentitiesOnly=yes -i "${key}" "$@" deploy@127.0.0.1 status 2>&1)"
+    if [[ "${out}" == "KEY $(ssh-keygen -lf "${key}.pub" | cut -d' ' -f2)" ]]; then
+        report deploy "${channel}" allowed
+    else
+        report deploy "${channel}" refused
+    fi
+    echo "SAID ${channel} ${out//$'\n'/ }"
+}
+OWNER=/root/.ssh/id_ed25519 PROJECT=/root/.ssh/project
+project_file ',expiry-time="20000101000000Z"'; as_key project-expired "${PROJECT}"
+project_file ',expiry-time="20990101000000Z"'; as_key project-live "${PROJECT}"
+as_key owner-live "${OWNER}"
+for who in OWNER PROJECT; do
+    "${SSH[@]}" -o IdentitiesOnly=yes -i "${!who}" -M -S "/tmp/${who}.sock" -fN deploy@127.0.0.1 >/dev/null 2>&1 </dev/null
+done
+as_key project-shared-live "${PROJECT}" -S /tmp/PROJECT.sock
+switch env-a
+as_key project-new-after-rollback "${PROJECT}"
+as_key project-shared-after-rollback "${PROJECT}" -S /tmp/PROJECT.sock
+as_key owner-new-after-rollback "${OWNER}"
+as_key owner-shared-after-rollback "${OWNER}" -S /tmp/OWNER.sock
+switch env-b
+as_key project-new-after-return "${PROJECT}"
+exit 0
