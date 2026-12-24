@@ -37,7 +37,8 @@ SUDO = {
     "signer_client.py", "identity_client.py", "consent_snapshot_client.py", "access_client.py",
 }
 # Modules that name the root access helper. One that calls it must take the
-# credential id from the resolved session, never from an argument.
+# credential id from the resolved session, never from an argument; the last two
+# tests here check that.
 ACCESS_HELPER = {
     "access_client.py",                                                       # calls it
     "commands/access_helper_cmd.py", "commands/usage_access.py",              # its own side, and its usage
@@ -172,3 +173,109 @@ def test_the_sudo_commands_are_known():
     assert found == SUDO
     assert access == ACCESS_HELPER
     assert free == set(), "a command line is a list of words, without a shell"
+
+
+ASKS = {"request", "issue", "revoke"}      # the functions of access_client that ask root
+
+
+def _dotted(node):
+    return ast.unparse(node) if isinstance(node, (ast.Name, ast.Attribute)) else ""
+
+
+def _assigned(function, name):
+    """What each assignment to *name* in the function gives it; None for a loop, a with, an unpacking and so on."""
+    plain = {id(node.targets[0]): ast.unparse(node.value) for node in ast.walk(function)
+             if isinstance(node, ast.Assign) and len(node.targets) == 1}
+    return [plain.get(id(node)) for node in ast.walk(function)
+            if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load)]
+
+
+def _functions(tree):
+    """Each outermost function, and what is outside them all as one more."""
+    inside = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    return [*inside, ast.Module([node for node in tree.body if node not in inside], [])]
+
+
+def client_calls(tree):
+    """(good, bad): the calls of `call` in access_client, by whether they send the actor's own credential."""
+    good, bad, known = [], [], set()
+    for function in _functions(tree):
+        given = {arg.arg for arg in function.args.args} if isinstance(function, ast.FunctionDef) else set()
+        own = "actor" in given and not _assigned(function, "actor")
+        for node in ast.walk(function):
+            if isinstance(node, ast.Call) and _dotted(node.func) == "call":
+                known.add(id(node.func))
+                fine = own and len(node.args) == 4 and not node.keywords and _dotted(node.args[2]) == "actor.credential"
+                (good if fine else bad).append(ast.unparse(node))
+        # `call` under another name would not be seen above.
+        bad += [f"{function.name if given else 'module'}: call" for node in ast.walk(function)
+                if isinstance(node, ast.Name) and node.id == "call" and id(node) not in known]
+    return good, bad
+
+
+def actor_uses(tree):
+    """(good, bad): how another module uses access_client, by whether the actor is the resolved session's."""
+    good, bad = [], []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "boxmunge.access_client":
+            bad += [alias.name for alias in node.names if alias.name in {"call", "*"} | ASKS]
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            bad += [f"{alias.name} as {alias.asname}" for alias in node.names
+                    if alias.name.endswith("access_client") and alias.asname]
+    for function in _functions(tree):
+        known = set()
+        for node in ast.walk(function):
+            if not (isinstance(node, ast.Call) and _dotted(node.func).startswith("access_client.")
+                    and node.func.attr in ASKS):
+                continue
+            known.add(id(node.func))
+            actor = ast.unparse(node.args[1]) if len(node.args) > 1 else ""
+            sources = _assigned(function, actor) if actor.isidentifier() else [actor]
+            fine = bool(sources) and set(sources) <= {"access_client.caller(paths)", "_caller(ctx)"}
+            (good if fine else bad).append(ast.unparse(node))
+        bad += [ast.unparse(node) for node in ast.walk(function)
+                if isinstance(node, ast.Attribute) and _dotted(node.value).endswith("access_client")
+                and node.attr in {"call"} | ASKS and id(node) not in known]
+    return good, bad
+
+
+@pytest.mark.guard
+def test_root_is_given_the_credential_of_the_resolved_session():
+    used = {}
+    for name, tree in _trees():
+        good, bad = client_calls(tree) if name == "access_client.py" else actor_uses(tree)
+        assert bad == [], name
+        if good:
+            used[name] = len(good)
+    assert used == {"access_client.py": 3, "api/actions/access.py": 1, "commands/access_issue_cmd.py": 2,
+                    "commands/access_requests_cmd.py": 1}
+    # The action's own lookup, which the check above takes as a session's.
+    (lookup,) = [node for node in ast.parse((SOURCE / "api/actions/access.py").read_text()).body
+                 if isinstance(node, ast.FunctionDef) and node.name == "_caller"]
+    (found,) = [node for node in ast.walk(lookup) if isinstance(node, ast.Call) and _dotted(node.func) == "by_credential"]
+    assert _dotted(found.args[1]) == "who.credential" and _assigned(lookup, "who") == ["ctx.principal"]
+
+
+@pytest.mark.guard
+@pytest.mark.parametrize("check, source", [
+    (client_calls, "def request(paths, actor): call(paths, 'request', 'cr_1', {})"),
+    (client_calls, "def request(paths, actor, key): call(paths, 'request', key, {})"),
+    (client_calls, "def request(paths, actor, values): call(paths, 'request', values['credential'], {})"),
+    (client_calls, "def request(paths, actor, o):\n actor = o\n call(paths, 'request', actor.credential, {})"),
+    (client_calls, "def request(paths, o): call(paths, 'request', o.credential, {})"),
+    (client_calls, "def request(paths, actor): call(paths, 'request', credential='cr_1', values={})"),
+    (client_calls, "def request(paths, actor):\n ask = call\n ask(paths, 'request', 'cr_1', {})"),
+    (actor_uses, "def add(args, paths): access_client.issue(paths, args[0], {})"),
+    (actor_uses, "def add(args, paths, actor): access_client.issue(paths, actor, {})"),
+    (actor_uses, "def add(args, paths):\n actor = access_client.caller(paths)\n actor = args[0]\n"
+                 " access_client.issue(paths, actor, {})"),
+    (actor_uses, "def add(args, paths):\n for actor in args: access_client.issue(paths, actor, {})"),
+    (actor_uses, "def add(args, paths): access_client.issue(paths, actor=args[0], key={})"),
+    (actor_uses, "def add(args, paths): access_client.call(paths, 'issue', args[0], {})"),
+    (actor_uses, "def add(args, paths):\n ask = access_client.issue\n ask(paths, args[0], {})"),
+    (actor_uses, "from boxmunge.access_client import call"),
+    (actor_uses, "from boxmunge import access_client as client"),
+])
+def test_a_credential_from_elsewhere_is_seen(check, source):
+    good, bad = check(ast.parse(source))
+    assert good == [] and bad != []
