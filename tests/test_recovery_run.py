@@ -236,8 +236,35 @@ def test_short_of_memory_is_deferred_with_the_numbers(world: World) -> None:  # 
 def test_short_of_disk_is_deferred(world: World, monkeypatch) -> None:  # noqa: F811
     world.add()
     monkeypatch.setattr(budget.shutil, "disk_usage",
-                        lambda _p: shutil._ntuple_diskusage(10 ** 9, 10 ** 9, 500 * 1024 ** 2))
-    assert ends(world, DEFERRED, "headroom")["reason"].startswith("disk: 500 MB free, 1024 MB")
+                        lambda _p: disk_usage(500))
+    assert ends(world, DEFERRED, "headroom")["reason"].startswith("disk: 500 MB free, 3072 MB")
+
+
+def disk_usage(free_mb: int):
+    return shutil._ntuple_diskusage(10 ** 12, 10 ** 12, free_mb * 1024 ** 2)
+
+
+@pytest.mark.parametrize("short, said", [
+    ("state", "the disk with boxmunge's state had 900 MB free"),
+    ("docker", "Docker's data disk had 900 MB free")])
+def test_a_disk_that_fills_during_the_restore_ends_the_run(
+        world: World, monkeypatch, short, said) -> None:  # noqa: F811
+    """A restored database can be many times the size of its snapshot."""
+    world.add()
+    docker = world.paths.root / "docker"
+    docker.mkdir()
+    free = {world.paths.state: 9000, docker: 9000}
+    monkeypatch.setattr(budget, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(budget, "docker_root", lambda: str(docker))
+    monkeypatch.setattr(budget.shutil, "disk_usage", lambda where: disk_usage(free[where]))
+
+    def fill() -> None:
+        free[world.paths.state if short == "state" else docker] = 900
+        _linger()
+    world.on["restore shop-rehearsal db load"] = fill
+    last = ends(world, COULD_NOT_RUN, "headroom")
+    assert last["reason"].startswith(said) and "2048 MB" in last["reason"]
+    assert "failure" not in evidence.load(world.paths, "shop")
 
 
 def _linger() -> None:
