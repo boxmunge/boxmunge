@@ -42,14 +42,25 @@ def check_gate(paths):
     return HealthCheck(NAME, "ok", "boxmunge-gate running")
 
 
-def _missing(paths):
-    """The row for a gate container that does not exist. Only root can read the repair's tries."""
+def _missing(paths, *, show=None):
+    """The row for a gate container that does not exist. A repair is claimed only when root's
+    tick will make one (the unit is enabled and down); only root can read its tries."""
     from boxmunge import gate_heal
     from boxmunge.heal_tries import MAX_TRIES
-    head = (f"The passkey gate container {gate_health.CONTAINER} does not exist, so UI sign-in may answer 502. "
-            "Stopping Docker and starting it again by hand can cause this.")
+    from boxmunge.health_checks.jobs_runner import ShowFailed
+    head = f"The passkey gate container {gate_health.CONTAINER} does not exist, so UI sign-in may answer 502."
     fix = (f"Start the gate: sudo systemctl restart {gate_health.UNIT}. If it is still missing, see why with "
            f"sudo journalctl -u {gate_health.UNIT}, then run sudo boxmunge-server plugin heal.")
+    try:
+        states = (show or gate_heal.unit_state)()
+        down = gate_heal.repairable(lambda: states)
+    except ShowFailed as exc:
+        return f"{head} The unit's state could not be read ({exc}). {fix}"
+    if not down:
+        cause = ("" if states.get(gate_health.UNIT, {}).get("ActiveState") == "active"
+                 else " Stopping Docker and starting it again by hand can cause this.")
+        return f"{head}{cause} {fix}"
+    head += " Stopping Docker and starting it again by hand can cause this."
     if os.geteuid() != 0:
         return f"{head} Root's health check starts it again every 5 minutes. {fix}"
     count = gate_heal.failures(paths)

@@ -36,6 +36,12 @@ def unit_state() -> dict:
     return parse_show(done.stdout)
 
 
+def repairable(show=unit_state) -> bool:
+    """The test the repair runs on the unit: enabled and down. A unit that is active with its
+    container gone, or one the owner disabled, is not repaired. Raises ShowFailed if unreadable."""
+    return unit_heal.fault(gate_health.UNIT, show(), _systemctl, DOWN)
+
+
 def _ready(states: dict) -> bool:
     """Docker is up and the gate has no start or stop queued or running."""
     from boxmunge.health_checks.gate import BOOT_GRACE_SECONDS, boot_elapsed

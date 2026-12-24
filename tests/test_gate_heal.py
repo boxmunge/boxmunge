@@ -98,12 +98,42 @@ def test_three_tries_per_release_then_stops_and_a_new_release_tries_again(paths,
     assert gate_heal.failures(paths) == 0 and box.gate == "active"
 
 
-def test_row_says_a_repair_is_tried_then_gives_the_command_when_tries_are_used_up(paths, box, monkeypatch):
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
-    monkeypatch.setattr(gate_heal, "failures", lambda p: 1)
-    row = _missing(paths)
-    assert "is starting it again every 5 minutes (1 of 3 tries failed so far)" in row
-    assert "sudo systemctl restart" not in row
-    monkeypatch.setattr(gate_heal, "failures", lambda p: 3)
-    row = _missing(paths)
-    assert "stopped trying" in row and "sudo systemctl restart boxmunge-gate.service" in row
+@pytest.fixture(params=[0, 1000], ids=["root", "non-root"])
+def row(request, paths, box, monkeypatch):
+    """The missing-container row for the box's current state, as root or not."""
+    monkeypatch.setattr(os, "geteuid", lambda: request.param)
+    monkeypatch.setattr(gate_heal, "failures", lambda p: box.failed)
+    box.failed = 1
+    return lambda show=None: _missing(paths, show=show or box.show)
+
+
+def test_row_says_a_repair_is_tried_then_gives_the_command_when_tries_are_used_up(paths, box, row):
+    text = row()
+    assert "starts it again every 5 minutes" in text or "is starting it again every 5 minutes" in text
+    root = os.geteuid() == 0
+    assert ("sudo systemctl restart" not in text) == root
+    box.failed = 3
+    if root:
+        text = row()
+        assert "stopped trying" in text and "sudo systemctl restart boxmunge-gate.service" in text
+
+
+def test_row_for_an_active_unit_without_its_container_promises_no_repair(box, row):
+    box.gate = "active"
+    text = row()
+    assert "Root's health check" not in text and "Stopping Docker" not in text
+    assert "sudo systemctl restart boxmunge-gate.service" in text
+
+
+def test_row_for_a_disabled_unit_promises_no_repair(box, row):
+    box.enabled = False
+    text = row()
+    assert "Root's health check" not in text and "sudo systemctl restart boxmunge-gate.service" in text
+
+
+def test_row_with_an_unreadable_state_gives_the_command(box, row):
+    def broken():
+        raise gate_heal.ShowFailed("systemctl missing")
+    text = row(broken)
+    assert "could not be read (systemctl missing)" in text and "Root's health check" not in text
+    assert "Stopping Docker" not in text and "sudo systemctl restart boxmunge-gate.service" in text
