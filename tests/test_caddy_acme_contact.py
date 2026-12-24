@@ -398,3 +398,17 @@ def test_nothing_is_done_until_the_caddyfile_names_an_issuer(tmp_path, text):
     assert "no certificate issuer is set yet" in result.stdout
     assert box.caddyfile.read_text() == text and box.accounts() == OLD_ACCOUNTS
     assert _restarts(box) == 0
+
+
+def test_a_lock_the_caller_holds_is_free_once_the_script_ends(tmp_path) -> None:
+    # The upgrade runs this with its own lock's descriptor open: nothing the
+    # script started may keep that lock after it.
+    import fcntl
+    box = Box(tmp_path, UPGRADED, OLD_ACCOUNTS, running=True)
+    with open(tmp_path / "upgrade.lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        result = subprocess.run(["bash", str(SCRIPT)], env=box.env, capture_output=True,
+                                text=True, timeout=30, pass_fds=(held.fileno(),))
+    assert result.returncode == 0, result.stderr
+    with open(tmp_path / "upgrade.lock", "w") as again:
+        fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)

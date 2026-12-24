@@ -80,8 +80,12 @@ capped() {
     flag="$(mktemp)"
     "$@" &
     pid=$!
+    # Stopped, the watcher ends its sleep too: that one still has the caller's
+    # descriptors, and the upgrade's own lock is among them.
     ( eval "exec ${CADDY_CONTACT_LOCK_FD}>&-"
-      sleep "${DOCKER_TIMEOUT}" && kill -0 "${pid}" 2>/dev/null \
+      trap '[[ "$!" == "${pid}" ]] || { kill "$!"; wait "$!"; }; exit 0' TERM
+      sleep "${DOCKER_TIMEOUT}" &
+      wait "$!" && kill -0 "${pid}" 2>/dev/null \
           && echo x > "${flag}" && kill -TERM "${pid}" 2>/dev/null ) \
         >/dev/null 2>&1 &
     watcher=$!
