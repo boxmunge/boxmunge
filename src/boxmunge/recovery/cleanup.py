@@ -7,21 +7,28 @@ directory is the note of work left to do. Docker may still finish making
 something it was asked for before a run was cut, after that run was cleared:
 such a stray carries the label of a run that has no directory, and goes too.
 
-Only that label decides. A project called `something-rehearsal` does not
-have it, and is never looked at by name.
+That label is not enough, for a release may write any label it likes on its
+own services. What goes must also belong to the Compose project the label's
+run would have made, `<project>-rehearsal`. Compose writes that one itself,
+over whatever a file or an image says. A registered project of that name is
+left alone.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
 from collections.abc import Iterator
 from pathlib import Path
 
+from boxmunge.docker import COMPOSE_PROJECT_LABEL
 from boxmunge.docker_run import run
 from boxmunge.fileutil import DISCARDED, discard_dir
 from boxmunge.fs_nofollow import chmod_nofollow, mkdir_p_deploy
 from boxmunge.paths import BoxPaths
+from boxmunge.project_registry import is_registered
+from boxmunge.recovery import SUFFIX
 
 LABEL = "boxmunge.rehearsal"
 _RUN = re.compile(r"[0-9a-f]{16}")
@@ -66,7 +73,8 @@ def clear(directory: Path) -> None:
     Raises DockerError or OSError, leaving the directory, so the next sweep
     tries again. The caller holds the run lock."""
     if not directory.name.endswith(DISCARDED):   # that name: Docker's part was done
-        only = ["--filter", f"label={LABEL}={label(directory)}"]
+        only = ["--filter", f"label={LABEL}={label(directory)}",
+                "--filter", f"label={COMPOSE_PROJECT_LABEL}={directory.parent.name}{SUFFIX}"]
         for listing, _name, removal in _KINDS:
             names = run(["docker", *listing, "--quiet", *only], capture=True).stdout.split()
             if names:
@@ -75,17 +83,22 @@ def clear(directory: Path) -> None:
 
 
 def strays(paths: BoxPaths) -> list[tuple[list[str], str, str]]:
-    """What is labelled with a run that has no directory: (removal, name,
-    label) of each. Raises DockerError."""
+    """What a run that has no directory made: (removal, name, label) of
+    each. Raises DockerError."""
     found = []
     for listing, name, removal in _KINDS:
-        shown = f'{{{{.{name}}}}}\t{{{{.Label "{LABEL}"}}}}'
+        # As JSON, so that a label holding a tab or a new line stays one field.
+        shown = "\t".join((f"{{{{.{name}}}}}", f'{{{{json (.Label "{LABEL}")}}}}',
+                           f'{{{{json (.Label "{COMPOSE_PROJECT_LABEL}")}}}}'))
         out = run(["docker", *listing, "--filter", f"label={LABEL}", "--format", shown],
                   capture=True).stdout
         for entry in out.splitlines():
-            what, _, of_run = entry.partition("\t")
+            what, *labels = entry.split("\t")
+            of_run, compose_project = map(json.loads, labels)
             if _RUN_LABEL.fullmatch(of_run) \
-                    and not os.path.lexists(paths.rehearsal_runs / of_run):
+                    and compose_project == of_run.partition("/")[0] + SUFFIX \
+                    and not os.path.lexists(paths.rehearsal_runs / of_run) \
+                    and not is_registered(compose_project, paths):
                 found.append((removal, what, of_run))
     return found
 

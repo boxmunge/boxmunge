@@ -2316,7 +2316,8 @@ CPU and disk priority; its containers have a low share of the CPU, but write to 
 It starts only with free disk of three times the snapshot plus 3 GB, and is stopped as soon as the
 disk of `/opt/boxmunge` or Docker's data has less than 2 GB free. It
 holds the project's lock only while it copies settings, not while it restores. Everything it makes
-carries a label of its own, and only what has that label is removed. What a power cut or a kill
+carries a label of its own, and only what has that label and belongs to `<project>-rehearsal` is
+removed. What a power cut or a kill
 leaves is removed by the next health check or rehearsal.
 
 `health` reports it under `recovery-rehearsal`, and `status` in one line. It is a warning at most:
