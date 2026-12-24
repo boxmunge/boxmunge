@@ -6030,12 +6030,52 @@ file as the owner's. To add a key of yours later, add its line to that file and 
 The upgrade stops, with sshd's settings as they were and your current release still live, when it
 cannot carry every key over:
 
-- A key line has options, such as `from=` (see the next heading).
-- deploy has no SSH key. Put your public key in `~deploy/.ssh/authorized_keys`.
-- sshd reads keys for deploy from another file or from a command. Move the keys you still use to
-  `~deploy/.ssh/authorized_keys`, and remove the other source for deploy.
+- **A key line has options**, whichever they are: `from=`, `command=`, `restrict`, `no-pty` and so on.
+  For `from=`, see the next heading. Without its options the key becomes an ordinary owner key, for
+  the whole box. If `command=` or `restrict` kept a key to one task, take the line out instead, and
+  give its holder a project key after the upgrade (see [Delegating a project](#delegating-a-project)).
+- **A key is damaged or of a type boxmunge does not take.** It takes `ssh-ed25519`, `ssh-rsa`,
+  `ecdsa-sha2-nistp256`, `-nistp384` and `-nistp521`, `sk-ssh-ed25519@openssh.com` and
+  `sk-ecdsa-sha2-nistp256@openssh.com`. Replace or remove the line.
+- **deploy has no SSH key.** Put your public key in `~deploy/.ssh/authorized_keys`.
+- **`~deploy/.ssh/authorized_keys` is not a plain file**: it or a directory above it is a symbolic
+  link, or it has a second hard link. Put a plain file in its place.
+- **sshd also reads another file for deploy**, and that file has any line besides blank ones and
+  comments, or is a link. Move the keys you still use to `~deploy/.ssh/authorized_keys`, and remove
+  the file. A file that is missing or empty is fine.
+- **sshd asks a command for deploy's keys** (`AuthorizedKeysCommand`). Move the keys in the same way,
+  and remove the setting for deploy.
+- **sshd cannot say what its settings are.** `sudo sshd -t` names the line to correct.
+- **A line holds a key that you revoked, or that is a project key.** This can only happen on a box
+  that ran 0.14.1 before. Remove the line.
 
-Then start the upgrade again. After it:
+To see where sshd reads deploy's keys, run this before the upgrade, as the supervisor user:
+
+```sh
+sudo sshd -T -C user=deploy,host=localhost,addr=127.0.0.1 | grep -E '^authorizedkeys(file|command) '
+```
+
+With Debian's own settings it prints these two lines:
+
+```text
+authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2
+authorizedkeyscommand none
+```
+
+`.ssh/authorized_keys2` in deploy's home is then the only other file to look at.
+
+An upgrade that stops here puts the version on the box's blocklist, and auto-update does not try it
+again. If auto-update started it, the next check, within about 4 hours, sends an alert, and the
+`platform-updates` line of `health` warns until you act. Both say that `install.sh` failed, not why:
+`sudo journalctl -u boxmunge-auto-update` has the line that names the key or the file. Correct it,
+then run these from the deploy shell:
+
+```
+upgrade --clear-blocklist 0.14.1
+upgrade
+```
+
+After the upgrade:
 
 - The owner's keys are in `/etc/boxmunge/ssh/deploy.keys`.
 - Project keys are in `project.keys` inside the live release's own directory. A release before
@@ -6085,7 +6125,8 @@ Do this before you remove the option from the key line.
    fails, the supervisor user can still sign in: the rule names only deploy.
    Correct or remove the file, and reload again.
 
-Then remove the option from the key line and repeat the upgrade.
+Then remove the option from the key line. If the upgrade has already stopped on it, run
+`upgrade --clear-blocklist 0.14.1` and then `upgrade` from the deploy shell.
 
 ## Fetch edited plugin layouts over SSH
 
