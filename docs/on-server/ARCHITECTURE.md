@@ -337,6 +337,7 @@ Recurring operations run via systemd timers:
 | `boxmunge-auto-update.timer` | Every 4 hours (up to 30 min jitter) | `auto-update` |
 | `boxmunge-audit-rotate.timer` | Monthly, 00:15 on the 1st | `_audit-rotate` (as root: rotates the append-only audit log) |
 | `boxmunge-log-retention.timer` | Daily at 04:30 | `retention-apply` (as root: bounds the box's logs by `logging.max_age`; nothing while it is unset) |
+| `boxmunge-self-test.timer` | Tuesdays at 13:30 (up to 1 hour jitter) | `self-test --scheduled` (as root: backs up, wipes and restores a built-in test project; nothing with `self_test: {weekly: false}`) |
 
 Two units have no timer. `boxmunge-autofix.service` (`security autofix-queue`) patches the urgent known-exploited findings a scan queued. The nightly scan, the KEV watch and a supervisor's single-project scan start it when they queue a patch, without waiting for it. It runs as root with a 6-hour limit, outside the scans' own units, and takes no lock beyond each project's own.
 
@@ -426,12 +427,13 @@ See `agent-help writable` and `PROJECT_CONVENTIONS.md` for the schema reference.
 
 ## Platform Validation
 
-- `self-test` — deploys a canary project, exercises backup/restore, tears down. Proves the pipeline works.
+- `self-test` — deploys a canary project, exercises backup/restore, tears down. Proves the pipeline works. Also runs weekly by itself.
 - `health` — non-destructive audit of Docker, Caddy, containers, permissions, config drift, hardening state, and recent errors.
 - `upgrade` — stash current state, migrate manifests, regenerate configs (paused and quarantined projects keep
-  their maintenance page and get a new overlay, but are not restarted), restart, self-test, health check. `upgrade --dry-run` renders all of this in memory
-  and writes nothing.
-  A failed gate (config regeneration, Caddy reload, restart, self-test) fails the upgrade; it is never reported
+  their maintenance page and get a new overlay, but are not restarted), restart, health check. It does not run the
+  self-test, which has its weekly run; only `boxmunge upgrade` called directly, not through the upgrade shim, does.
+  `upgrade --dry-run` renders all of this in memory and writes nothing.
+  A failed gate (config regeneration, Caddy reload, restart) fails the upgrade; it is never reported
   as a warning followed by "Upgrade complete".
   The apply first rewrites the latest stash without the symlink members an older release wrote (a git
   project's links into `repo/`), so a rollback's `stash restore` cannot abort on them: it writes a verified copy

@@ -203,6 +203,8 @@ class BoxPaths:
         # journal lives there too.
         self.upgrade_root = root / "upgrade-root"
         self.upgrade_lock = self.upgrade_root / "upgrade.lock"
+        # The start of the weekly self-test the shim last stopped (self_test_stop).
+        self.self_test_stopped = self.upgrade_root / "self-test-stopped"
         self.userns_journal = self.upgrade_root / "userns-migration.json"
         # Root's record of each version an upgrade blocklisted, and of the
         # last alert about a release auto-update skips for being blocklisted
@@ -297,6 +299,11 @@ class BoxPaths:
         # one cooldown for the box, as the reload is box-wide (certs_retry).
         self.certs_retry_state = self.state / "certs-retry.json"
         self.certs_retry_lock = self.state / ".certs-retry.lock"
+        # The self-test's last result, the lock on a whole run, and the short
+        # lock around each write of the result (self_test_record).
+        self.self_test_state = self.state / "self-test.json"
+        self.self_test_lock = self.state / ".self-test.lock"
+        self.self_test_record_lock = self.state / ".self-test-record.lock"
         # When notify() last logged that no alert channel is configured.
         self.alerts_unconfigured_state = self.state / "alerts-unconfigured.json"
         # Each alert channel's last attempt (alert_channels.status).

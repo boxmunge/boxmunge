@@ -52,9 +52,15 @@ Usage: boxmunge health [--json]
 
 Run platform-wide health checks. Read-only.""",
     "self-test": """\
-Usage: boxmunge self-test [--json]
+Usage: boxmunge self-test [--json] [--scheduled]
 
-Deploy the canary project and verify the platform end to end.""",
+Deploy a small built-in project, back it up, wipe it and restore it, then
+remove it. Your own projects are not touched. It also runs by itself every
+week; `self_test: {weekly: false}` in boxmunge.yml turns that off.
+
+  --json       print the result as JSON
+  --scheduled  the weekly timer's run, as root: skips during an upgrade or
+               before a reboot, tries again, and alerts on failure""",
     "handshake": """\
 Usage: boxmunge handshake
 
