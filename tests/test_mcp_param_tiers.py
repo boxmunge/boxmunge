@@ -17,6 +17,10 @@ from boxmunge.commands.action_call import agent_param_refusal
 from boxmunge.mcp_server import _TOOL_DEFS, call_tool
 from tests.test_mcp_privilege import SHELL_FORMS
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 
 def _x_tier_params(command: str) -> set[str]:
     return {name for action in build_registry().actions() if action.cli == command

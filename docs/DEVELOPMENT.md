@@ -96,9 +96,13 @@ MCP still keep their own tables, so adding a command means touching several plac
 2. Register it in `COMMANDS` in `src/boxmunge/cli.py`.
 3. Decide whether the deploy user may run it. Either add it to `ALLOWED_COMMANDS` in
    `src/boxmunge/shell.py`, or add it to `INTENTIONALLY_RESTRICTED` in `tests/test_shell.py` with
-   a comment saying why. A test fails until you choose.
-4. If agents should call it over MCP, add a tool to `_TOOL_DEFS` in `src/boxmunge/mcp_server.py`
-   and a handler in `src/boxmunge/mcp_tools.py`.
+   a comment saying why. A test fails until you choose. A command in `ALLOWED_COMMANDS` also needs
+   its form in `src/boxmunge/access/command_scope.py`, and its flags in
+   `src/boxmunge/access/presets.py` if a project's key may run it. A form no preset lists is the
+   owner's.
+4. If agents should call it over MCP, add a tool to `src/boxmunge/mcp_tool_defs.py`, a handler in
+   `src/boxmunge/mcp_tools.py`, and the shell form it stands for in
+   `src/boxmunge/access/tool_scope.py`.
 5. Add it to `HELP_TEXT` in `src/boxmunge/commands/help.py` (in the operator section if the
    deploy shell does not allow it), give it a usage entry in `USAGE` in
    `src/boxmunge/commands/usage.py` (what `help <command>` prints), and document it in
@@ -408,6 +412,9 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `access/migration.py` | `_earlier`, `_file_v1` | the older grant files, copied as a record; the last access file, for keys reinstated on it and to say when it held more (root's, not deploy-writable) | `config/plugin-access.yml`, `config/plugin-root-flags.yml`, `config/access.yml`, `/var/lib/boxmunge/access/downgraded.yml` |
 | `access/downgrade.py` | `_put_aside` | the access file, copied as a record before an older release takes over (root's, not deploy-writable) | `config/access.yml` |
 | `access/version1.py` | `read_keys` | the owner's keys, for the migration; a link, FIFO or oversize file is refused | deploy's `~/.ssh/authorized_keys` |
+| `access/keys_file.py` | `_held` | the rendered SSH keys, for health; a link or a line render cannot have written is a warning (root's, not deploy-writable) | `/etc/boxmunge/ssh/deploy.keys`, `project.keys` in the release's slot |
+| `access/keys_install.py` | `_require_no_other_source` | whether another file sshd reads for deploy holds keys, before sshd stops reading it; a link is refused | the files `AuthorizedKeysFile` names |
+| `access/session.py` | `_session_key` | the key sshd says opened the session: one regular file of the caller's, 16 KiB at most, exactly one public key | the file `SSH_USER_AUTH` names |
 | `access/repair.py` | `_audited` | the revocations the audit log records, to mark them in what a repair shows; an unreadable log is said, not fatal | `logs/audit.jsonl` |
 | `plugin_access_notices.py` | `recorded_notices` | what the 0.13.1 grant migration left to do; root's, bounded | `state/plugin-access-migrated` |
 | `plugin_policy.py` | `_read_document` | bounded root-owned 0644 policy, and the older release's grant files for the migration, checked through no-follow descriptors | `config/plugin-policy.yml`, `config/plugin-access.yml`, `config/plugin-root-flags.yml` |

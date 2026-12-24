@@ -640,6 +640,10 @@ exec /opt/boxmunge/env-active/bin/boxmunge-setupd "$@"
 WRAPPER
 chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-setupd"
 
+# deploy's keys, before sshd is told to read them there: a failure stops here, with
+# sshd's configuration unchanged.
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/deploy-keys.sh"
+
 # deploy's login shell and SFTP wrapper, sshd's SFTP Subsystem, and boxmunge's
 # sshd drop-in (key-only logins, no forwarding for deploy).
 # shellcheck source=bootstrap/install-ssh.sh

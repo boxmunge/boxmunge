@@ -18,8 +18,8 @@ from tests.test_access_version1 import consent_document, flags_document, write
 from tests.txn_helpers import crash_at
 
 CONSENT, FLAGS = version1.CONSENT_FILE, version1.FLAGS_FILE
-STEPS = ["access-migration-written", "access-migration-filed", "access-migration-marked",
-         f"access-v1-dropped-{CONSENT}", f"access-v1-dropped-{FLAGS}"]
+STEPS = ["access-migration-written", "access-migration-rendered", "access-migration-filed",
+         "access-migration-marked", f"access-v1-dropped-{CONSENT}", f"access-v1-dropped-{FLAGS}"]
 
 
 @pytest.fixture
@@ -287,8 +287,8 @@ def test_a_reinstated_owner_key_stays_reinstated(box):
 def test_owner_keys_can_be_enrolled_alone_before_the_migration(box, keys):
     assert migration.import_owner_keys(box) == ["Access: 1 owner key enrolled."]
     keys.write_text(keys.read_text() + f"{make_key(2).line} desk\n")
-    assert migration.import_owner_keys(box) == ["Access: 1 owner key enrolled."]
-    assert migration.import_owner_keys(box) == ["Access: 0 owner keys enrolled."]
+    # Each run starts afresh: the older release is still live, and its file is the one that counts.
+    assert migration.import_owner_keys(box) == ["Access: 2 owner keys enrolled."]
     assert not store.migrated(box) and len(store.v1_files(box)) == 2
     before = version1.read_consent(box), version1.read_flags(box)
     migration.migrate(box)

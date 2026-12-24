@@ -15,6 +15,8 @@ from boxmunge.cve.suppressions import MAX_SUPPRESSION_DAYS
 from boxmunge.shell import operator_only_reason, run_command
 from tests.test_commands.cve_helpers import make_box
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 
 # 23:30 UTC on 1 July is already 00:30 on 2 July in any zone ahead of UTC:
 # the hour in which a local-date reading of "today" disagrees with the

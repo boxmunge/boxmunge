@@ -15,6 +15,8 @@ from boxmunge.log import _reset_logger, log_warning
 from boxmunge.paths import BoxPaths
 from boxmunge.pushover import send_notification
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 ESC = "\x1b"
 BIDI = "‮"
 

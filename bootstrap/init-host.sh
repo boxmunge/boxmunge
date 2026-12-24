@@ -102,6 +102,12 @@ if [[ -z "${SSH_KEY}" ]]; then
     echo "ERROR: --ssh-key is required." >&2
     exit 1
 fi
+if grep -vE '^[[:space:]]*(#|$)' <<<"${SSH_KEY}" \
+    | grep -qvE '^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) '; then
+    echo "ERROR: --ssh-key takes plain public keys, one per line: '<type> <key> [comment]', as in a .pub file," \
+         "without options in front." >&2
+    exit 1
+fi
 
 # User-namespace remapping refuses a host that is not fresh before anything
 # changes; sets USERNS_OFFSET.
@@ -221,6 +227,13 @@ for user in "${DEPLOY_USER}" supervisor; do
     chmod 600 "$ssh_dir/authorized_keys"
     chown -R "$user:$user" "$ssh_dir"
 done
+# sshd reads deploy's keys from here. install.sh renders this file from the access
+# store; until then it holds the owner's key. One that is rendered already stays.
+if [[ ! -e /var/lib/boxmunge/access/migrated ]]; then
+    install -d -m 0755 -o root -g root /etc/boxmunge /etc/boxmunge/ssh
+    grep -vE '^[[:space:]]*(#|$)' <<<"${SSH_KEY}" | sed 's/^/restrict,pty /' > /etc/boxmunge/ssh/deploy.keys
+    chmod 644 /etc/boxmunge/ssh/deploy.keys
+fi
 
 # Only supervisor gets sudo
 banner "Step 4c/14: Configuring sudo access for supervisor..."

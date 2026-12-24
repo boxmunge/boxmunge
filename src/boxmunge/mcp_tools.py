@@ -5,17 +5,20 @@ These are consumed by mcp_server.py which registers them as MCP tools.
 """
 
 import subprocess
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from boxmunge.commands.capture import capture_tool_call
 from boxmunge.paths import BoxPaths
 
+if TYPE_CHECKING:
+    from boxmunge.commands.log_cmd import LogRead
 
-def run_subprocess_tool(argv: list[str]) -> dict[str, Any]:
+
+def run_subprocess_tool(argv: list[str], env: dict[str, str] | None = None) -> dict[str, Any]:
     """Run a command with no stdin, returning its merged output as messages."""
     result = subprocess.run(
         argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, check=False,
+        stderr=subprocess.STDOUT, text=True, check=False, env=env,
     )
     return {
         "success": result.returncode == 0,
@@ -25,7 +28,7 @@ def run_subprocess_tool(argv: list[str]) -> dict[str, Any]:
     }
 
 
-def _confirm_required(action: str, confirm: object) -> dict[str, Any] | None:
+def confirm_required(action: str, confirm: object) -> dict[str, Any] | None:
     """Refuse a destructive tool call unless confirm is literally True."""
     if confirm is True:
         return None
@@ -116,7 +119,7 @@ def _tool_unstage(project: str, dry_run: bool = False) -> dict:
 
 
 def _tool_rollback(project: str, confirm: object = False) -> dict:
-    refusal = _confirm_required("rollback", confirm)
+    refusal = confirm_required("rollback", confirm)
     if refusal:
         return refusal
     from boxmunge.commands.rollback import run_rollback
@@ -134,18 +137,18 @@ def _tool_check(project: str, verbose: bool = True) -> dict:
 
 def _tool_backup(project: str) -> dict:
     from boxmunge.commands.backup_cmd import run_backup
-    from boxmunge.probation import clear_probation_if_active
+    from boxmunge.probation import end_probation_for_backup
     paths = _get_paths()
 
-    def operator_backup() -> int:
-        clear_probation_if_active(paths, "backup")
+    def requested_backup() -> int:
+        end_probation_for_backup(paths)
         return run_backup(project, paths)
-    return capture_tool_call(operator_backup)
+    return capture_tool_call(requested_backup)
 
 
 def _tool_restore(project: str, snapshot: str | None = None,
                   confirm: object = False) -> dict:
-    refusal = _confirm_required("restore", confirm)
+    refusal = confirm_required("restore", confirm)
     if refusal:
         return refusal
     from boxmunge.commands.restore import run_restore
@@ -232,9 +235,12 @@ def _tool_health() -> dict:
 
 # --- Log: structured data ---
 
+LOG_TAIL = 50
+
+
 def _tool_log(project: str | None = None, component: str | None = None,
               level: str | None = None, since: str | None = None,
-              tail: int = 50) -> dict:
+              tail: int = LOG_TAIL) -> dict:
     from boxmunge.commands.log_cmd import parse_since, query_log
     if since is not None:
         try:
@@ -242,10 +248,13 @@ def _tool_log(project: str | None = None, component: str | None = None,
         except ValueError as e:
             return {"success": False, "exit_code": 2, "data": {},
                     "messages": [f"ERROR: log: since: {e}"]}
-    read = query_log(
+    return log_result(query_log(
         _get_paths(), project=project, component=component,
-        level=level, since=since, tail=tail)
-    # As the CLI's `log`: torn lines are reported and fail the call.
+        level=level, since=since, tail=tail))
+
+
+def log_result(read: "LogRead") -> dict:
+    """As the CLI's `log`: torn lines are reported and fail the call."""
     return {
         "success": not read.torn,
         "exit_code": 1 if read.torn else 0,
@@ -309,11 +318,11 @@ def _tool_supply_chain(project: str | None = None) -> dict:
 
 
 def _decision(action: str, params: dict[str, Any]) -> dict:
-    """Queue the decision's job as the agent and follow it to the end."""
+    """Queue the decision's job as the caller and follow it to the end."""
     from boxmunge.commands import supply_chain_decide
     given = {k: v for k, v in params.items() if v is not None}
-    return capture_tool_call(lambda: supply_chain_decide.run_decision_as_agent(
-        action, given, _get_paths(), "mcp-serve"))
+    return capture_tool_call(lambda: supply_chain_decide.run_decision_over_mcp(
+        action, given, _get_paths()))
 
 
 def _tool_supply_chain_pin(project: str, service: str, reason: str) -> dict:

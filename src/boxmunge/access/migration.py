@@ -9,10 +9,9 @@ an older release that ran in between, so it is the newer of the two and is migra
 """
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 
-from boxmunge.access import edit, enrolment, plugin_grants, store, version1
+from boxmunge.access import edit, enrolment, keys_file, plugin_grants, store, version1
 from boxmunge.access.ids import AccessFileError, IdKind, format_time, mint
 from boxmunge.access.schema import (
     ALL_PROJECTS,
@@ -99,14 +98,15 @@ def _enrol_keys(work, keys: _Keys, reinstated: dict[str, str]) -> int:
 
 
 def import_owner_keys(paths) -> list[str]:
-    """Enrol each key in deploy's authorized_keys that is not enrolled yet. Returns lines to print."""
+    """Enrol each key in deploy's authorized_keys that is not enrolled yet, and render them
+    for sshd. Returns lines to print."""
     keys, added = _owner_keys(), []
     with store.consent_lock(paths):
-        existing = store.read_access(paths) if os.path.lexists(paths.access_file) else None
-        if existing is None and store.migrated(paths):
-            store.read_access(paths)           # raises, with what to do
+        # Without the marker an access file is an unfinished migration's, which starts afresh.
+        existing = store.read_access(paths) if store.migrated(paths) else None
         reinstated = _reinstated(_earlier(paths))
-        store.apply(paths, existing, lambda work: added.append(_enrol_keys(work, keys, reinstated)))
+        view = store.apply(paths, existing, lambda work: added.append(_enrol_keys(work, keys, reinstated)))
+        keys_file.render(paths, view)
     return [*keys.notices, f"Access: {added[0]} owner key{'s' * (added[0] != 1)} enrolled."]
 
 
@@ -219,7 +219,9 @@ def migrate(paths) -> list[str]:
 
         view = store.apply(paths, None, fill)
         crash_point("access-migration-written")
-        # P2: render the deploy keys file from `view` here, before the marker.
+        # sshd reads these files from this release on, so the box is not moved without them.
+        keys_file.render(paths, view)
+        crash_point("access-migration-rendered")
         _file_v1(paths)
         crash_point("access-migration-filed")
         store.write_marker(paths, f"{RELEASE}\n")
@@ -229,7 +231,8 @@ def migrate(paths) -> list[str]:
 
 
 def _keep(paths, projects: set[str]) -> list[str]:
-    """The box is on the access file already: only enrol projects registered since."""
+    """The box is on the access file already: enrol projects registered since, and render
+    the SSH keys into this release's slot."""
     access = store.read_access(paths)
     held = {*access.projects, *(row.key for row in access.inert_in("projects"))}
     lines = []
@@ -239,9 +242,13 @@ def _keep(paths, projects: set[str]) -> list[str]:
     except AccessFileError as exc:
         # The owner's keys and every project work without this. A damaged file must not
         # keep a box from an upgrade.
-        return [f"WARNING: {', '.join(sorted(projects - held))} not enrolled: {exc}"]
+        lines = [f"WARNING: {', '.join(sorted(projects - held))} not enrolled: {exc}"]
     finally:
         store.drop_v1_files(paths)
+    try:
+        keys_file.render(paths, store.load_view(paths))
+    except (OSError, ValueError) as exc:       # sshd goes on with the owner's keys it has
+        lines.append(f"WARNING: {exc}")
     return lines
 
 

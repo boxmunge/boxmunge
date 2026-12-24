@@ -159,6 +159,8 @@ def test_the_access_files_come_first_and_no_failure_stops_the_rest(
     assert calls == ["access", "jobs", "projects"]
     assert [a["title"] for a in sent] == titles
     assert ("disk" in capsys.readouterr().err) is bool(titles)
+    if access:
+        assert "revoked since the upgrade may still be in it, and one you added since may be missing" in sent[0]["body"]
 
 
 def test_a_rollback_between_releases_with_the_access_file_prepares_nothing(paths, monkeypatch) -> None:

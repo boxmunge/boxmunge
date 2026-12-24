@@ -96,6 +96,10 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
         else:
             report(name, confined)
 
+    from boxmunge.health_checks.deploy_keys import check_deploy_keys
+    report("deploy's SSH keys",
+           check_deploy_keys(paths) if os.geteuid() == 0 else _root_result(paths, "deploy-keys"))
+
     # The identity (sign-in) service, on a box that uses it: the list of auth
     # hosts is deploy-readable, the service's own state is root's, so as deploy
     # root's health record gives the answer.

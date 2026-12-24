@@ -30,6 +30,7 @@ from boxmunge.fs_walk import running_as_root
 # that deploy's outbound calls (image pulls, version checks) rely on.
 KEPT_ENV = frozenset({"TERM", "LANG", "COLORTERM", "NO_COLOR",
                       "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "SSH_ORIGINAL_COMMAND",
+                      "SSH_USER_AUTH",   # the file naming the key that opened the session
                       "http_proxy", "https_proxy", "no_proxy",
                       "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "TZ"})
 SHELL_PATH = "/usr/local/bin:/usr/bin:/bin"

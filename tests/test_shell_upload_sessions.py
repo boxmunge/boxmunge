@@ -16,15 +16,27 @@ import pytest
 
 import boxmunge
 from boxmunge.paths import BoxPaths
+from tests.access_helpers import open_with_key, put_access
+
+
+@pytest.fixture(autouse=True)
+def owner_key(paths, monkeypatch, tmp_path):
+    """Each upload is its own process, opened by the owner's key."""
+    put_access(paths)
+    open_with_key(monkeypatch, tmp_path, 1)
+
 
 SCP = Path("/usr/bin/scp")
 
 _SESSION = """
+import os
 import sys
 from pathlib import Path
 import boxmunge.paths
 real = boxmunge.paths.BoxPaths
 boxmunge.paths.BoxPaths = lambda: real(Path(sys.argv[1]))
+from boxmunge import plugin_policy
+plugin_policy.OWNER, plugin_policy.GROUP = os.getuid(), os.getgid()  # the test's box is not root's
 from boxmunge.shell import handle_scp_upload
 handle_scp_upload(["-t", "."])
 """

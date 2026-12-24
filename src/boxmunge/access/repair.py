@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 
 from boxmunge import plugin_policy
-from boxmunge.access import store
+from boxmunge.access import keys_file, store
 from boxmunge.access.ids import AccessFileError
 from boxmunge.access.schema import ALL_PROJECTS, AccessFile, PresetGrant
 from boxmunge.access.tombstones import (
@@ -373,5 +373,7 @@ def run(paths, *, confirm=typed_confirmation, show=print) -> bool:
         if plan(paths) != repair:
             raise AccessFileError(f"Nothing was repaired: the files changed meanwhile. Try again: {REPAIR_COMMAND}")
         _write(paths, repair)
+        if repair.view is not None:            # which keys are in force can have changed
+            keys_file.render(paths, repair.view)
     show(f"Repaired. {paths.access_tombstones} holds {len(repair.ledger.entries)} revocations.")
     return True

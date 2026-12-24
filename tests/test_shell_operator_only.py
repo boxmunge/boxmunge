@@ -11,6 +11,8 @@ from boxmunge.shell import (
     ALLOWED_COMMANDS, NOT_OPERATOR_COMMANDS, OPERATOR_ONLY_COMMANDS, run_command,
 )
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 
 def test_every_usage_key_is_allowed_operator_only_or_excluded() -> None:
     classified = ALLOWED_COMMANDS | OPERATOR_ONLY_COMMANDS | NOT_OPERATOR_COMMANDS

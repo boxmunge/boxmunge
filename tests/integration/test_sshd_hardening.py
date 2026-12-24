@@ -39,7 +39,7 @@ def _docker_run(mounts: dict[str, str], script: str) -> subprocess.CompletedProc
 @pytest.fixture(scope="module")
 def probe() -> dict[str, str]:
     result = _docker_run(
-        {str(REPO / "bootstrap"): "/bootstrap", str(REPO / "src"): "/src",
+        {str(REPO / "bootstrap"): "/bootstrap", str(REPO / "src"): "/src", str(REPO / "tests"): "/work/tests",
          str(REPO / "tests/integration/sshd_hardening_probe.sh"): "/probe.sh"},
         "bash /probe.sh",
     )
@@ -59,6 +59,9 @@ def probe() -> dict[str, str]:
         elif tag == "SFTPCONF":
             phase, _, settings = rest.partition(" ")
             lines[f"SFTPCONF {phase}"] = settings
+        elif tag == "SAID":
+            channel, _, said = rest.partition(" ")
+            lines[f"SAID {channel}"] = said
         elif tag in ("COMMAND", "TTY", "REFUSED", "INBOX"):
             lines[tag] = rest
     return lines
@@ -84,7 +87,9 @@ def test_with_the_drop_in_deploy_gets_key_logins_and_the_session_only(
         probe: dict[str, str], phase: str) -> None:
     assert _verdicts(probe, phase) == dict.fromkeys(CHANNELS, "refused")
     deploy = _settings(probe, phase, "deploy")
-    for setting in LOGINS + CLOSED + ("permittty yes", "permituserenvironment no"):
+    for setting in LOGINS + CLOSED + ("permittty yes", "permituserenvironment no", "exposeauthinfo yes",
+                                     "authorizedkeyscommand none", "authorizedkeysfile /etc/boxmunge/ssh/deploy.keys "
+                                     "/opt/boxmunge/env-active/project.keys"):
         assert setting in deploy
 
 
@@ -103,6 +108,8 @@ def test_deploys_match_block_ends_with_its_file(probe: dict[str, str]) -> None:
         assert "port 922" in settings and "maxauthtries 3" in settings
     supervisor = _settings(probe, "fleet-after", "supervisor")
     assert "disableforwarding no" in supervisor and "permituserrc yes" in supervisor
+    assert "exposeauthinfo no" in supervisor
+    assert not any("boxmunge" in s for s in supervisor if s.startswith("authorizedkeysfile"))
     deploy = [s for s in _settings(probe, "fleet-after", "deploy") if s.startswith("acceptenv")]
     assert sorted(deploy) == ["acceptenv COLORTERM", "acceptenv LANG", "acceptenv LC_*",
                               "acceptenv NO_COLOR"]
@@ -144,6 +151,26 @@ def test_an_sftp_drop_in_reaches_deploy_only_without_the_forced_shell(
     assert "subsystem sftp internal-sftp" in after
 
 
+def test_project_keys_end_with_the_switch_to_an_older_release(probe: dict[str, str]) -> None:
+    """Each key opens a session that sshd names it in. Switching env-active, and
+    nothing else, ends the project key: for new connections and for an open one."""
+    verdicts = {name.removeprefix("keys deploy "): verdict for name, verdict in probe.items()
+                if name.startswith("keys deploy ")}
+    said = {name: text for name, text in probe.items() if name.startswith("SAID ")}
+    assert verdicts == {
+        "project-expired": "refused", "project-live": "allowed", "owner-live": "allowed",
+        "project-names-owner": "allowed",   # as the project's key
+        "project-shared-live": "allowed", "project-new-after-rollback": "refused",
+        "project-shared-after-rollback": "refused", "owner-new-after-rollback": "allowed",
+        "owner-shared-after-rollback": "allowed", "project-new-after-return": "allowed",
+        "project-revoked": "refused", "owner-after-revocation": "allowed"}, said
+    for channel in ("project-expired", "project-new-after-rollback"):
+        assert "Permission denied (publickey)" in said[f"SAID {channel}"]
+    assert "accepts the owner's keys only" in said["SAID project-shared-after-rollback"]
+    # sshd still let this one in: its command is what is refused.
+    assert "was revoked at" in said["SAID project-revoked"]
+
+
 _STUB_LOGGING_SYSTEMCTL = (
     "printf '#!/bin/sh\\necho \"$*\" >> /tmp/systemctl.log\\n' > /usr/local/bin/systemctl\n"
     "chmod +x /usr/local/bin/systemctl\n"
@@ -160,6 +187,17 @@ def test_sshd_hardening_sh_is_idempotent_and_fails_loudly_on_trixie() -> None:
         + _STUB_LOGGING_SYSTEMCTL +
         "ssh-keygen -A >/dev/null; useradd deploy; useradd supervisor\n"
         "echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/50-cloud-init.conf\n"
+        # Without an owner key where sshd will look, nothing is changed.
+        f"{_RUN} 2>/tmp/err; echo nokeys=$?; cat /tmp/err; ls {_DROPIN} 2>/dev/null\n"
+        "mkdir -p /etc/boxmunge/ssh; echo 'restrict,pty ssh-ed25519 AAAA cr_1' > /etc/boxmunge/ssh/deploy.keys\n"
+        # Nor with one sshd would not take: it opens the file as deploy, and wants
+        # every directory above it to be root's alone.
+        "K=/etc/boxmunge; try() { " + _RUN + " 2>/tmp/err; echo \"$1=$?: $(cat /tmp/err)\"; }\n"
+        "chmod 700 $K; try closed; chmod 755 $K\n"
+        "chmod 600 $K/ssh/deploy.keys; try unreadable; chmod 644 $K/ssh/deploy.keys\n"
+        "chmod 775 $K/ssh; try writable; chmod 755 $K/ssh\n"
+        "chown deploy $K; try owned; chown root $K\n"
+        f"ls {_DROPIN} 2>/dev/null; test -e /tmp/systemctl.log && echo reloaded-early\n"
         f"{_RUN} >/dev/null && echo first=ok\n"
         f"{_RUN} && echo second=ok\n"
         "echo reloads=$(grep -c . /tmp/systemctl.log)\n"
@@ -196,6 +234,13 @@ def test_sshd_hardening_sh_is_idempotent_and_fails_loudly_on_trixie() -> None:
     )
     out = result.stdout
     assert "first=ok" in out and "second=ok" in out, out + result.stderr
+    refused = out.split("first=ok")[0]
+    assert "nokeys=1" in refused and "Its configuration is unchanged" in refused
+    assert f"\n{_DROPIN}\n" not in refused and "reloaded-early" not in refused
+    for case, command in (("closed", "chmod 755 /etc/boxmunge"), ("unreadable", "chmod 644 /etc/boxmunge/ssh/deploy.keys"),
+                          ("writable", "chmod go-w /etc/boxmunge/ssh"), ("owned", "chown root /etc/boxmunge")):
+        (said,) = [line for line in refused.splitlines() if line.startswith(f"{case}=")]
+        assert said.startswith(f"{case}=1: ERROR: ") and f"Correct it with: sudo {command}. Its config" in said, said
     assert "hardening already applied" in out
     assert "reloads=1" in out
     assert "shadowed=1" in out

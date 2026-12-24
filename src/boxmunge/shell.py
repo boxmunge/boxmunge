@@ -17,17 +17,20 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, MutableMapping
+from typing import MutableMapping
 
+from boxmunge import shell_scope
+from boxmunge.access.session import SessionRefused
 from boxmunge.as_deploy import shell_environment
+from boxmunge.commands.access_cmd import ROOT_VERBS
 from boxmunge.commands.usage import USAGE
+from boxmunge.paths import BoxPaths
 from boxmunge.shell_history import open_history
-
-if TYPE_CHECKING:
-    from boxmunge.paths import BoxPaths
 
 # Every command the deploy shell accepts. This is the complete allowlist.
 ALLOWED_COMMANDS: set[str] = {
+    # `access`: a key's own access; the root-only verbs are refused below
+    "access",
     # Host operations
     "help", "agent-help", "doctor", "status", "test-alert", "handshake", "version",
     # Project lifecycle
@@ -160,6 +163,8 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
     operator-only: run them as the supervisor account, not through the
     deploy shell.
     """
+    if command == "access" and args[:1] and args[0] in ROOT_VERBS:
+        return f"access {args[0]} writes root's files: sudo boxmunge-server access {args[0]}"
     if command == "security" and args[:1] in (["suppress"], ["unsuppress"]) \
             and "--host" in args:
         return (
@@ -295,7 +300,6 @@ def handle_scp_upload(args: list[str]) -> None:
     files and removes only what it received itself. The client's own target
     path is ignored.
     """
-    from boxmunge.paths import BoxPaths
     from boxmunge.reception import receive_bundle
 
     paths = BoxPaths()
@@ -323,7 +327,7 @@ def handle_scp_upload(args: list[str]) -> None:
             try:
                 dest = receive_bundle(received, paths)
                 print(f"Received: {dest.name}")
-            except ValueError as e:
+            except (ValueError, SessionRefused) as e:
                 print(f"ERROR: {e}", file=sys.stderr)
                 sys.exit(1)
     finally:
@@ -381,8 +385,13 @@ def run_command(command: str, args: list[str]) -> int:
     if command == "exit" or command == "quit":
         sys.exit(0)
 
+    paths = BoxPaths()
+    session = shell_scope.open_session(paths, command, args)
+    if session is None:
+        return 1
+
     if command == "scp":
-        refusal = scp_refusal(args)
+        refusal = scp_refusal(args) or shell_scope.upload_refusal(session)
         if refusal:
             print(f"ERROR: {refusal} Upload a bundle with: {_SCP_UPLOAD}", file=sys.stderr)
             return 1
@@ -399,6 +408,9 @@ def run_command(command: str, args: list[str]) -> int:
         from boxmunge.sftp_receive import SFTP_REFUSAL
         print(SFTP_REFUSAL, file=sys.stderr)
         return 1
+
+    if not session.is_owner and command in (ALLOWED_COMMANDS | OPERATOR_ONLY_COMMANDS) - {"help"}:
+        return shell_scope.run_scoped(session, command, args, paths)
 
     if command in OPERATOR_ONLY_COMMANDS:
         print(
@@ -459,7 +471,6 @@ def _run_upgrade(args: list[str]) -> int:
     here as deploy, so it is refused, as is anything else this function does
     not recognise.
     """
-    from boxmunge.paths import BoxPaths
     from boxmunge.release_version import ReleaseVersionError
     from boxmunge.upgrade_shim import clear_blocklist_command, repair_deps_command, shim_command
 
@@ -518,7 +529,11 @@ def dispatch_command(command: str, args: list[str]) -> None:
 def interactive_loop() -> None:
     """Run an interactive command loop for human SSH sessions."""
     print(_shell_banner())
-    history = open_history()
+    session = shell_scope.open_session(BoxPaths(), "", [])
+    if session is None:
+        sys.exit(1)
+    # The history is one file for the account, so only the owner's session reads it.
+    history = open_history() if session.is_owner else None
     while True:
         try:
             line = input("boxmunge> ")
