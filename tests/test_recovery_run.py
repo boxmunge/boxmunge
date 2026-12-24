@@ -124,6 +124,28 @@ def test_what_the_copy_prints_is_kept_without_its_values(world: World, monkeypat
     assert not [value for value in said if value in kept]
 
 
+def test_a_short_value_goes_as_a_whole_word_when_its_name_says_secret(
+        world: World, monkeypatch) -> None:  # noqa: F811
+    world.add()
+    world.paths.project_secrets("shop").parent.mkdir(parents=True, exist_ok=True)
+    world.paths.project_secrets("shop").write_text("ADMIN_PASS=cat7\nMODE=prod\n")
+    os.chmod(world.paths.project_secrets("shop"), 0o600)
+    (world.paths.project_dir("shop") / "app.env").write_text("api_token=x-9 # note\n")
+    given = model("shop")
+    given["services"]["web"] |= {
+        "environment": {"DSN": "postgres://u:pw1@db/shop", "LEVEL": "warn", "KEY": "ab",
+                        "DB_SECRET": "shop", "SESSION_KEY": "cat7-and-more"},
+        "env_file": [{"path": str(world.paths.project_dir("shop") / "app.env")}],
+        "secrets": [{"source": "pin", "target": "pin"}]}
+    given["secrets"] = {"pin": {"content": "4711\n"}}
+    monkeypatch.setattr(run, "production_model", lambda _paths, _project: given)
+    world.smoke = SmokeResult("critical", "cat7, (x-9) pw1 '4711' cat7-and-more; "
+                                          "concat77 147110 prod warn ab shop")
+    reason = ends(world, FAILED, "checks")["reason"]
+    assert reason.endswith("[redacted], ([redacted]) [redacted] '[redacted]' [redacted]; "
+                           "concat77 147110 prod warn ab shop")
+
+
 def test_a_linked_env_file_is_not_read(world: World, monkeypatch) -> None:  # noqa: F811
     world.add()
     shop = world.paths.project_dir("shop")

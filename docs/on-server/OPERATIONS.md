@@ -2326,7 +2326,9 @@ nothing, or when no rehearsal has passed for 21 days (a week more for each furth
 the weekly run is on. A weekly run that fails also sends one alert for as long as it keeps failing,
 and one when it passes again. The alert says whether the backup could not be restored, or was
 restored and the app's checks then failed in the copy. What the app prints is kept and sent without
-the values of the project's environment and secrets. The records are in `state/recovery/<project>.json`.
+the values of the project's environment and secrets: those of six characters or more, and those of
+three to five, as whole words, when the variable's name contains `PASS`, `SECRET`, `TOKEN` or `KEY`,
+or the value comes from a Compose secret or is the password in a URL. The records are in `state/recovery/<project>.json`.
 
 ### Restoring
 

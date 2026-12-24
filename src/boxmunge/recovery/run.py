@@ -41,7 +41,6 @@ from boxmunge.recovery.fetch import fetch
 from boxmunge.recovery.select import Chosen, choose
 from boxmunge.restore_core import run_restore_command, wait_ready
 from boxmunge.restore_safety import RestoreError, verify_plaintext
-from boxmunge.root_health_scrub import scrub
 from boxmunge.smoke_ready import smoke_when_ready
 from boxmunge.snapshot_trust import SnapshotRefused, TrustOptions, open_verified
 from boxmunge.staged_release import has_slot, staging_target
@@ -98,15 +97,15 @@ class _Run:
                  echo: Callable[[str], None]) -> None:
         self.paths, self.project, self.wanted, self.echo = paths, project, snapshot, echo
         self.checks: list[dict[str, str]] = []
-        self.private: frozenset[str] = frozenset()   # what the app's own words may repeat
+        self.private = private.Private()   # what the app's own words may repeat
         # What the record keeps whatever the outcome, filled in as it is known.
         self.shown: dict[str, Any] = {"checks": self.checks, "limitations": [NO_WAY_OUT]}
 
     def kept(self, result: dict[str, Any]) -> dict[str, Any]:
         """The result with what was shown, as it is kept and sent: what the
         copy printed is in it, so the values the copy was given are not."""
-        return {**self.shown, **result, "reason": scrub(result["reason"], self.private),
-                "checks": [{**c, "detail": scrub(c["detail"], self.private)}
+        return {**self.shown, **result, "reason": self.private.scrub(result["reason"]),
+                "checks": [{**c, "detail": self.private.scrub(c["detail"])}
                            for c in self.checks]}
 
     def result(self) -> dict[str, Any]:
@@ -326,7 +325,7 @@ class _Run:
 
         services = manifest["services"]
         ready = smoke_when_ready(copy.project, lambda: smoke(services),
-                                 echo=lambda line: self.echo(f"  {scrub(line, self.private)}"))
+                                 echo=lambda line: self.echo(f"  {self.private.scrub(line)}"))
         for name, settings in services.items():
             if settings.get("smoke"):
                 got = ready if ready.status == "ok" else smoke({name: settings})
