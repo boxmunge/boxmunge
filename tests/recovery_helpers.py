@@ -110,7 +110,7 @@ class World:
         monkeypatch.setattr(isolate, "resolve_deployed_config",
                             lambda directory, _files, project, **_kw: resolved(directory, project))
         monkeypatch.setattr(run.compose_guard, "compose_up_rehearsal", self._up)
-        monkeypatch.setattr(run, "wait_ready", lambda *_a: self._do("ready"))
+        monkeypatch.setattr(run, "wait_ready", lambda *_a, **_k: self._do("ready"))
         monkeypatch.setattr(run, "run_restore_command", self._restore)
         monkeypatch.setattr(run, "project_containers", self._containers)
         monkeypatch.setattr(run, "smoke_when_ready", lambda _project, smoke, echo: smoke())

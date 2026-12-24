@@ -2286,7 +2286,9 @@ A rehearsal
    service runs the image ID production's tag names at that moment, nothing is pulled or built, and
    the IDs are in the record. What Docker Compose makes of it is
    compared with production and staging before anything starts;
-4. starts the backup service on empty data, runs the manifest's `restore_command`, then starts the
+4. starts the backup service on empty data, waits until it is ready (healthy if it has a
+   healthcheck, and listening on a port other services can reach if its image or Compose file
+   exposes one; for up to about two minutes), runs the manifest's `restore_command`, then starts the
    services that have a smoke test, and those they depend on, afresh on the restored data;
 5. runs each smoke test, and looks at each container's state and healthcheck.
 
@@ -2394,6 +2396,10 @@ non-empty, a gzip stream must decompress to the end, and a tar archive must list
 safety snapshot of the current data, named `myapp-<timestamp>-prerestore.tar.gz.age` (the three newest are kept). If either
 step fails, production is left running and untouched. Only then does it stop the project, restore
 the data (the `restore_command` is limited to 10 minutes), and start every service again. The
+`restore_command` runs once the backup service is ready: healthy if it has a healthcheck, and
+listening on a port other services can reach if it exposes one. A database on an empty volume first
+sets itself up on a temporary server, and `restore` waits for the real one. A service that exposes a
+port but opens none is restored into after about two minutes, and the output says so. The
 backup service, which ran the `restore_command`, is recreated rather than left running, so an
 application that holds its data open (SQLite, say) starts over on the restored files. The
 services are started again whether the restore succeeded or failed. When it fails, the error names
@@ -6032,6 +6038,14 @@ over, so give them again.
 AIDE compares the box's files with its database once a day and reports what
 changed. A new box builds that database in the background once the installer has
 finished, and a daily check that comes due meanwhile waits for it.
+
+An upgrade that changes the rules or adds files rebuilds the database once, unless something
+other than boxmunge's own files, unmodified package files, logs and what a restart clears has
+changed since it was made. That is usual on a box that has been running for a while. The `aide`
+row in `health` then says so. Look through the report (`/var/log/aide/aide.log`), and if all
+of it is expected, take the box as it is now as the new starting point:
+
+    sudo aideinit -y -f
 
 Issuing or ending a key shows up in the next report as a change to
 `access.yml` and to the files sshd reads keys from (`/etc/boxmunge/ssh/deploy.keys`

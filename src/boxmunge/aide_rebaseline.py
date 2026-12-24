@@ -10,8 +10,9 @@ hiding anything: `aide --check` runs with the NEW rules against the old
 database, and the database is rebuilt (`aide --init`, then moved into place,
 as Debian's aideinit does) only when every difference it reports is under a
 path the new rules exclude, under boxmunge's own root, a file the installer
-writes (aide_paths: the upgrade itself changes those), or a package's own
-unmodified file or directory (aide_packages: dpkg vouches for it). Any other
+writes (aide_paths: the upgrade itself changes those), what a running system
+rewrites by itself (aide_paths.RUNTIME_*), or a package's own unmodified file or
+directory (aide_packages: dpkg vouches for it). Any other
 difference might be a real change that rebuilding would bless, so the database
 is left alone and the root record says so (the health row's detail repeats it);
 AIDE's daily report stays the signal.
@@ -43,7 +44,7 @@ from pathlib import Path
 from boxmunge import root_record
 from boxmunge.aide_audit import blessed as audit_blessed
 from boxmunge.aide_packages import unmodified
-from boxmunge.aide_paths import installer_writes
+from boxmunge.aide_paths import installer_writes, runtime_state
 from boxmunge.paths import BoxPaths
 from boxmunge.printable_text import one_line
 
@@ -52,9 +53,13 @@ CONFIG = Path(os.environ.get("BOXMUNGE_AIDE_CONFIG", "/etc/aide/aide.conf"))
 RULES = Path(os.environ.get("BOXMUNGE_AIDE_RULES", "/etc/aide/aide.conf.d/90_boxmunge"))
 # Debian's aide.conf, when it does not say (aideinit uses the same default).
 DEFAULT_DB = Path("/var/lib/aide/aide.db")
+# Debian's own command for taking the box as it is now as the new starting point.
+ACCEPT = "sudo aideinit -y -f"
 # The rebuild's own output, beside the database (same filesystem, so the move is atomic).
 PRIVATE_NAME = "aide.db.boxmunge-new"
 CHECK_TIMEOUT = 3 * 3600
+PROC_STAT = Path("/proc/stat")
+BOOT_LIMIT = 3600   # seconds cloud-init may take to finish a boot
 # What the marker (paths.aide_rules_written) records once a rebaseline reaches a
 # verdict. Bumped by a release that changes the rules or widens what may be blessed,
 # so a box from an earlier generation runs it once more (bootstrap/aide-dropin.sh
@@ -77,12 +82,23 @@ class Skipped(Exception):
     """Nothing to do: AIDE is not set up, or the release this belongs to is not live."""
 
 
-def reported_paths(report: str) -> list[str]:
-    """Every path in the report's added, removed and changed entry lists.
+def _times_only(attributes: str) -> bool:
+    """Whether a changed entry differs in its times alone (`f =.... mc..... .`): AIDE
+    compared the content (the H column; a link's target) and it is the same, and no
+    other column holds a letter. Every boot touches cloud-init's files like this."""
+    compared = {"f": 12, "l": 1}.get(attributes[:1])
+    return (attributes[:1] in ("f", "d", "l") and set(attributes[1:]) <= set(" .=mc")
+            and (compared is None or attributes[compared:compared + 1] == "."))
+
+
+def reported_paths(report: str) -> tuple[list[str], int]:
+    """Every path in the report's added, removed and changed entry lists, except
+    those whose times alone changed; and how many entries it lists, those included.
     Raises ValueError when the counts in its summary do not match what was
     read, so a format this does not understand never passes as clean."""
     counts: dict[str, int] = {}
     paths: list[str] = []
+    listed = 0
     section = None
     for line in report.splitlines():
         head = re.match(r"^\s*(Added|Removed|Changed) entries:\s+(\d+)\s*$", line)
@@ -92,11 +108,13 @@ def reported_paths(report: str) -> list[str]:
             section = line.strip()
         elif line.startswith("Detailed information"):
             section = None
-        elif section and (entry := re.match(r"^[^/\s][^/]*?:\s(/.*)$", line)):
-            paths.append(entry.group(1).strip())
-    if sum(counts.values()) != len(paths):
-        raise ValueError(f"the report counts {sum(counts.values())} difference(s) but lists {len(paths)}")
-    return paths
+        elif section and (entry := re.match(r"^([^/\s][^/]*?):\s(/.*)$", line)):
+            listed += 1
+            if section != "Changed entries:" or not _times_only(entry.group(1)):
+                paths.append(entry.group(2).strip())
+    if sum(counts.values()) != listed:
+        raise ValueError(f"the report counts {sum(counts.values())} difference(s) but lists {listed}")
+    return paths, listed
 
 
 def _exclusions() -> list[re.Pattern[str]]:
@@ -107,13 +125,41 @@ def _exclusions() -> list[re.Pattern[str]]:
     return [re.compile(line[1:].strip()) for line in lines if line.startswith("!") and line[1:].strip()]
 
 
+_CLOUD_CACHE = re.compile(r"/var/lib/cloud/instances/[^/]+/obj\.pkl\Z")
+
+
+def _boot_time() -> int:
+    """When the kernel started, in seconds since the epoch."""
+    m = re.search(r"^btime (\d+)$", PROC_STAT.read_text(), re.M)
+    if m is None:
+        raise ValueError(f"{PROC_STAT} does not say when this box started")
+    return int(m.group(1))
+
+
+def _as_booted(path: str) -> bool:
+    """Whether `path` is cloud-init's cache, untouched since cloud-init finished the
+    last boot. It rewrites the cache at every boot and loads it at the next one, so a
+    later change (its ctime, which `touch` can't set back) is not cloud-init's.
+    boot-finished must date from the boot too, or writing it again would cover one."""
+    if not _CLOUD_CACHE.match(path):
+        return False
+    try:
+        cache = os.lstat(path).st_ctime_ns
+        finished = os.lstat(f"{os.path.dirname(path)}/boot-finished").st_ctime_ns
+    except FileNotFoundError:
+        return False
+    return cache <= finished <= (_boot_time() + BOOT_LIMIT) * 10**9
+
+
 def outside(paths_found: list[str], root: Path) -> list[str]:
     """The paths neither excluded by the new rules, nor under boxmunge's root, nor
-    files the installer writes, nor a package's own unmodified files and directories."""
+    files the installer writes, nor what a running system rewrites by itself, nor a
+    package's own unmodified files and directories."""
     exclusions = _exclusions()
     left = [p for p in paths_found
             if not any(rx.match(p) for rx in exclusions) and p != str(root) and not p.startswith(f"{root}/")
-            and not installer_writes(p)]
+            and not installer_writes(p) and not runtime_state(p)
+            and not _as_booted(p)]
     vouched = (unmodified(left) | audit_blessed(left)) if left else set()
     return [p for p in left if p not in vouched]
 
@@ -182,15 +228,15 @@ def _run(*args: str, config: Path | None = None) -> subprocess.CompletedProcess[
                           timeout=CHECK_TIMEOUT, check=False)
 
 
-def _differences(report: subprocess.CompletedProcess[str], root: Path, what: str) -> tuple[list[str], str | None]:
-    """The paths in an aide report, or a reason it cannot be trusted (exit status
+def _differences(report: subprocess.CompletedProcess[str], root: Path, what: str) -> tuple[list[str], int, str | None]:
+    """What reported_paths reads in an aide report, or a reason it cannot be trusted (exit status
     outside AIDE's 0-7, or a summary its lists do not match)."""
     if report.returncode not in range(8):
-        return [], f"the AIDE {what} failed (exit {report.returncode}): {(report.stderr or report.stdout).strip()[-300:]}"
+        return [], 0, f"the AIDE {what} failed (exit {report.returncode}): {(report.stderr or report.stdout).strip()[-300:]}"
     try:
-        return reported_paths(report.stdout), None
+        return *reported_paths(report.stdout), None
     except ValueError as e:
-        return [], f"the AIDE {what} report could not be read ({e})"
+        return [], 0, f"the AIDE {what} report could not be read ({e})"
 
 
 def first_build_due(paths: BoxPaths) -> bool:
@@ -267,13 +313,13 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     except subprocess.TimeoutExpired:
         return _done(paths, "failed", f"the AIDE check did not finish within {CHECK_TIMEOUT // 3600} hours; "
                                      "its database was not rebuilt")
-    found, problem_ = _differences(check, root, "check")
+    found, total, problem_ = _differences(check, root, "check")
     if problem_:
         return _done(paths, "failed", f"{problem_}. Its database was not rebuilt")
     stray = outside(found, root)
     if stray:
         return _done(paths, "refused", REFUSED, stray)
-    if not found:
+    if not total:
         return _done(paths, "current", "the AIDE database already matches boxmunge's rules")
     replaced = False
     conf: Path | None = None
@@ -285,7 +331,7 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
         if init.returncode != 0 or not db_out.is_file():
             return _done(paths, "failed", f"aide --init failed (exit {init.returncode}); the old database was kept")
         compare = _run("--compare", config=conf)
-        changed, problem_ = _differences(compare, root, "comparison of the new database")
+        changed, _, problem_ = _differences(compare, root, "comparison of the new database")
         if problem_:
             return _done(paths, "failed", f"{problem_}. The old database was kept")
         stray = outside(changed, root)
@@ -306,8 +352,8 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
         if not replaced:
             # A database that was not accepted must not linger: health would count it as present.
             db_out.unlink(missing_ok=True)
-    return _done(paths, "rebuilt", f"the AIDE database was rebuilt under boxmunge's rules ({len(found)} "
-                                  "difference(s) from the old one, all in Docker data or boxmunge's own files)")
+    return _done(paths, "rebuilt", f"the AIDE database was rebuilt under boxmunge's rules ({total} difference(s) "
+                                  "from the old one, all in Docker data, boxmunge's own files, runtime state or times alone)")
 
 
 def _done(paths: BoxPaths, status: str, message: str, examples: list[str] | None = None) -> tuple[str, str]:
@@ -333,14 +379,25 @@ def first_build_row(paths: BoxPaths, running: bool) -> tuple[str, str]:
                     "Build it with: sudo boxmunge-server _aide-rebaseline")
 
 
+def _database_since(at: object) -> bool:
+    """Whether AIDE's database was made after `at`, a record's time: the owner has run
+    aideinit, so the record is history. (A rebuild keeps the old database's time.)"""
+    try:
+        return DEFAULT_DB.stat().st_mtime > datetime.fromisoformat(str(at)).timestamp()
+    except (FileNotFoundError, ValueError):
+        return False
+
+
 def health_row(paths: BoxPaths) -> tuple[str, str] | None:
     """(status, detail) for the AIDE health row from root's record. Only a rebuild
     that FAILED warns. A refused one leaves AIDE exactly as it was before this
     release and AIDE's own daily report stays the tamper signal, so the row stays
-    OK and says why the database was not rebuilt. None when it was rebuilt, was
-    current, or never ran (PermissionError from root_record is for the caller to
+    OK and says why the database was not rebuilt and how to accept the changes. None
+    when it was rebuilt, was current, was made anew since, or never ran (PermissionError from root_record is for the caller to
     treat as 'cannot see')."""
     doc = root_record.read_json(paths, paths.aide_rebaseline, "the AIDE rebaseline record")
+    if doc.get("status") in ("failed", "refused") and _database_since(doc.get("at")):
+        return None
     examples = ", ".join(one_line(str(e), 200) for e in (doc.get("examples") or [])[:3])
     if doc.get("status") == "failed":
         message = doc.get("message")
@@ -350,5 +407,6 @@ def health_row(paths: BoxPaths) -> tuple[str, str] | None:
     if doc.get("status") == "refused":
         return "ok", (f"AIDE installed with database; database not rebuilt under boxmunge's rules: "
                       f"{doc.get('count', 0)} change(s) outside boxmunge's paths, e.g. {examples}. "
-                      "AIDE's daily report lists them")
+                      "AIDE's daily report lists them. Once you have looked through it, take the box as it "
+                      f"is now as the new starting point with: {ACCEPT}")
     return None

@@ -6,7 +6,9 @@ import fnmatch
 import re
 from pathlib import Path
 
-from boxmunge.aide_paths import INSTALLER_WRITES, NOT_REWRITTEN, installer_writes
+import pytest
+
+from boxmunge.aide_paths import INSTALLER_WRITES, NOT_REWRITTEN, installer_writes, runtime_state
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = [REPO / "install.sh", *sorted((REPO / "bootstrap").glob("*.sh"))]
@@ -167,3 +169,25 @@ def test_the_access_records_runtime_files_keep_their_owner_and_mode_watched(tmp_
     for path in ("/var/lib/boxmunge", f"{ACCESS}/migrated", f"{ACCESS}/downgraded.yml", f"{ACCESS}/requests.jsonl.x",
                  "/etc/boxmunge/ssh/deploy.keys", "/opt/bm/config/access.yml"):
         assert matched(path) == [], path
+
+
+# Accepted by the rebuild because a running system rewrites them; still watched every day.
+@pytest.mark.parametrize("path", [
+    "/run/ufw.lock", "/run/systemd/network/10-netplan-ens3.link", "/dev/char", "/var/log/audit/audit.log.1",
+    "/var/log/aide/aideinit.log", "/var/lib/systemd/timers/stamp-boxmunge-health.timer", "/var/lib/aide/aide.db.new",
+    "/var/cache/apparmor/ac27e0ee.0", "/var/cache/apparmor/ac27e0ee.0/boxmunge-caddy",
+    "/var/lib/cloud/data/status.json", "/var/lib/cloud/instances/box/user-data.txt.i"])
+def test_state_a_running_system_rewrites_is_accepted(path) -> None:
+    assert runtime_state(path) and not installer_writes(path)
+
+
+@pytest.mark.parametrize("path", [
+    "/running", "/var/logs/x", "/var/lib", "/var/lib/systemd/timers/other", "/var/lib/aide/aide.db",
+    "/var/cache/apparmor/ac27e0ee.0/docker-default", "/var/lib/cloud/scripts/per-boot/x.sh",
+    "/var/lib/cloud/scripts/per-once/x.sh", "/var/lib/cloud/scripts/per-instance/x.sh",
+    "/var/lib/cloud/handlers/part.py", "/var/lib/cloud/seed/nocloud/user-data",
+    "/var/lib/cloud/instances/box/scripts/runcmd", "/var/lib/cloud/instances/box/user-data.txt",
+    "/var/lib/cloud/instances/box/obj.pkl",
+    "/etc/passwd", "/root/.bashrc", "/var/spool/cron/crontabs/root", "/usr/bin/sudo", "/boot/vmlinuz"])
+def test_nothing_that_runs_after_a_restart_is_accepted_as_runtime_state(path) -> None:
+    assert not runtime_state(path)

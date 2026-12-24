@@ -317,7 +317,7 @@ class _Run:
             if copy.owners:
                 copy.give_volumes(remap_offset(self.paths))
             self._up(copy, services=[service])
-            wait_ready(copy.project, service)
+            wait_ready(copy.project, service, echo=self.echo)
         except (DockerError, RemapError, RestoreError) as e:
             said = str(e).lower()
             if "address pool" in said:   # Docker's two wordings for none free

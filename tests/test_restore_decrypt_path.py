@@ -118,7 +118,7 @@ class TestRestore:
              patch("boxmunge.restore_core.time.sleep"), \
              patch("boxmunge.commands.restore.subprocess.run") as run, \
              patch("boxmunge.service_exec.run_bounded", run):
-            run.return_value = subprocess.CompletedProcess([], 0, stdout="running healthy", stderr="")
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="running healthy 0", stderr="")
             assert project_dir.exists()
             yield up, run
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -150,6 +151,89 @@ def test_health_records_a_refusal_without_warning(box, paths) -> None:
     box(report(), rc=17)
     status, detail = mod.health_row(paths)
     assert status == "warn" and detail.startswith("the AIDE check failed") and "sudo" not in detail
+
+
+def test_what_a_running_system_rewrites_does_not_stop_the_rebuild(box) -> None:
+    """The 0.14.0 -> 0.14.1 upgrade on a VM listed these and was refused."""
+    churn = ["/run/ufw.lock", "/run/udev/rules.d/90-netplan.rules", "/dev/char", "/var/log/audit/audit.log.1",
+             "/var/log/aide/aideinit.errors", "/var/lib/systemd/timers/stamp-boxmunge-auto-update.timer"]
+    status, message = box(report(added=["/etc/boxmunge/ssh/deploy.keys"], changed=churn), rc=5)
+    assert status == "rebuilt", message
+    status, _ = box(report(added=["/var/lib/cloud/scripts/per-boot/x.sh"], changed=churn), rc=5)
+    assert status == "refused" and box.record()["examples"] == ["/var/lib/cloud/scripts/per-boot/x.sh"]
+
+
+@pytest.mark.parametrize("text, rc, status", [(report(changed=["/etc/passwd"]), 4, "ok"), (report(), 17, "warn")])
+def test_a_database_the_owner_made_since_ends_what_health_says_of_the_rebuild(box, paths, monkeypatch, text, rc, status) -> None:
+    monkeypatch.setattr(mod, "DEFAULT_DB", box.db)
+    os.utime(box.db, (1, 1))   # an old database: the record is newer
+    box(text, rc=rc)
+    row = mod.health_row(paths)
+    assert row is not None and row[0] == status
+    if status == "ok":
+        assert mod.ACCEPT in row[1]
+    box.db.unlink()
+    assert mod.health_row(paths) == row   # no database at all: still said
+    box.db.write_text("made by aideinit")
+    assert mod.health_row(paths) is None
+
+
+# Entries as AIDE 0.19 prints them.
+@pytest.mark.parametrize("attributes,kept", [
+    ("f =.... mc..... . ", False), ("d =.... .c.. .. . ", False), ("d =.... mc.. .. . ", False),
+    ("l.=.... mc..  .   ", False),
+    ("f =.... mc..H.. . ", True), ("f >.... mc..... . ", True), ("f =.p.. .c..... . ", True),
+    ("f =..u. .c..... . ", True), ("f =.... mci.... . ", True), ("d =.... mc.n .. . ", True),
+    ("f =.... mc..  . . ", True),   # content not compared
+    ("ll=.... mc..  .   ", True), ("! =.... mc..  . . ", True), ("f =.... mc..... A ", True), ("b =.... mc..... . ", True)])
+def test_only_an_entry_whose_times_alone_changed_is_left_out(attributes, kept) -> None:
+    text = REPORT.format(added=0, removed=0, changed=1, added_lines="", removed_lines="",
+                         changed_lines=f"{attributes}: /etc/passwd\n")
+    assert mod.reported_paths(text) == (["/etc/passwd"] if kept else [], 1)
+
+
+def test_differences_in_times_alone_are_still_cleared_by_a_rebuild(box) -> None:
+    text = REPORT.format(added=0, removed=0, changed=1, added_lines="", removed_lines="",
+                         changed_lines="f =.... mc..... . : /var/lib/cloud/data/x\n")
+    status, message = box(text, rc=4)
+    assert status == "rebuilt" and "1 difference(s)" in message
+    assert box.db.read_text() == "new\n"
+
+
+def test_an_added_file_is_never_left_out_for_its_attributes() -> None:
+    text = REPORT.format(added=1, removed=0, changed=0, added_lines="f =.... mc..... . : /etc/cron.d/x\n",
+                         removed_lines="", changed_lines="")
+    assert mod.reported_paths(text) == (["/etc/cron.d/x"], 1)
+
+
+def test_cloud_inits_cache_is_accepted_only_as_the_last_boot_left_it(tmp_path, monkeypatch) -> None:
+    cache, done = "/var/lib/cloud/instances/box/obj.pkl", "/var/lib/cloud/instances/box/boot-finished"
+    times: dict[str, int] = {}
+    monkeypatch.setattr(mod, "PROC_STAT", tmp_path / "stat")
+    mod.PROC_STAT.write_text("cpu  1 2 3\nbtime 1000\nprocesses 5\n")
+    second = 10**9
+    real = os.lstat
+
+    def lstat(path, *a, **kw):
+        if not str(path).startswith("/var/lib/cloud/"):
+            return real(path, *a, **kw)
+        if path not in times:
+            raise FileNotFoundError(path)
+        return type("Stat", (), {"st_ctime_ns": times[path]})()
+    monkeypatch.setattr(mod.os, "lstat", lstat)
+    assert not mod._as_booted(cache)
+    times[cache] = 1010 * second
+    assert not mod._as_booted(cache)            # the boot has not finished
+    times[done] = 1020 * second
+    assert mod._as_booted(cache)
+    assert not mod._as_booted(cache + "x") and not mod._as_booted(done)
+    times[cache] = 1021 * second
+    assert not mod._as_booted(cache)            # written since
+    times[done] = (1000 + mod.BOOT_LIMIT + 1) * second
+    assert not mod._as_booted(cache)            # and boot-finished written again after it
+    mod.PROC_STAT.write_text("cpu  1 2 3\n")
+    with pytest.raises(ValueError, match="does not say when"):
+        mod._as_booted(cache)
 
 
 def test_the_command_is_root_only_and_registered() -> None:
