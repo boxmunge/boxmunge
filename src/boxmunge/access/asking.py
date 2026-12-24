@@ -11,12 +11,13 @@ from typing import Any
 from boxmunge.access import request_kinds, requests, store
 from boxmunge.access.approving import APPROVE_COMMAND
 from boxmunge.access.authority import Actor, still_valid
-from boxmunge.access.granting import Entry
+from boxmunge.access.granting import Entry, notice
 from boxmunge.access.requests import Request, RequestError
 from boxmunge.access.schema import PresetGrant
 from boxmunge.access.view import AccessView
 
 REQUEST_ACTION = "access.request"
+WAITING = "access request waiting"
 
 
 def next_step(row: Request) -> str:
@@ -50,9 +51,19 @@ def ask(paths, actor: Actor, change: object, values: object) -> dict[str, Any]:
             raise RequestError(why)
         known = {row.id for row in held.rows}
         row = held.add(kind, params, actor.principal, actor.credential, bounded=not actor.owner)
-        if row.id not in known:
+        if new := row.id not in known:
             Entry(paths, actor, REQUEST_ACTION, {}).ended("succeeded", {"request": row.asked()})
+        label, count = view.access.principals[actor.principal].label, len(held.waiting(actor.principal))
+    if new and row.told_at:                    # a channel can take seconds, so not under the lock
+        notice(paths, WAITING, _told(row, label, count))
     return shown(row)
+
+
+def _told(row: Request, label: str, count: int) -> str:
+    """For the owner's phone: who asks and what to do, and nothing the request says."""
+    more = f" {count} requests of this key holder are waiting." if count > 1 else ""
+    return (f"{row.id} from {request_kinds.Quoted.of(label)}.{more} To see it and approve or deny it, open "
+            f"Approvals in the dashboard, or run: {APPROVE_COMMAND} {row.id}")
 
 
 def seen(paths, actor: Actor) -> list[dict[str, Any]]:

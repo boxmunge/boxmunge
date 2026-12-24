@@ -36,6 +36,7 @@ PENDING_MAX = 64
 PENDING_MAX_EACH = 16                          # one project key cannot fill the list for the others
 FINISHED_MAX = 192                             # the audit log keeps every one
 LIFETIME = timedelta(days=7)
+TELL_EVERY = timedelta(hours=1)                # the owner hears of one principal's requests at most this often
 READ_LIMIT = 2 * 1024 * 1024
 LOCK = "access-requests.lock"
 LOCK_SECONDS = 15
@@ -60,6 +61,7 @@ class Request:
     receipt: Mapping[str, Any] | None = None
     adds: tuple[str, ...] = field(default=())  # the access file ids the approved change makes
     ends: tuple[str, ...] = field(default=())  # and those it ends
+    told_at: str | None = None                 # when the owner was sent a notice of it, if at all
 
     def __post_init__(self):
         check_id(IdKind.REQUEST, self.id, "id")
@@ -71,6 +73,8 @@ class Request:
             raise ValueError("a request needs a known state, a kind and its parameters")
         if self.decided_at is not None:
             parse_time(self.decided_at, "decided_at")
+        if self.told_at is not None:
+            parse_time(self.told_at, "told_at")
         if self.reason is not None:
             text(self.reason, "reason")
         if (self.state in (APPROVED, USED)) and not self.receipt:
@@ -152,6 +156,9 @@ class Ledger:
             raise RequestError(f"Request {id} is {row.state}" + (f": {row.reason}." if row.reason else "."))
         return row
 
+    def waiting(self, principal: str) -> list[Request]:
+        return [row for row in self.rows if row.principal == principal and row.seen(self.now).state == PENDING]
+
     def _write(self) -> None:
         self.rows = [row.seen(self.now) for row in self.rows]
         finished = [row.id for row in self.rows if row.state not in (PENDING, APPROVED)]
@@ -170,9 +177,10 @@ class Ledger:
 
     def add(self, kind: str, params: dict[str, Any], principal: str, credential: str, *, bounded: bool) -> Request:
         """A new pending request, or the one that already asks for exactly this.
-        *bounded* applies the limit for one principal."""
+        *bounded* applies the limit for one principal. Its told_at says whether the
+        owner is now to be told."""
         waiting = [row for row in self.rows if row.seen(self.now).state == PENDING]
-        own = [row for row in waiting if row.principal == principal]
+        own = self.waiting(principal)
         for row in own:
             if (row.kind, row.params, row.credential) == (kind, params, credential):
                 return row
@@ -182,8 +190,10 @@ class Ledger:
         if bounded and len(own) >= PENDING_MAX_EACH:
             raise RequestError(f"{PENDING_MAX_EACH} of your requests are waiting, which is the most one key holder "
                                "may have. Wait for the owner to decide some of them.")
+        quiet = any(row.told_at and self.now < parse_time(row.told_at) + TELL_EVERY
+                    for row in self.rows if row.principal == principal)
         row = Request(mint(IdKind.REQUEST), kind, params, principal, credential, format_time(self.now),
-                      format_time(self.now + LIFETIME))
+                      format_time(self.now + LIFETIME), told_at=None if quiet else format_time(self.now))
         self.rows.append(row)
         self._write()
         return row

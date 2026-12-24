@@ -33,6 +33,11 @@ def ask_blog(paths, **changes):
     return asking.ask(paths, agent(paths), "project", BLOG | changes)["id"]
 
 
+def sent(paths):
+    """The titles of the notices, but for the one that a request is waiting."""
+    return [title for title, _ in paths.sent if title != f"boxmunge: {asking.WAITING}"]
+
+
 def decide(paths, id, approver=SUPERVISOR):
     shown = approving.show(paths, id)
     return approving.approve(paths, id, approver, hash=shown.hash, revision=shown.revision)
@@ -62,7 +67,7 @@ def test_a_request_changes_nothing_until_it_is_approved_and_is_used_once(box):
         "succeeded", OWNER, done.receipt["id"], "gate", AGENT_KEY)
     assert line["params"]["receipt"]["approver"]["passkey"] == "passkey-1"
     assert line["params"]["receipt"]["request_hash"] == done.hash
-    assert len(box.sent) == 1 and box.keys == [box]
+    assert len(sent(box)) == 1 and box.keys == [box]
 
 
 def test_a_label_is_quoted_in_every_notice(box):
@@ -99,7 +104,7 @@ def test_a_unit_that_fails_leaves_the_change_and_names_the_command(box, monkeypa
     done, problem = decide(box, id, PASSKEY)
     assert done.state == "used" and presets(box)["blog"] == "observe"
     assert "the unit failed." in problem and "sudo boxmunge-server access render" in problem
-    assert [title for title, _ in box.sent] == ["boxmunge: SSH keys not written", "boxmunge: access request approved"]
+    assert sent(box) == ["boxmunge: SSH keys not written", "boxmunge: access request approved"]
 
 
 def test_a_plugin_level_is_set_and_taken_away_by_request(box):
@@ -216,7 +221,7 @@ def test_a_revoke_is_audited_with_the_ids_that_ended(box):
     line = audit_lines(box, "access.revoke")[-1]
     assert result == {"ended": [AGENT_GRANT], "problem": None}
     assert (line["outcome"], line["params"]["ids"], line["credential"]) == ("succeeded", [AGENT_GRANT], OWNER_KEY)
-    assert len(box.sent) == 1 and box.keys == [box]
+    assert len(sent(box)) == 1 and box.keys == [box]
 
 
 def test_a_project_key_cannot_issue_or_revoke(box):
