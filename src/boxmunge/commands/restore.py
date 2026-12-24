@@ -216,7 +216,8 @@ def _restore_verified(project_name: str, paths: BoxPaths, verified: Verified,
                       plan: _RestorePlan, safety_snapshot: bool, canary: bool,
                       txn: str | None) -> int:
     sweep_stale_dumps(paths, project_name)
-    clear_probation_if_active(paths, "restore")
+    if not canary:   # a self-test says nothing about the operator accepting the release
+        clear_probation_if_active(paths, "restore")
     leave_stopped = is_monitor_stopped(project_name, paths) or is_paused(project_name, paths)
     if leave_stopped:
         why = ("is paused" if is_paused(project_name, paths)

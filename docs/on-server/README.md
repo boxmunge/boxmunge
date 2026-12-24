@@ -66,8 +66,9 @@ upgrade-check        is the box ready for the upgrade? (PASS/BLOCKED/CAN'T VERIF
 - A staging environment lets you verify changes at `staging.<host>` (each manifest host) before promoting to production
 - Secrets are managed via the CLI (`secrets`), not by editing files
 - Backups are encrypted (age); `test-restore` checks the latest one decrypts, and `self-test`
-  exercises the whole backup and restore pipeline on a canary project. With an off-site remote set,
-  one project a week has its off-site backup restored into a separate copy and checked (`rehearse`)
+  exercises the whole backup and restore pipeline on a canary project, by itself every week. With an
+  off-site remote set, one project a week has its off-site backup restored into a separate copy and
+  checked (`rehearse`)
 - Health checks run on a schedule and send alerts via Pushover on failure
 - The host applies unattended security patches automatically, and alerts you when they stop
   arriving
