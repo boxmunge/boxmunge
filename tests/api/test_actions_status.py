@@ -131,7 +131,7 @@ def test_projects_list(fixture_paths) -> None:
 
 def test_health_get_returns_the_host_report(fixture_paths) -> None:
     report = _call(fixture_paths, "health.get")
-    assert report == FixtureHost(fixture_paths).health_report()
+    assert report == {**FixtureHost(fixture_paths).health_report(), "access_requests_waiting": 0}
     assert report["exit_code"] == 1
 
 

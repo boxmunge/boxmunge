@@ -136,6 +136,14 @@ def listing(paths, now: datetime, *, principal: str | None = None, owner: int | 
     return [row.seen(now) for row in reversed(_load(paths, owner)) if principal in (None, row.principal)]
 
 
+def waiting_count(paths) -> int | None:
+    """How many wait for the owner, and nothing about them. None when the file cannot be used."""
+    try:
+        return sum(row.state == PENDING for row in listing(paths, store.now()))
+    except (OSError, AccessFileError):
+        return None
+
+
 class Ledger:
     """The requests inside the lock. Every change is written before it returns."""
 

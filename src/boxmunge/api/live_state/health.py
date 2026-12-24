@@ -6,15 +6,17 @@ from __future__ import annotations
 import threading
 from typing import Any, Callable
 
+from boxmunge.access.requests import waiting_count
 from boxmunge.commands.health_cmd import HealthCheck, HealthReport
+from boxmunge.paths import BoxPaths
 
 
 class HealthTiers:
     """The latest result of every check, by tier. A tier counts once it has
     run; the section is ready when both have."""
 
-    def __init__(self, host: Any) -> None:
-        self._host = host
+    def __init__(self, host: Any, paths: BoxPaths) -> None:
+        self._host, self._paths = host, paths
         self._lock = threading.Lock()
         self._results: dict[str, dict[str, dict[str, Any]]] = {"fast": {}, "slow": {}}
         self.ran_at: dict[str, float | None] = {"fast": None, "slow": None}
@@ -59,7 +61,8 @@ class HealthTiers:
             checks.append({"name": check["name"], "status": check["status"], "detail": check["detail"],
                            "tier": tier, "checked_at": at})
         report = HealthReport([HealthCheck(c["name"], c["status"], c["detail"]) for c in checks])
-        return {"healthy": report.exit_code == 0, "exit_code": report.exit_code, "checks": checks}
+        return {"healthy": report.exit_code == 0, "exit_code": report.exit_code, "checks": checks,
+                "access_requests_waiting": waiting_count(self._paths)}
 
 
 def _api_time(value: str | None) -> str | None:

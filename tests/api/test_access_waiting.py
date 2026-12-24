@@ -8,8 +8,16 @@ import pytest
 
 from boxmunge.access import asking, store
 from boxmunge.access.requests import TELL_EVERY
-from tests.access_helpers import AGENT, make_document
+from boxmunge.api.actions import build_registry
+from boxmunge.api.audit import AuditLog
+from boxmunge.api.host import LiveHost
+from boxmunge.api.invoke import Invoker
+from boxmunge.api.live_state.health import HealthTiers
+from boxmunge.api.principal import Principal
+from boxmunge.api.result import ActionError, ErrorCode
+from tests.access_helpers import AGENT, AGENT_KEY, make_document
 from tests.access_p5_helpers import agent, key_values, make_box, owner
+from tests.api.fakes import StubHost
 from tests.api.test_access_requests import ask_blog, box, decide  # noqa: F401
 
 
@@ -82,3 +90,29 @@ def test_the_notice_goes_out_with_the_lock_free(box, monkeypatch):  # noqa: F811
     monkeypatch.setattr("boxmunge.notify.notify", notify)
     ask_blog(box)
     assert len(box.sent) == 1
+
+
+def test_health_gives_the_number_that_waits_and_nothing_else(box, monkeypatch):  # noqa: F811
+    invoker = Invoker(build_registry(), box, StubHost(), AuditLog(box.audit_log, create=False))
+
+    def health():
+        return invoker.invoke("health.get", {}, Principal.operator()).data
+    assert health()["access_requests_waiting"] == 0
+    done, _ = decide(box, ask_blog(box))
+    ask_key(box, 7)
+    ask_key(box, 8)
+    found = health()
+    assert found["access_requests_waiting"] == 2 and set(found) == {
+        "healthy", "exit_code", "checks", "access_requests_waiting"}
+    tiers = HealthTiers(LiveHost(box), box)            # the copy apid keeps for the dashboard
+    assert tiers.answer()["access_requests_waiting"] == 2
+    box.access_requests.write_text("not a request\n")
+    assert health()["access_requests_waiting"] is None
+
+
+def test_a_project_key_does_not_get_the_number(box):  # noqa: F811
+    invoker = Invoker(build_registry(), box, StubHost(), AuditLog(box.audit_log, create=False))
+    grants = store.load_view(box).grants_for(AGENT, store.now())
+    with pytest.raises(ActionError) as refused:
+        invoker.invoke("health.get", {}, Principal.project_agent(AGENT, "ssh", AGENT_KEY, grants))
+    assert refused.value.code is ErrorCode.FORBIDDEN

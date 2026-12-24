@@ -70,6 +70,9 @@ HEALTH_REPORT = obj({
         "tier": enum("fast", "slow", "root"),
         "checked_at": NULLABLE_TIMESTAMP,
     }, optional=("tier", "checked_at"))),
+    "access_requests_waiting": {**nullable(INTEGER), "description":
+        "How many access requests wait for the owner; null when they cannot be read, and "
+        "`sudo boxmunge-server access requests` says why."},
     **LIVE_FIELDS,
 }, optional=LIVE_OPTIONAL)
 
@@ -150,7 +153,10 @@ def _projects_list(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]
 
 def _health_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     live = cached_read(ctx.paths, "health", fresh=params.get("fresh", False))
-    return ctx.host.health_report() if live is None else live
+    if live is not None:
+        return live
+    from boxmunge.access.requests import waiting_count
+    return {**ctx.host.health_report(), "access_requests_waiting": waiting_count(ctx.paths)}
 
 
 ACTIONS = (

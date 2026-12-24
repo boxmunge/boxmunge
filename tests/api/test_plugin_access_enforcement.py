@@ -36,7 +36,7 @@ def installed(paths, monkeypatch):
     BoxConsent.create_empty(paths)
     registry = build_registry()
     calls = []
-    responses = {'status.get': {'projects': []}, 'health.get': {'healthy': True, 'exit_code': 0, 'checks': []},
+    responses = {'status.get': {'projects': []}, 'health.get': {'healthy': True, 'exit_code': 0, 'checks': [], 'access_requests_waiting': 0},
                  'jobs.list': {'jobs': []}, 'app.data': {'json': '{}'},
                  'app.catalog': {'project': 'shop', 'data': [], 'actions': []}}
     for name, response in responses.items():
