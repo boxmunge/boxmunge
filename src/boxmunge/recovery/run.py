@@ -36,6 +36,7 @@ from boxmunge.recovery import (
     COULD_NOT_RUN, FAILED, PASSED, SKIPPED, SUFFIX, Ended, alerts, budget, cleanup, could_not_run,
     evidence, isolate,
 )
+from boxmunge.recovery.alerts import COMPONENT
 from boxmunge.recovery.fetch import fetch
 from boxmunge.recovery.select import Chosen, choose
 from boxmunge.restore_core import run_restore_command, wait_ready
@@ -52,7 +53,6 @@ from boxmunge.termination import Terminated
 from boxmunge.userns.marker import migration_in_progress
 from boxmunge.userns.offset import RemapError, remap_offset
 
-COMPONENT = "rehearse"
 LOCK_WAIT = 60   # for the project's lock: a health check may be holding it
 
 NO_WAY_OUT = ("the copy had no way out, so nothing the app does with other services was tried")

@@ -20,7 +20,10 @@ from typing import Any
 
 from boxmunge.compose_resolve import ComposeResolveError, resolve_deployed_config
 from boxmunge.data_helper import run_helper, volume
-from boxmunge.fs_nofollow import copy_entry_nofollow
+from boxmunge.fs_nofollow import (
+    chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy,
+    open_regular_nofollow,
+)
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.recovery import SUFFIX, Ended, could_not_run, proof
 from boxmunge.recovery.cleanup import LABEL, label
@@ -127,7 +130,7 @@ class _Builder:
         self.copy.services, self.copy.model = names, model
         self.copy.one_shots = {n for n in names if str(all_services[n].get("restart") or "no")
                                .partition(":")[0] in ("no", "on-failure")}
-        fd = os.open(self.copy.compose_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = open_regular_nofollow(self.copy.compose_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
         with os.fdopen(fd, "w", encoding="utf-8") as f:   # JSON is YAML
             json.dump(model, f, indent=1)
         return self.copy
@@ -258,13 +261,14 @@ class _Builder:
                 if self.budget < 0:
                     raise self._refuse(f"the files the services read are more than "
                                        f"{COPY_LIMIT // 1024 ** 2} MB with {source}")
-                holder.mkdir()
-                os.chmod(holder, 0o700 if private else 0o711)
+                mkdir_p_deploy(holder)
+                chmod_nofollow(holder, 0o700 if private else 0o711)
                 dest_dir = open_dir_path(holder)
                 try:
                     copy_entry_nofollow(src_dir, source.name, dest_dir)
                 finally:
                     os.close(dest_dir)
+                chown_tree_deploy(holder)   # as in a run by deploy, which must be able to clear it
             finally:
                 os.close(src_dir)
         except OSError as e:

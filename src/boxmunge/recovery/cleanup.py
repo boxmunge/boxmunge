@@ -18,7 +18,7 @@ from pathlib import Path
 
 from boxmunge.docker_run import run
 from boxmunge.fileutil import DISCARDED, discard_dir
-from boxmunge.fs_nofollow import mkdir_p_deploy
+from boxmunge.fs_nofollow import chmod_nofollow, mkdir_p_deploy
 from boxmunge.paths import BoxPaths
 
 LABEL = "boxmunge.rehearsal"
@@ -29,11 +29,9 @@ def new_run(paths: BoxPaths, project: str) -> Path:
     """The new run's directory: <project>/<random id>. Others may pass
     through it (a remapped daemon opens the files it mounts as another
     user), not list it."""
-    parent = paths.rehearsal_runs / project
-    mkdir_p_deploy(parent)
-    directory = parent / secrets.token_hex(8)
-    directory.mkdir()
-    os.chmod(directory, 0o711)   # whatever the umask
+    directory = paths.rehearsal_runs / project / secrets.token_hex(8)
+    mkdir_p_deploy(directory)
+    chmod_nofollow(directory, 0o711)   # whatever the umask
     return directory
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.offsite_expiry import remote_join
 from boxmunge.recovery import could_not_run
 from boxmunge.recovery.select import Chosen
@@ -27,7 +28,7 @@ def fetch(tools: SystemTools, chosen: Chosen, directory: Path) -> None:
 
 
 def _cat(tools: SystemTools, chosen: Chosen, name: str, directory: Path) -> None:
-    out = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    out = open_regular_nofollow(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
     try:
         nothing = os.open(os.devnull, os.O_RDONLY)
         try:
