@@ -44,7 +44,7 @@ def served(fixture_app, sock_path):
 def _test_app(paths, *handlers: tuple[str, object]) -> ApiApp:
     registry = Registry()
     for name, handler in handlers:
-        registry.register(Action(name=name, tier=Tier.OBSERVE, summary="Test.",
+        registry.register(Action(name=name, tier=Tier.OBSERVE, scope="box", summary="Test.",
                                  params=obj({}), result=obj({"ok": BOOLEAN}),
                                  handler=handler))
     return ApiApp(make_invoker(paths, registry=registry), WEBUI, mode="dev")
@@ -68,7 +68,7 @@ def test_invoke(served) -> None:
 
 def test_a_queued_job_is_a_202_carrying_its_record(paths, sock_path) -> None:
     registry = Registry()
-    registry.register(Action(name="test.stage", tier=Tier.OPERATE, summary="Test.",
+    registry.register(Action(name="test.stage", tier=Tier.OPERATE, scope="project", summary="Test.",
                              params=obj({"project": {"type": "string"}}),
                              result=obj({"ok": BOOLEAN}), handler=lambda p, c: {"ok": True},
                              job=True))

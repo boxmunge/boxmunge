@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_BOX, SCOPE_FILTERED
 from boxmunge.api import API_VERSION
 from boxmunge.api.actions._common import (
     AUTOFIXING_SCHEMA, NO_PARAMS, PROJECT_PARAM, existing_project, PATCHED_SCHEMA, SEVERITY, autofix_timestamps, severity_value,
@@ -154,13 +155,13 @@ def _health_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 ACTIONS = (
     Action(
-        name="platform.info", tier=Tier.OBSERVE,
+        name="platform.info", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Versions, hostname and API version of this box.",
         params=NO_PARAMS, result=PLATFORM_INFO, handler=_platform_info,
         cli="handshake", mcp=True,
     ),
     Action(
-        name="status.get", tier=Tier.OBSERVE,
+        name="status.get", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="One dashboard row per project: lifecycle, health, last deploy, and "
                 "whether autofix patched it or is patching it.",
         params=obj({"project": PROJECT_PARAM}, optional=("project",)),
@@ -168,13 +169,13 @@ ACTIONS = (
         cli="status", mcp=True,
     ),
     Action(
-        name="projects.list", tier=Tier.OBSERVE,
+        name="projects.list", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Names of the projects registered on this box.",
         params=NO_PARAMS, result=obj({"projects": arr(STRING)}), handler=_projects_list,
         cli="project-list", mcp=True,
     ),
     Action(
-        name="health.get", tier=Tier.OBSERVE,
+        name="health.get", tier=Tier.OBSERVE, scope=SCOPE_BOX,
         summary="Platform health checks: Docker, Caddy, backup key, host hardening.",
         params=obj({"fresh": {**BOOLEAN, "description": "Run every check now instead of answering "
                                                     "from apid's live state (slower)."}},

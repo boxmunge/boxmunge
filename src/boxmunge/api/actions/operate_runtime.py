@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_PROJECT
 from boxmunge.api.actions._operate import PROJECT, non_blank, operate_job, run_core
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import PrincipalKind, Tier
@@ -147,7 +148,7 @@ def _abandon(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 def _govern_job(name: str, summary: str, handler: Handler, cli: str) -> Action:
     """A govern action run as a job under the project lock, closed to agents."""
-    return Action(name=name, tier=Tier.GOVERN, summary=summary,
+    return Action(name=name, tier=Tier.GOVERN, scope=SCOPE_PROJECT, summary=summary,
                   params=obj({"project": PROJECT}), result=NO_RESULT, handler=handler,
                   locks=("project",), job=True, cli=cli)
 

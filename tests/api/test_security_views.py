@@ -224,3 +224,13 @@ def test_security_route_approval_is_bound_to_view_and_unknown_path_keeps_it(syst
     approval = '?approval_id=' + pending['id']
     assert app.handle('GET', '/v1/security/' + wrong + approval, None)[0] == (404 if wrong == 'missing' else 401)
     assert app.handle('GET', '/v1/security/audit' + approval, None)[0] == 200
+
+
+@pytest.mark.parametrize("name", ["sessions", "passkeys", "signins", "audit"])
+def test_security_views_are_not_open_to_a_project_key(system, name):
+    from boxmunge.api.principal import Principal
+    from tests.access_helpers import AGENT, AGENT_KEY, parse_document, make_document
+    grants = [g for g in parse_document(make_document()).grants if g.principal == AGENT]
+    key = Principal.project_agent(AGENT, "ssh", AGENT_KEY, grants)
+    app = ApiApp(system[0], key, mode="installed")
+    assert app.handle("GET", "/v1/security/" + name, None)[0] == 403

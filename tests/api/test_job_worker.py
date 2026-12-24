@@ -57,7 +57,7 @@ class Handler:
 def _registry(handler, *, params=None) -> Registry:
     registry = Registry()
     registry.register(Action(
-        name="project.backup", tier=Tier.OPERATE, summary="Back up a project.",
+        name="project.backup", tier=Tier.OPERATE, scope="project", summary="Back up a project.",
         params=params or obj({"project": PROJECT}), result=obj({"n": INTEGER}),
         handler=handler, locks=("project",), job=True, cli="backup"))
     return registry
@@ -505,7 +505,7 @@ def test_an_agent_job_whose_action_became_govern_only_is_forbidden(box):
     handler = Handler()
     registry = Registry()
     registry.register(Action(
-        name="project.backup", tier=Tier.GOVERN, summary="Back up a project.",
+        name="project.backup", tier=Tier.GOVERN, scope="project", summary="Back up a project.",
         params=obj({"project": PROJECT}), result=obj({"n": INTEGER}),
         handler=handler, locks=("project",), job=True, cli="backup"))
     record = job_writer.new_record(JOB_ID, "project.backup", {"project": "myapp"},

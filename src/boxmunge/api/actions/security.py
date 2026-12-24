@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_FILTERED, SCOPE_PROJECT
 from boxmunge.api.actions._common import (
     AUTOFIXING_SCHEMA, NO_PARAMS, PATCH_RECORD_SCHEMA, PROJECT_PARAM, QUARANTINE_SCHEMA,
     SEVERITY, autofix_view, deployed_project, machine_enum, machine_value,
@@ -33,7 +34,7 @@ from boxmunge.cve.scanner import AttackVector, PkgClass, VulnStatus
 from boxmunge.paths import BoxPaths
 from boxmunge.security_overlay import services_with_off_profile
 from boxmunge.state import StateError
-from boxmunge.supply_chain.views import fleet_view
+from boxmunge.supply_chain.views import fleet_view, tier_counts
 
 POSTURES = ("relaxed", "balanced", "strict", "paranoid")
 
@@ -137,6 +138,30 @@ def _security_summary(params: dict[str, Any], ctx: ActionContext) -> dict[str, A
     return summary
 
 
+def project_totals(paths: BoxPaths, names: list[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The summary's totals over *names* alone, and those that could not be
+    read. Like the summary, a project without a manifest counts nothing."""
+    postures, scans, suppressed, tiers = dict.fromkeys(POSTURES, 0), [], [], []
+    unreadable = []
+    for name in names:
+        if not paths.project_manifest(name).exists():
+            continue
+        try:
+            view = load_project_security(name, paths)
+        except SecurityViewError as e:
+            unreadable.append({"project": name, "error": str(e)})
+            continue
+        if view.posture in postures:
+            postures[view.posture] += 1
+        scans += filter(None, [(view.scan_state or {}).get("scanned_at")])
+        suppressed += filter(None, [len(view.active_suppressions)])
+        tiers += filter(None, [view.supply_chain])
+    return {"posture_distribution": postures, "active_suppressions_count": sum(suppressed),
+            "active_suppressions_projects": len(suppressed),
+            "last_fleet_scan": utc_timestamp(max(scans, default=None), "the latest scan state"),
+            "tier_counts": tier_counts(tiers)}, unreadable
+
+
 def _held(paths: BoxPaths) -> dict[str, Any]:
     """Breaker-held quarantines as a list, so a project named "error" cannot
     collide with the error field."""
@@ -223,13 +248,13 @@ def _machine(finding: dict[str, Any], key: str, cls: Any) -> str | None:
 
 ACTIONS = (
     Action(
-        name="security.summary", tier=Tier.OBSERVE,
+        name="security.summary", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Fleet CVE view: postures, quarantines, at-risk projects, suppressions, KEV catalog.",
         params=NO_PARAMS, result=SUMMARY, handler=_security_summary,
         cli="security", mcp=True,
     ),
     Action(
-        name="security.project", tier=Tier.OBSERVE,
+        name="security.project", tier=Tier.OBSERVE, scope=SCOPE_PROJECT,
         summary="One project's CVE findings, dispositions, quarantine, suppressions and "
                 "autofix patches.",
         params=obj({"project": PROJECT_PARAM}), result=PROJECT_SECURITY,

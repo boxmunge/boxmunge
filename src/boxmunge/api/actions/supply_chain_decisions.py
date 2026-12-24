@@ -25,6 +25,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_PROJECT
 from boxmunge.api.actions._operate import PROJECT, non_blank, operate_job, run_core
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
@@ -106,7 +107,7 @@ def _govern_job(name: str, summary: str, service: str, reason: str, handler: Han
     and to the deploy shell's operator: only the supervisor account runs it."""
     params = {"service": {**SERVICE, "description": service},
               "reason": {**REASON, "description": reason}, **(extra or {})}
-    return Action(name=name, tier=Tier.GOVERN, summary=summary,
+    return Action(name=name, tier=Tier.GOVERN, scope=SCOPE_PROJECT, summary=summary,
                   params=obj({"project": PROJECT, **params}, optional=tuple(params)),
                   result=NO_RESULT, handler=handler, locks=("project",), job=True,
                   cli="supply-chain", param_check=check, supervisor_only=True)

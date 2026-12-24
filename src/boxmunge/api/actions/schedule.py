@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_BOX
 from boxmunge.api.actions._common import NO_PARAMS
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
@@ -30,7 +31,7 @@ def _schedule_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 ACTIONS = (
     Action(
-        name="schedule.get", tier=Tier.OBSERVE,
+        name="schedule.get", tier=Tier.OBSERVE, scope=SCOPE_BOX,
         summary="The box's scheduled jobs (backups, security scan, updates, the OS's own): which run "
                 "now, how each last ended and when each runs next, as of root's last five-minute check.",
         params=NO_PARAMS, result=SCHEDULE, handler=_schedule_get,

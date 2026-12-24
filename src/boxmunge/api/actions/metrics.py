@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_BOX
 from boxmunge.api.actions._common import PROJECT_PARAM, existing_project
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
@@ -71,7 +72,7 @@ def _metrics_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 ACTIONS = (
     Action(
-        name="metrics.get", tier=Tier.OBSERVE,
+        name="metrics.get", tier=Tier.OBSERVE, scope=SCOPE_BOX,
         summary="Live CPU, memory, network and disk samples, box-wide and per project "
                 "(its staging copy nested under staging), from one shared sampler "
                 "(2 s interval, 15 min of history).",
