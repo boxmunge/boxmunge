@@ -7,6 +7,9 @@ import re
 import socket
 
 APID_TIMEOUT = 5.0
+# A decision on a request for access can wait for a lock (15 s), for the SSH keys to
+# be written (10 s) and for two notices (10 s each) before apid answers.
+ACCESS_TIMEOUT = 50.0
 
 
 class ApidRefused(OSError):
@@ -49,6 +52,8 @@ class Apid:
         if operation == 'themes.asset':
             return self.theme_asset(params['id'], params['asset'])
         connection = UnixConnection(self.path)
+        if operation.startswith('access.'):
+            connection.timeout = ACCESS_TIMEOUT
         try:
             body = json.dumps(params).encode()
             if operation == 'themes.list':

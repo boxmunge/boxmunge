@@ -64,6 +64,7 @@ NOT_DOCKER = {
     ("signer_client.py", "_run", "?"): "the backup signer's root wrapper (env -i inside), as root or through sudo -n; never talks to Docker",
     ("ssh_signing.py", "_run", "?"): "ssh-keygen -Y sign/verify and key generation, with PATH and LC_ALL only; never talks to Docker",
     ("bounded_run.py", "run_bounded", "?"): "the caller's argv and env; service_exec passes docker_env()",
+    ("access/render_unit.py", "_start", "systemctl"): "starts the unit that writes deploy's SSH keys, and waits for it; never talks to Docker",
     ("commands/autofix_queue_cmd.py", "start_autofix_unit", "systemctl"): "starts the autofix unit without waiting",
     ("commands/auto_update_cmd.py", "run_auto_update", "?"): "execs the upgrade shim, whose boxmunge-server scrubs its own docker calls",
     ("userns/soak_faults.py", "running_faults", "systemctl"): "reads whether crowdsec.service is enabled and active for the userns soak; never talks to Docker",

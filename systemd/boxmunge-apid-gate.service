@@ -30,7 +30,10 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
-ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs /opt/boxmunge/config/ui-state
+# An approval replaces config/access.yml and the records in /var/lib/boxmunge/access,
+# and a replace needs the directory. The release slots stay read-only here: the SSH
+# keys, one file of which is in a slot, are written by boxmunge-access-render.service.
+ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs /opt/boxmunge/config /var/lib/boxmunge/access
 MemoryMax=128M
 TasksMax=32
 # apid exits (status 0) after five idle minutes (api/idle_exit.py); the socket

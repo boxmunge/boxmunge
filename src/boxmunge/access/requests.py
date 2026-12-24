@@ -196,7 +196,8 @@ class Ledger:
 
 
 @contextmanager
-def ledger(paths, now: datetime | None = None) -> Iterator[Ledger]:
-    """The requests, under their lock. Take it before the lock of the access file, never after."""
-    with store.consent_lock(paths, LOCK, timeout=LOCK_SECONDS):
+def ledger(paths, now: datetime | None = None, *, wait: float = LOCK_SECONDS) -> Iterator[Ledger]:
+    """The requests, under their lock. Take it before the lock of the access file, never after.
+    TimeoutError when it is not free in *wait* seconds."""
+    with store.consent_lock(paths, LOCK, timeout=wait):
         yield Ledger(paths, now or store.now())

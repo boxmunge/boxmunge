@@ -2,7 +2,7 @@
 """The owner's own changes: issue a project key, and revoke one. Root only.
 
 Each writes an audit line before it starts and one when it ends, writes the SSH
-keys, and sends one notice. `write_ssh_keys` is the only place that asks for the
+keys, and sends one notice. `render_keys` is the only place that asks for the
 keys to be written, here and for an approved request.
 """
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from boxmunge.access import edit, keys_file, request_kinds, requests, store
+from boxmunge.access import edit, keys_file, render_unit, request_kinds, requests, store
 from boxmunge.access.authority import Actor, require_owner, still_valid, supervisor
 from boxmunge.access.ids import AccessFileError, IdKind, is_id, text
 from boxmunge.access.schema import AgentPrincipal, PresetGrant
@@ -18,6 +18,7 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import record_outcome
 
 ISSUE_ACTION, REVOKE_ACTION, IMPORT_ACTION = "access.issue", "access.revoke", "access.import_keys"
+KEYS_NOT_WRITTEN = "SSH keys not written"
 
 
 @dataclass(frozen=True)
@@ -40,21 +41,32 @@ class Entry:
                        self._record(outcome, params, message=message))
 
 
-def write_ssh_keys(paths) -> str | None:
+def render_keys(paths, *, via: str | None = None, wait: float | None = None) -> str | None:
     """Write deploy's SSH keys from the access file. Call it with the lock of the access file free.
 
-    The change itself is in force whatever happens here. A failure is returned,
-    for whoever made the change, and sent to the owner.
+    The change itself is in force whatever happens here, so what went wrong is
+    returned, for whoever made the change and for the owner. *via* "gate" has the
+    unit do it. With *wait*, a lock that is not free in time is the caller's: TimeoutError.
     """
     try:
-        keys_file.refresh(paths)
+        if via == "gate":
+            render_unit.refresh(paths)
+        else:
+            keys_file.refresh(paths, timeout=wait)
     except (OSError, ValueError) as exc:
-        problem = (f"The change is made, but deploy's SSH keys could not be written: {exc} A new key cannot sign in "
-                   f"yet, and a revoked one is refused by boxmunge itself. The supervisor account can run: "
-                   f"{keys_file.RENDER_COMMAND}")
-        notice(paths, "SSH keys not written", problem)
-        return problem
+        if wait is not None and isinstance(exc, TimeoutError):
+            raise
+        return (f"The change is made, but deploy's SSH keys could not be written: {exc} A new key cannot sign in "
+                f"yet, and a revoked one is refused by boxmunge itself. The supervisor account can run: "
+                f"{keys_file.RENDER_COMMAND}")
     return None
+
+
+def write_ssh_keys(paths) -> str | None:
+    """`render_keys`, with a notice of what went wrong."""
+    if problem := render_keys(paths):
+        notice(paths, KEYS_NOT_WRITTEN, problem)
+    return problem
 
 
 def notice(paths, title: str, body: str) -> None:

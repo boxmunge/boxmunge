@@ -134,9 +134,9 @@ def render_for_older(paths, view: AccessView) -> None:
         _write(paths, _text(paths, _in_force(view)[0]), _text(paths, []))
 
 
-def refresh(paths) -> None:
-    """Render from the access file as it is now."""
-    with store.consent_lock(paths):
+def refresh(paths, *, timeout: float | None = None) -> None:
+    """Render from the access file as it is now. TimeoutError when its lock is not free in *timeout* seconds."""
+    with store.consent_lock(paths, timeout=timeout):
         render(paths, store.load_view(paths))
 
 

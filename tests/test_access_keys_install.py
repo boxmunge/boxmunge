@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The installer's step for deploy's keys: import once, render always, or stop."""
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -71,6 +72,17 @@ def test_the_installer_stops_when_no_owner_key_is_left(slot, home):
     revoke_key(slot, 1)
     with pytest.raises(AccessFileError, match="no owner key"):
         keys_install.install(slot, run=never)
+
+
+@pytest.mark.parametrize("moved", [True, False])
+def test_the_state_directory_the_gate_s_unit_names_exists_afterwards(slot, home, moved):
+    if moved:
+        migration.migrate(slot)
+    shutil.rmtree(slot.access_state, ignore_errors=True)
+    if moved:
+        store.write_marker(slot, "test\n")
+    keys_install.install(slot, run=sshd())
+    assert slot.access_state.is_dir() and store.migrated(slot) is moved
 
 
 def test_no_deploy_user(slot, monkeypatch):

@@ -100,7 +100,7 @@ def _viewer(c, view: str) -> str:
 
 def _list(c) -> dict:
     from boxmunge.access import approving
-    approving.settle(c.paths)
+    approving.settle(c.paths, "gate")
     return {"requests": [_wire(shown) for shown in approving.waiting(c.paths)]}
 
 

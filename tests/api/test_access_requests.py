@@ -73,6 +73,27 @@ def test_a_new_key_comes_from_a_request(box):
     assert row.label == "new agent" and presets(box, row.principal) == {"shop": "observe"}
 
 
+@pytest.mark.parametrize("approver,route", [(PASSKEY, "render_unit"), (SUPERVISOR, "keys_file")])
+def test_the_gate_has_a_unit_write_the_keys_and_everyone_else_writes_them(box, monkeypatch, approver, route):
+    for name in ("render_unit", "keys_file"):
+        monkeypatch.setattr(f"boxmunge.access.{name}.refresh", lambda paths, *, by=name, **_: box.keys.append(by))
+    decide(box, ask_blog(box), approver)
+    assert box.keys == [route]
+
+
+def test_a_unit_that_fails_leaves_the_change_and_names_the_command(box, monkeypatch):
+    def broken(paths):
+        assert state(paths, id) == "approved"              # a stop here is settled later
+        with store.consent_lock(paths, timeout=0):
+            raise AccessFileError("the unit failed.")
+    monkeypatch.setattr("boxmunge.access.render_unit.refresh", broken)
+    id = ask_blog(box)
+    done, problem = decide(box, id, PASSKEY)
+    assert done.state == "used" and presets(box)["blog"] == "observe"
+    assert "the unit failed." in problem and "sudo boxmunge-server access render" in problem
+    assert [title for title, _ in box.sent] == ["boxmunge: SSH keys not written", "boxmunge: access request approved"]
+
+
 def test_a_plugin_level_is_set_and_taken_away_by_request(box):
     def level():
         from boxmunge.access.plugin_grants import find
@@ -226,7 +247,7 @@ def test_a_key_that_ended_after_it_was_looked_up_changes_nothing(box):
 
 
 def test_ssh_keys_that_cannot_be_written_are_reported_and_sent_to_the_owner(box, monkeypatch):
-    def broken(paths):
+    def broken(paths, **_):
         raise OSError("disk full")
     monkeypatch.setattr(keys_file, "refresh", broken)
     result = granting.issue(box, owner(box), key_values(), reinstate=False)

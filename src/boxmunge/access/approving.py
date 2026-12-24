@@ -6,22 +6,23 @@ supervisor. Both bind the decision to what was shown: the hash of the request
 and the revision of the access file. Anything else is refused.
 
 The order is: check, write the one-use marker with the receipt, change the
-access file, write `used`. A stop after the marker therefore never lets the
+access file, write the SSH keys, write `used`. A stop after the marker therefore never lets the
 approval run again. `settle` then finds the record and looks for the ids it was
 to make. If they are there, the approval was used. If not, nothing was granted,
-the request is voided, and the owner is told to have it asked again.
+the request is voided, and the owner is told to have it asked again. Notices go out when the lock is free.
 """
 from __future__ import annotations
 
 import hashlib
 import os
-from dataclasses import dataclass, replace
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, Iterator
 
 from boxmunge import plugin_policy
 from boxmunge.access import request_kinds, requests, store
-from boxmunge.access.granting import notice, write_ssh_keys
+from boxmunge.access.granting import KEYS_NOT_WRITTEN, notice, render_keys
 from boxmunge.access.ids import AccessFileError, IdKind, format_time, mint, service_id
 from boxmunge.access.requests import Request, RequestError
 from boxmunge.access.schema import ACCESS_MAX_BYTES, AccessFile
@@ -30,6 +31,7 @@ from boxmunge.api.passkey_audit import record_outcome
 from boxmunge.crashpoint import crash_point
 
 APPROVE_ACTION, DENY_ACTION = "access.approve", "access.deny"
+APPROVED = "access request approved"
 APPROVE_COMMAND = "sudo boxmunge-server access approve"
 CUT_SHORT = "the box stopped before the change was finished, so nothing was granted; ask again"
 
@@ -111,8 +113,8 @@ def approve(paths, id: str, approver: Approver, *, hash: str, revision: str) -> 
     went wrong with writing the SSH keys, if anything did."""
     shown_revision = revision
     audit = AuditLog(paths.audit_log, create=False)
-    with requests.ledger(paths) as held:
-        _settle(paths, held)
+    with _deciding(paths, approver.via) as deciding:
+        held = deciding.held
         row = held.pending(id)
         _same(paths, row, hash, shown_revision)
         owner = store.read_access(paths).owner
@@ -134,13 +136,14 @@ def approve(paths, id: str, approver: Approver, *, hash: str, revision: str) -> 
             store.change(paths, mutate)
         except Exception as exc:
             record_outcome(audit, paths, _record(row, receipt, owner, APPROVE_ACTION, "failed", message=str(exc)))
-            _settle(paths, held)
+            deciding.settle()
             raise
         crash_point("access-request-applied")
+        problem = deciding.write_keys(row)
         done = held.end(held.get(id), requests.USED, "approved, and the change is made")
         record_outcome(audit, paths, _record(done, receipt, owner, APPROVE_ACTION, "succeeded"))
-    notice(paths, "access request approved", _told(done))
-    return done, write_ssh_keys(paths) if row.kind == request_kinds.CREDENTIAL else None
+        deciding.tell(APPROVED, _told(done))
+    return done, problem
 
 
 def _same(paths, row: Request, hash: str, shown_revision: str) -> None:
@@ -152,8 +155,8 @@ def _same(paths, row: Request, hash: str, shown_revision: str) -> None:
 
 
 def deny(paths, id: str, approver: Approver) -> Request:
-    with requests.ledger(paths) as held:
-        _settle(paths, held)
+    with _deciding(paths, approver.via) as deciding:
+        held = deciding.held
         row = held.pending(id)
         owner = store.read_access(paths).owner
         receipt = {"id": None, "approver": {"principal": owner, "via": approver.via, "passkey": approver.passkey}}
@@ -170,32 +173,73 @@ def _told(row: Request) -> str:
 
 # --- approvals that were cut short ------------------------------------------------
 
-def settle(paths) -> list[Request]:
-    """Finish the record of every approval that was cut short. The ones it ended."""
+def settle(paths, via: str | None = None, *, wait: float | None = None) -> list[Request]:
+    """Finish the record of every approval that was cut short. The ones it ended.
+
+    An approval in progress holds the lock, so whatever is found with it free was cut
+    short. With *wait*, a lock not free in that many seconds is a TimeoutError, and
+    what was not ended yet stays for the next call.
+    """
     if not any(row.state == requests.APPROVED for row in requests.listing(paths, store.now())):
         return []
-    with requests.ledger(paths) as held:
-        return _settle(paths, held)
+    with _deciding(paths, via, wait) as deciding:
+        return deciding.ended
 
 
-def _settle(paths, held: requests.Ledger) -> list[Request]:
-    ended = []
-    for row in held.interrupted():
-        view = store.load_view(paths)
-        if view.ledger.fault:
-            raise AccessFileError(view.ledger.fault)
-        revoked = {entry.id for entry in view.ledger.entries}
-        made = bool(set(row.adds) & (_ids(view.access) | revoked)) if row.adds else bool(set(row.ends) & revoked)
-        reason = "approved, and the change is made" if made else CUT_SHORT
-        if not made and set(row.ends) & revoked:
-            reason += "; the access it was to replace has ended"
-        done = held.end(row, requests.USED if made else requests.VOIDED, reason)
-        record_outcome(AuditLog(paths.audit_log, create=False), paths, _record(
-            done, dict(row.receipt), view.access.owner, APPROVE_ACTION, "succeeded" if made else "failed",
-            message=f"settled after an interruption: {reason}"))
-        if not made:
-            notice(paths, "an approved request was not carried out", f"{_told(done)} {CUT_SHORT}.")
-        elif row.kind == request_kinds.CREDENTIAL:
-            write_ssh_keys(paths)
-        ended.append(done)
-    return ended
+@contextmanager
+def _deciding(paths, via: str | None, wait: float | None = None) -> Iterator[_Deciding]:
+    """The requests under their lock, with every approval that was cut short ended first."""
+    notices: list[tuple[str, str]] = []
+    try:
+        with requests.ledger(paths, wait=requests.LOCK_SECONDS if wait is None else wait) as held:
+            deciding = _Deciding(paths, held, via, wait, notices)
+            deciding.settle()
+            yield deciding
+    finally:
+        for title, body in notices:            # a channel can take seconds, so not under the lock
+            notice(paths, title, body)
+
+
+@dataclass
+class _Deciding:
+    paths: Any
+    held: requests.Ledger
+    via: str | None                            # as render_keys takes it, and wait
+    wait: float | None
+    notices: list[tuple[str, str]]
+    ended: list[Request] = field(default_factory=list)
+
+    def tell(self, title: str, body: str) -> None:
+        self.notices.append((title, body))
+
+    def write_keys(self, row: Request) -> str | None:
+        """After a change that is made, and before it is recorded as finished: a stop
+        in between leaves it to `settle`, which then writes them."""
+        if row.kind != request_kinds.CREDENTIAL:
+            return None
+        if problem := render_keys(self.paths, via=self.via, wait=self.wait):
+            self.tell(KEYS_NOT_WRITTEN, problem)
+        return problem
+
+    def settle(self) -> None:
+        paths = self.paths
+        for row in self.held.interrupted():
+            view = store.load_view(paths)
+            if view.ledger.fault:
+                raise AccessFileError(view.ledger.fault)
+            revoked = {entry.id for entry in view.ledger.entries}
+            made = bool(set(row.adds) & (_ids(view.access) | revoked)) if row.adds else bool(set(row.ends) & revoked)
+            reason = "approved, and the change is made" if made else CUT_SHORT
+            if not made and set(row.ends) & revoked:
+                reason += "; the access it was to replace has ended"
+            if made:
+                self.write_keys(row)
+            done = self.held.end(row, requests.USED if made else requests.VOIDED, reason)
+            record_outcome(AuditLog(paths.audit_log, create=False), paths, _record(
+                done, dict(row.receipt), view.access.owner, APPROVE_ACTION, "succeeded" if made else "failed",
+                message=f"settled after an interruption: {reason}"))
+            if made:
+                self.tell(APPROVED, _told(done))
+            else:
+                self.tell("an approved request was not carried out", f"{_told(done)} {CUT_SHORT}.")
+            self.ended.append(done)

@@ -224,7 +224,7 @@ def test_below_the_floor_the_release_is_refused_and_the_bridge_release_still_ins
 FLOOR_SHIM = ("boxmunge-upgrade-v0.12.8", BRIDGE_RELEASE)
 # The units this release adds to 0.12.8's, and the ones it retires (none);
 # shim_hop.sh's box starts with 0.12.8's.
-ADDED = ("boxmunge-apid-gate.service", "boxmunge-apid-gate.socket",
+ADDED = ("boxmunge-access-render.service", "boxmunge-apid-gate.service", "boxmunge-apid-gate.socket",
          "boxmunge-apid-worker.service", "boxmunge-apid-worker.socket",
          "boxmunge-apid@.service", "boxmunge-apid@.socket",
          "boxmunge-app-admin.service", "boxmunge-gate.service",

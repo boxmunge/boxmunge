@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import json
 
-from boxmunge.access import authority, keys_file, store
+from boxmunge.access import authority, keys_file, render_unit, store
 from tests.access_helpers import AGENT_KEY, OWNER_KEY, document_bytes, make_document, make_key
 
 
 def written_keys(monkeypatch) -> list:
-    """Every call that writes deploy's SSH keys, in place of keys_file.refresh."""
+    """Every call that writes deploy's SSH keys, by either route."""
     calls: list = []
-    monkeypatch.setattr(keys_file, "refresh", calls.append)
+    monkeypatch.setattr(keys_file, "refresh", lambda paths, **_: calls.append(paths))
+    monkeypatch.setattr(render_unit, "refresh", calls.append)
     return calls
 
 
