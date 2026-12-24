@@ -3,6 +3,7 @@
 can end (boxmunge.recovery.run)."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -89,6 +90,38 @@ def test_a_failing_smoke_test_fails_and_is_named(world: World) -> None:  # noqa:
     world.smoke = SmokeResult("critical", "no orders table")
     last = ends(world, FAILED, "checks")
     assert "web smoke test failed: no orders table" in last["reason"]
+
+
+def test_what_the_copy_prints_is_kept_without_its_values(world: World, monkeypatch) -> None:  # noqa: F811
+    world.add()
+    shop = world.paths.project_dir("shop")
+    world.paths.project_secrets("shop").parent.mkdir(parents=True, exist_ok=True)
+    world.paths.project_secrets("shop").write_text("API_TOKEN=from-secrets-env\n")
+    os.chmod(world.paths.project_secrets("shop"), 0o600)
+    (shop / "app.env").write_text("export SALT='from env file' # note\n")
+    (shop / "key").write_text("first line\nsecond line\n")
+    given = model("shop")
+    given["services"]["web"] |= {
+        "environment": {"DSN": "postgres://shop:pa55word@db/shop", "OWNER": "shop", "UNSET": None},
+        "env_file": [{"path": str(shop / "app.env"), "required": True}],
+        "secrets": [{"source": "key", "target": "key"}]}
+    given["secrets"] = {"key": {"file": str(shop / "key")}}
+    monkeypatch.setattr(run, "production_model", lambda _paths, _project: given)
+    said = ("from-secrets-env", "from env file", "second line", "pa55word",
+            "postgres%3A%2F%2Fshop%3Apa55word%40db%2Fshop")
+
+    world.smoke = SmokeResult("critical", f"shop says {' | '.join(said)} | no orders table")
+    record = world.run(trigger=evidence.SCHEDULED)
+    kept = json.dumps(record) + json.dumps(world.alerts)
+    assert world.last()["outcome"] == FAILED and world.alerts
+    assert "shop says [redacted] |" in kept and "no orders table" in kept
+    assert not [value for value in said if value in kept]
+
+    world.on["restore shop-rehearsal db load"] = fails(
+        RestoreError(f"restore_command failed: {' | '.join(said)}"))
+    kept = json.dumps(ends(world, FAILED, "restore"))
+    assert "restore_command failed: [redacted] |" in kept
+    assert not [value for value in said if value in kept]
 
 
 @pytest.mark.parametrize("fields, state", [

@@ -34,13 +34,14 @@ from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import BoxPaths
 from boxmunge.recovery import (
     COULD_NOT_RUN, FAILED, PASSED, SKIPPED, SUFFIX, Ended, alerts, budget, cleanup, could_not_run,
-    evidence, isolate,
+    evidence, isolate, private,
 )
 from boxmunge.recovery.alerts import COMPONENT
 from boxmunge.recovery.fetch import fetch
 from boxmunge.recovery.select import Chosen, choose
 from boxmunge.restore_core import run_restore_command, wait_ready
 from boxmunge.restore_safety import RestoreError, verify_plaintext
+from boxmunge.root_health_scrub import scrub
 from boxmunge.smoke_ready import smoke_when_ready
 from boxmunge.snapshot_trust import SnapshotRefused, TrustOptions, open_verified
 from boxmunge.staged_release import has_slot, staging_target
@@ -81,7 +82,7 @@ def rehearse(paths: BoxPaths, project: str, trigger: str, *, snapshot: str | Non
             raise
         finally:
             record = evidence.finish(paths, project, {
-                **run.shown, **result, "trigger": trigger,
+                **run.kept(result), "trigger": trigger,
                 "seconds": round(time.monotonic() - started)})
             log_operation(COMPONENT, f"Rehearsal {result['outcome']}: "
                                      f"{record['last']['reason']}", paths, project=project)
@@ -95,8 +96,16 @@ class _Run:
                  echo: Callable[[str], None]) -> None:
         self.paths, self.project, self.wanted, self.echo = paths, project, snapshot, echo
         self.checks: list[dict[str, str]] = []
+        self.private: frozenset[str] = frozenset()   # what the app's own words may repeat
         # What the record keeps whatever the outcome, filled in as it is known.
         self.shown: dict[str, Any] = {"checks": self.checks, "limitations": [NO_WAY_OUT]}
+
+    def kept(self, result: dict[str, Any]) -> dict[str, Any]:
+        """The result with what was shown, as it is kept and sent: what the
+        copy printed is in it, so the values the copy was given are not."""
+        return {**self.shown, **result, "reason": scrub(result["reason"], self.private),
+                "checks": [{**c, "detail": scrub(c["detail"], self.private)}
+                           for c in self.checks]}
 
     def result(self) -> dict[str, Any]:
         try:
@@ -201,11 +210,13 @@ class _Run:
                 if not manifest["backup"].get("restore_command"):
                     raise could_not_run("set-up", "backup.restore_command is missing from the "
                                                   "manifest")
+                self.private = private.project_values(paths, project)
                 model = production_model(paths, project)
                 if model is None:
                     raise could_not_run("set-up", f"{project} is not deployed")
                 release = read_state(paths.project_deploy_state(project))
                 services = isolate.wanted_services(manifest, service, model)
+                self.private |= private.service_values(model, services, project)
                 self.shown["budget"] = budget.check(paths, chosen.size, len(services))
                 images = self.shown["images"] = isolate.image_ids(model, services)
                 copy = isolate.build(model, project, project_dir, directory, images)
@@ -309,7 +320,8 @@ class _Run:
                                           [isolate.COMPOSE_FILE], copy.project, finish=False)
 
         services = manifest["services"]
-        ready = smoke_when_ready(copy.project, lambda: smoke(services), echo=self.echo)
+        ready = smoke_when_ready(copy.project, lambda: smoke(services),
+                                 echo=lambda line: self.echo(f"  {scrub(line, self.private)}"))
         for name, settings in services.items():
             if settings.get("smoke"):
                 got = ready if ready.status == "ok" else smoke({name: settings})
