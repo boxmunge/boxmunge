@@ -13,13 +13,16 @@ smoke exactly once, as before.
    completion is ready.
 2. Run the smoke. If it fails and a service has no healthcheck, run it
    again every few seconds until 60 s have passed since the wait ended. With
-   a healthcheck on every service, the first verdict is final.
-3. A container that has exited, is restarting or reports unhealthy ends the
-   waiting and the retrying at once. The smoke then runs once and its result
-   decides, with a warning that names the service: a project whose
-   healthcheck is never satisfied but whose smoke passes still deploys.
+   a healthcheck on every service and none restarting, the first verdict is
+   final.
+3. A container Docker is bringing back counts as still starting, until its
+   service has been seen restarting for 30 s. That, a container that exited
+   for good, or one that reports unhealthy ends the waiting and the
+   retrying. The smoke then runs once and its result decides, with a
+   warning that names the service: a project whose healthcheck is never
+   satisfied but whose smoke passes still deploys.
 4. A smoke that could not be run is not retried, unless a container is
-   still starting.
+   starting or restarting.
 """
 from __future__ import annotations
 
