@@ -55,6 +55,10 @@ TOOLS: Mapping[str, ToolScope] = MappingProxyType({
     # Any session
     "agent_help": _tool("agent-help", "topic"),
     "handshake": _tool("handshake"),
+    "access_whoami": _tool("access whoami"),
+    "access_requests": _tool("access requests"),
+    "access_request": _tool("access request", "change", "name", label="--label", public_key="--public-key",
+                            observe="--observe", expires="--expires", on_project="--project", level="--level"),
     # Reads
     "status": _tool("status"),
     "project_list": _tool("project-list"),

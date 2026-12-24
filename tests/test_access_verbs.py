@@ -8,11 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from boxmunge import access_client
-from boxmunge.access import approving, asking, presets, repair, requests, session, store
+from boxmunge import access_client, mcp_server, mcp_tools
+from boxmunge.access import approving, asking, presets, repair, request_kinds, requests, schema, session, store
 from boxmunge.commands import access_cmd, access_helper_cmd
 from boxmunge.commands.usage_access import ACCESS_USAGE
-from tests.access_helpers import AGENT_KEY, OWNER_KEY, make_key
+from tests.access_helpers import AGENT_KEY, OWNER_KEY, make_key, put_access
 from tests.access_p5_helpers import agent, audit_lines, make_box, written_keys
 
 KEY = make_key(7).line
@@ -20,18 +20,20 @@ BLOG = {"project": "blog", "preset": "observe", "expires_at": None}
 
 
 @pytest.fixture
-def box(paths, monkeypatch):
+def box(paths, monkeypatch, tmp_path):
     """A box where `box.key` is the calling key (None: the supervisor), and sudo reaches the real helper."""
     make_box(paths)
     paths.key, paths.sudo, paths.sent = OWNER_KEY, [], []
     paths.keys = written_keys(monkeypatch)
     monkeypatch.setattr("boxmunge.notify.notify", lambda p, title, body, **k: paths.sent.append((title, body)))
 
-    def resolve(where, environ, now):
-        if paths.key == "unknown":
-            raise session.SessionRefused("This key is not enrolled (SHA256:x). The owner can add it with: access add")
-        return SimpleNamespace(credential=paths.key, via="ssh")
-    monkeypatch.setattr(session, "resolve_session", resolve)
+    def resolve(where, environ, now, **options):
+        """The real lookup, for a session that `box.key` opened."""
+        held = store.load_view(where).access.credentials.get(paths.key)
+        opened = tmp_path / "auth"
+        opened.write_text(f"publickey {held.public_key if held else make_key(9).line}\n")
+        return session.resolve_session(where, {session.AUTH_VARIABLE: str(opened)}, now, **options)
+    monkeypatch.setattr("boxmunge.access.caller.resolve_session", resolve)
 
     def sudo(argv, **options):
         paths.sudo.append(argv)
@@ -42,7 +44,7 @@ def box(paths, monkeypatch):
             return SimpleNamespace(returncode=1, stdout="", stderr=f"noise\nERROR: {exc}\n")
         return SimpleNamespace(returncode=0, stdout=answer, stderr="")
     monkeypatch.setattr(access_client.subprocess, "run", sudo)
-    for name in ("boxmunge.access_client", "boxmunge.commands.access_verify_cmd",
+    for name in ("boxmunge.access.caller", "boxmunge.access.session", "boxmunge.commands.access_verify_cmd",
                  "boxmunge.commands.access_requests_cmd"):
         monkeypatch.setattr(f"{name}.running_as_root", lambda: paths.key is None)
     monkeypatch.setattr(access_cmd, "BoxPaths", lambda: paths)
@@ -73,6 +75,58 @@ def test_whoami_shows_a_key_its_own_access_and_the_owner_everyone(box, capsys):
     said = run(capsys, "whoami")
     assert "You are the owner." in said and AGENT_KEY in said and OWNER_KEY in said
     assert json.loads(run(capsys, "whoami", "--json"))["type"] == "owner"
+
+
+def test_whoami_says_what_a_project_keys_access_covers_and_no_ones_notices(box, capsys, monkeypatch):
+    monkeypatch.setattr(schema.AccessFile, "notices", property(lambda self: (
+        f"grants: x of {AGENT_KEY} is kept but not in force\x1b[2J", "credentials: cr_other is kept but not in force")))
+    box.key = AGENT_KEY
+    said = run(capsys, "whoami")
+    assert f"maintain may {request_kinds.PRESET_WORDS['maintain']}." in said and "observe may" not in said
+    assert "It cannot run a host hook" in said and "the box's audit log records who" in said
+    assert "is kept but not in force\\x1b[2J" in said and "\x1b" not in said and "cr_other" not in said
+    assert len(json.loads(run(capsys, "whoami", "--json"))["notices"]) == 1
+    box.key = OWNER_KEY
+    said = run(capsys, "whoami")
+    assert "cr_other" in said and "It cannot run a host hook" not in said
+
+
+@pytest.mark.parametrize("given, change", [
+    ({"change": "project", "name": "blog", "observe": True},
+     {"change": "project", "values": {"project": "blog", "preset": "observe", "expires_at": None}}),
+    ({"change": "key", "name": "blog", "label": "ci two", "public_key": KEY, "observe": False},
+     {"change": "key", "values": {"project": "blog", "preset": "maintain", "expires_at": None, "label": "ci two",
+                                  "public_key": KEY}}),
+    ({"change": "plugin", "name": "starter", "on_project": "shop", "level": "operate"},
+     {"change": "plugin", "values": {"plugin": "starter", "project": "shop", "level": "operate"}})])
+def test_the_mcp_tool_asks_root_what_the_command_does(box, monkeypatch, given, change):
+    """The session says whose request it is; no argument does."""
+    monkeypatch.setattr(mcp_server, "_get_paths", lambda: box)
+    monkeypatch.setattr(mcp_tools, "_get_paths", lambda: box)
+    put_access(box)
+    box.audit_log.touch()
+    box.key = AGENT_KEY
+    result = mcp_server.call_tool("access_request", given)
+    assert result["success"], result
+    (argv,) = box.sudo
+    assert argv[3:5] == ["request", AGENT_KEY] and json.loads(argv[5]) == change
+    assert mcp_server.call_tool("access_requests", {})["data"]["requests"][0]["id"] == result["data"]["id"]
+    assert mcp_server.call_tool("access_whoami", {})["data"]["key"] == AGENT_KEY
+
+
+@pytest.mark.parametrize("given, why", [
+    ({"change": "box", "name": "x"}, "change is one of"), ({"change": "key", "name": "blog"}, "needs --label"),
+    ({"change": "project", "name": "blog", "level": "operate"}, "does not take --level"),
+    ({"change": "project", "name": "blog", "expires": "soon"}, "--expires takes"),
+    ({"change": "plugin", "name": "starter", "on_project": "shop", "level": "all"}, "The level must be one of"),
+    ({"change": "project", "name": "blog", "credential": OWNER_KEY}, "unknown argument")])
+def test_the_mcp_tool_refuses_what_the_command_would(box, monkeypatch, given, why):
+    monkeypatch.setattr(mcp_server, "_get_paths", lambda: box)
+    monkeypatch.setattr(mcp_tools, "_get_paths", lambda: box)
+    box.audit_log.touch()
+    box.key = AGENT_KEY
+    result = mcp_server.call_tool("access_request", given)
+    assert not result["success"] and why in "\n".join(result["messages"]) and box.sudo == []
 
 
 def test_an_unknown_key_is_told_a_verb_that_exists(box, capsys):

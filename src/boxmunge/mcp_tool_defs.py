@@ -4,6 +4,9 @@
 from typing import Any
 
 from boxmunge.mcp_tools import (
+    _tool_access_request,
+    _tool_access_requests,
+    _tool_access_whoami,
     _tool_agent_help,
     _tool_backup,
     _tool_certs_retry,
@@ -520,6 +523,36 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "properties": {},
         },
         "handler": _tool_handshake,
+    },
+    {
+        "name": "access_whoami",
+        "description": "Show the key this session uses, the projects it may work on and until when.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "handler": _tool_access_whoami,
+    },
+    {
+        "name": "access_requests",
+        "description": "List the requests for access this key's holder made, and what became of them.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "handler": _tool_access_requests,
+    },
+    {
+        "name": "access_request",
+        "description": "Ask the owner for a new project key, for access to a project, or for a plugin's level "
+                       "on one. It changes nothing until the owner approves it; no tool approves a request.",
+        "inputSchema": {"type": "object", "properties": {
+            "change": {"type": "string", "description": "key, project or plugin"},
+            "name": {"type": "string", "description": "The project; for change plugin, the plugin"},
+            "label": {"type": "string", "description": "For change key: a name for the key's holder"},
+            "public_key": {"type": "string", "description": "For change key: the line in the .pub file. "
+                           "Never a private key"},
+            "observe": {"type": "boolean", "description": "For change key or project: reading only"},
+            "expires": {"type": "string", "description": "For change key or project: when the access ends, as "
+                        "30d, 12h or 2026-12-31"},
+            "on_project": {"type": "string", "description": "For change plugin: the project"},
+            "level": {"type": "string", "description": "For change plugin: observe, operate, manage or none"}},
+            "required": ["change", "name"]},
+        "handler": _tool_access_request,
     },
 ]
 

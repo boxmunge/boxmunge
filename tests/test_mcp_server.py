@@ -136,7 +136,7 @@ class TestToolDefinitions:
 
     def test_tool_count(self) -> None:
         from boxmunge.mcp_server import _TOOL_DEFS
-        assert len(_TOOL_DEFS) == 35
+        assert len(_TOOL_DEFS) == 38
 
     def test_unique_tool_names(self) -> None:
         from boxmunge.mcp_server import _TOOL_DEFS
