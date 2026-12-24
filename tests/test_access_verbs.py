@@ -12,7 +12,7 @@ from boxmunge import access_client, mcp_server, mcp_tools
 from boxmunge.access import approving, asking, presets, repair, request_kinds, requests, schema, session, store
 from boxmunge.commands import access_cmd, access_helper_cmd
 from boxmunge.commands.usage_access import ACCESS_USAGE
-from tests.access_helpers import AGENT_KEY, OWNER_KEY, make_key, put_access
+from tests.access_helpers import AGENT_GRANT, AGENT_KEY, OWNER_KEY, T, make_document, make_key, put_access
 from tests.access_p5_helpers import agent, audit_lines, make_box, written_keys
 
 KEY = make_key(7).line
@@ -75,6 +75,20 @@ def test_whoami_shows_a_key_its_own_access_and_the_owner_everyone(box, capsys):
     said = run(capsys, "whoami")
     assert "You are the owner." in said and AGENT_KEY in said and OWNER_KEY in said
     assert json.loads(run(capsys, "whoami", "--json"))["type"] == "owner"
+
+
+@pytest.mark.parametrize("ended", ["expired", "revoked"])
+def test_whoami_says_when_a_key_has_no_project_in_force(box, capsys, ended):
+    document = make_document()
+    document["grants"][0]["expires_at"] = T if ended == "expired" else None
+    put_access(box, document, *([{"kind": "grant", "id": AGENT_GRANT}] if ended == "revoked" else []))
+    box.key = AGENT_KEY
+    assert json.loads(run(capsys, "whoami", "--json"))["projects"] == []
+    said = run(capsys, "whoami")
+    assert "  projects: none in force\n" in said and "project shop" not in said
+    box.key = OWNER_KEY
+    said = run(capsys, "whoami")
+    assert "  projects: all\n" in said and "  projects: none in force\n" in said
 
 
 def test_whoami_says_what_a_project_keys_access_covers_and_no_ones_notices(box, capsys, monkeypatch):

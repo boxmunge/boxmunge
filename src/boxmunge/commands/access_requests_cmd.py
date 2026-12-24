@@ -55,6 +55,8 @@ def _holder(holder: dict[str, Any], mine: str | None) -> None:
     print(f"{holder['type'].replace('_', ' ')} {Quoted.of(holder['label'])}  {holder['principal']}")
     if holder["type"] == "owner":
         print("  projects: all")
+    elif not holder["projects"]:
+        print("  projects: none in force")
     for grant in holder["projects"]:
         print(f"  project {grant['project']}: {grant['preset']}{_end(grant)}  {grant['id']}")
     for key in holder["keys"]:
