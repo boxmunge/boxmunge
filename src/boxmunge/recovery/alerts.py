@@ -7,9 +7,22 @@ from typing import Any
 
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
-from boxmunge.recovery import MISSING, PASSED, evidence
+from boxmunge.recovery import PASSED, evidence
 
 COMPONENT = "rehearse"
+_NOT_RESTORED = ("Backup could not be restored",
+                 "The off-site backup could not be restored into a separate copy.")
+_CHECKS_FAILED = ("App checks failed on the restored backup",
+                  "The off-site backup was restored, but the app's checks failed in the isolated "
+                  "copy it was restored into. That copy reaches nothing outside itself, so a "
+                  "check that needs another service or the internet fails there.")
+# By the cause of a failure: the alert's title, and what it means.
+MEANS = {
+    "missing": ("Off-site backup missing",
+                "The off-site backup that should be there was not found."),
+    "snapshot": _NOT_RESTORED, "restore": _NOT_RESTORED,
+    "checks": _CHECKS_FAILED, "container": _CHECKS_FAILED,
+}
 
 
 def tell(paths: BoxPaths, project: str, record: dict[str, Any],
@@ -18,10 +31,8 @@ def tell(paths: BoxPaths, project: str, record: dict[str, Any],
     the run lock."""
     failure = record.get("failure")
     if failure and not failure["alerted"]:
-        title = ("Off-site backup missing" if failure["outcome"] == MISSING
-                 else "Backup did not pass its rehearsal")
-        body = (f"{project}: {failure['reason']}. The backup was tried in a separate copy with "
-                f"no way out; the live project was not touched. "
+        title, meaning = MEANS[failure["cause"]]
+        body = (f"{project}: {failure['reason']}. {meaning} The live project was not touched. "
                 f"Run `boxmunge rehearse {project}` to try again.")
         if notify(paths, f"{title}: {project}", body, component=COMPONENT, project=project,
                   priority=1):

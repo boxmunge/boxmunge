@@ -91,7 +91,7 @@ def finish(paths: BoxPaths, project: str, result: dict[str, Any]) -> dict[str, A
         record.pop("failure", None)
     elif outcome in (FAILED, MISSING):
         known = record.get("failure") or {"at": result["at"], "alerted": False}
-        record["failure"] = {**known, "outcome": outcome, "reason": result["reason"]}
+        record["failure"] = {**known, **{k: result[k] for k in ("outcome", "cause", "reason")}}
     if outcome in (COULD_NOT_RUN, DEFERRED):
         record["not_run"] = record.get("not_run", 0) + 1
     elif outcome != SKIPPED:

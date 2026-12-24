@@ -10,11 +10,13 @@ import pytest
 
 from boxmunge.commands import rehearse_cmd
 from boxmunge.commands.smoke_result import SmokeResult
+from boxmunge.docker_run import DockerError
 from boxmunge.health_checks.recovery import check_recovery, summary
 from boxmunge.recovery import (
     COULD_NOT_RUN, DEFERRED, FAILED, MISSING, OUTCOMES, PASSED, SKIPPED, cleanup, evidence,
 )
 from boxmunge.recovery.schedule import run_scheduled
+from boxmunge.restore_safety import RestoreError
 from boxmunge.state import StateError
 from boxmunge.system_container import SystemContainerError
 from tests.recovery_helpers import OK, World, fails, world  # noqa: F401
@@ -105,12 +107,49 @@ def test_one_alert_for_a_failure_and_one_when_it_passes_again(world: World) -> N
     world.smoke = BAD
     scheduled(world)
     scheduled(world)
-    assert [(t, p) for t, _b, p in world.alerts] == [("Backup did not pass its rehearsal: shop", 1)]
-    assert "no orders table" in world.alerts[0][1] and "no way out" in world.alerts[0][1]
+    assert [(t, p) for t, _b, p in world.alerts] == [
+        ("App checks failed on the restored backup: shop", 1)]
+    assert "no orders table" in world.alerts[0][1]
     world.smoke = OK
     scheduled(world)
     scheduled(world)
     assert [t for t, _b, _p in world.alerts][1:] == ["Backup rehearsal passes again: shop"]
+
+
+def _restore_fails(world: World) -> None:  # noqa: F811
+    world.on["restore shop-rehearsal db load"] = fails(RestoreError("restore_command failed: no"))
+
+
+def _unreadable(world: World) -> None:  # noqa: F811
+    world.sealed = lambda *_a, **_k: fails(SystemContainerError("age: no identity matched"))()
+
+
+def _checks_fail(world: World) -> None:  # noqa: F811
+    world.smoke = BAD
+
+
+def _dies(world: World) -> None:  # noqa: F811
+    world.on["recreate"] = fails(DockerError("dependency failed to start"))
+    world.health["db"] = {"running": False, "exit_code": 1}
+
+
+@pytest.mark.parametrize("breaks, cause, restored", [
+    (_unreadable, "snapshot", False), (_restore_fails, "restore", False),
+    (_checks_fail, "checks", True), (_dies, "container", True)])
+def test_the_alert_says_whether_the_backup_was_restored(
+        world: World, breaks, cause, restored) -> None:  # noqa: F811
+    world.add()
+    breaks(world)
+    scheduled(world)
+    assert world.last()["cause"] == cause
+    [(title, body, _priority)] = world.alerts
+    if restored:
+        assert title == "App checks failed on the restored backup: shop"
+        assert "backup was restored, but the app's checks failed in the isolated copy" in body
+        assert "needs another service or the internet fails there" in body
+    else:
+        assert title == "Backup could not be restored: shop"
+        assert "could not be restored" in body and "was restored" not in body
 
 
 def test_an_alert_no_channel_took_is_sent_again(world: World) -> None:  # noqa: F811
