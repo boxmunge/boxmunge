@@ -59,7 +59,7 @@ def test_an_unattended_stop_under_the_shim_sends_one_alert_with_the_reason_and_t
     (alert,) = sent
     assert REASON in alert.message and alert.box == "box1" and alert.component == "upgrade"
     assert "stopped before anything was switched over" in alert.message
-    assert "boxmunge-server upgrade --clear-blocklist 0.14.1, then boxmunge-server upgrade." in alert.message
+    assert "then run upgrade --clear-blocklist 0.14.1, then upgrade, from the deploy shell." in alert.message
     assert "sudo" not in alert.message and capsys.readouterr().err == ""
 
 

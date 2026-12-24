@@ -29,8 +29,8 @@ def unattended() -> bool:
 def message(version: str, reason: str) -> str:
     reason = _BLOB.sub(r"\1 [key left out]", reason)
     return (f"The upgrade to {version} stopped before anything was switched over: deploy's SSH keys could not "
-            f"be enrolled. {reason}\n\nFix that, then run, as deploy: "
-            f"boxmunge-server upgrade --clear-blocklist {version}, then boxmunge-server upgrade.")
+            f"be enrolled. {reason}\n\nFix that, then run "
+            f"upgrade --clear-blocklist {version}, then upgrade, from the deploy shell.")
 
 
 def _send(paths, reason: str) -> bool | None:
