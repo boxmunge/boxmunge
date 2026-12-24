@@ -20,7 +20,7 @@ from boxmunge.access.session import AUTH_VARIABLE, SessionIdentity, resolve_sess
 from boxmunge.cmd_hint import DEPLOY_SHELL_ENV
 from boxmunge.fs_walk import running_as_root
 from boxmunge.log import log_error, log_file_only
-from boxmunge.release_pin import SESSION_VAR
+from boxmunge.release_pin import SESSION_VAR, requester
 
 if TYPE_CHECKING:
     from boxmunge.api.principal import Principal
@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
 # The identity one MCP tool call was resolved to, while that call runs.
 _ACTING: ContextVar[SessionIdentity | None] = ContextVar("boxmunge_acting_session", default=None)
+# Whether the job this process runs was queued by a project key.
+_KEY_JOB: ContextVar[bool] = ContextVar("boxmunge_project_key_job", default=False)
 _CLIENT_MAX = 64
 
 
@@ -95,15 +97,29 @@ def is_deploy_session(environ: Mapping[str, str]) -> bool:
     return DEPLOY_SHELL_ENV in environ or AUTH_VARIABLE in environ
 
 
+@contextmanager
+def running_job_of(principal: Principal) -> Iterator[None]:
+    """Run a queued job as *principal* asked for it. The worker is the box's own
+    process, so the job's record is the only thing that names a project key."""
+    from boxmunge.api.principal import PrincipalKind
+    token = _KEY_JOB.set(principal.kind is PrincipalKind.PROJECT_AGENT)
+    try:
+        yield
+    finally:
+        _KEY_JOB.reset(token)
+
+
 def for_project_key() -> bool:
     """Whether a project key asked for what this process is doing: the MCP
     call's identity while one runs, else the mark the deploy shell gives every
-    process of a project key. No answer depends on a key being named, so root
-    and the box's own runs of a command are not a project key's."""
+    process of a project key, the pin a release command holds instead of that
+    mark (release_pin.from_environment), or the job being run. No answer depends
+    on a key being named, so root and the box's own runs of a command are not a
+    project key's."""
     acting = _ACTING.get()
     if acting is not None:
         return not acting.is_owner
-    return SESSION_VAR in os.environ
+    return SESSION_VAR in os.environ or requester() is not None or _KEY_JOB.get()
 
 
 def key_project_refusal(paths: BoxPaths, form: str, project: str) -> str | None:

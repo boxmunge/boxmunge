@@ -39,6 +39,7 @@ from boxmunge.docker_run import DockerError
 from boxmunge.data_dirs import ReleaseStateError, SetAsideError, log_kept, set_aside_announcer
 from boxmunge.intake import IntakeError, report_refusal, validate_release_tree
 from boxmunge.log import log_error
+from boxmunge.name_clash import log_told, reworded, told
 from boxmunge.release import (
     install_release, live_ref, load_previous_release, mark_live, sync_release_code,
 )
@@ -354,16 +355,18 @@ def switch_and_close(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: I
 
 
 def report_left_open(project_name: str, paths: BoxPaths, txn: InstallTxn, req: TreeDeploy,
-                     why: str, rc: int = 1, *, rerun: bool = True) -> int:
-    why = why.rstrip().removesuffix(".")  # DockerError messages end with their own
+                     given: str, rc: int = 1, *, rerun: bool = True) -> int:
+    # DockerError messages end with their own full stop
+    why = reworded(lambda word: word(given).rstrip().removesuffix("."))
     options = options_text(project_name, txn, rerun=rerun,
                            rollback_refused=rollback_refused(paths, project_name))
-    print(f"ERROR: The install of {req.ref} stopped at {txn.phase}: {why}. This attempt "
+    print(f"ERROR: The install of {req.ref} stopped at {txn.phase}: {told(why)}. This attempt "
           f"did not start or change production's containers, and other starts of "
           f"{project_name} are refused until this install is finished: {options}.",
           file=sys.stderr)
-    log_error(req.component, f"Install of {req.ref} left open at {txn.phase}: {why}",
-              paths, project=project_name)
+    log_told(log_error, req.component, [reworded(
+        lambda word: f"Install of {req.ref} left open at {txn.phase}: {word(why)}")],
+        paths, project_name)
     return rc
 
 

@@ -29,6 +29,7 @@ from boxmunge.project_identity import check_project_identity, register_project_i
 from boxmunge.intake import scripts_problems
 from boxmunge.log import log_operation
 from boxmunge.manifest import ManifestError, validate_manifest
+from boxmunge.name_clash import told
 from boxmunge.project_registry import add_project, check_new_name, is_registered
 from boxmunge.safe_text import without_credentials
 from boxmunge.state import StateError, read_state
@@ -238,7 +239,7 @@ def _warn_nested_compose(name: str, project_dir: Path, sha: str, target: GitTarg
         manifest = at_current_schema(written, project_dir / "manifest.yml")
         check_release_compose(project_dir, name, paths, manifest)
     except (ComposeSecurityError, ManifestError) as e:
-        print(f"  WARN: {e}. prod-deploy refuses the project until it is fixed.")
+        print(f"  WARN: {told(e)}. prod-deploy refuses the project until it is fixed.")
 
 
 def _print_env_notes(name: str, repo_dir: Path, target: GitTarget) -> None:

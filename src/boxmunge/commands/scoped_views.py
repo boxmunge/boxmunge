@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from boxmunge.access import caller, store
 from boxmunge.access.command_scope import Call
 from boxmunge.commands.argv import parse_args
+from boxmunge.name_clash import full_error
 from boxmunge.paths import BoxPaths
 
 if TYPE_CHECKING:
@@ -190,6 +191,7 @@ def run_view(session: SessionIdentity, call: Call, args: list[str], paths: BoxPa
     except SystemExit as stop:      # a usage error or an action's refusal, printed already
         return stop.code if isinstance(stop.code, int) else 1
     except Exception as exc:  # noqa: BLE001 - the text may quote another project's files
-        caller.log_for_owner(paths, f"{call.form} for {session.principal} failed: {type(exc).__name__}: {exc}")
+        caller.log_for_owner(paths, f"{call.form} for {session.principal} failed: "
+                             f"{type(exc).__name__}: {full_error(exc)}")
         print(f"ERROR: {call.form}: {UNREADABLE}", file=sys.stderr)
         return 1

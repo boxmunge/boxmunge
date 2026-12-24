@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -47,6 +48,7 @@ from boxmunge.git_target import GitTarget, recorded_target
 from boxmunge.image_pins import pinned_image_problem
 from boxmunge.intake import IntakeError, validate_release_tree
 from boxmunge.log import log_error
+from boxmunge.name_clash import ToldError, full, log_told, reworded, told
 from boxmunge.notify import notify
 from boxmunge.overlay_users import stale_containers_problem, stale_overlay_problem
 from boxmunge.paths import RESERVED_PROJECT_NAMES
@@ -69,7 +71,7 @@ class ComposeRefused(DockerError):
     """A start refused because the project's files or mounts fail a check."""
 
 
-class _Unstartable(Exception):
+class _Unstartable(ToldError):
     """The release as installed may not start: a name it would put on the
     shared proxy network, or (a `strict` start) anything an installed
     release is only alerted for."""
@@ -77,19 +79,25 @@ class _Unstartable(Exception):
 
 def _refused(paths: BoxPaths, project_name: str, component: str, reason: str,
              *, tampering: bool = True) -> ComposeRefused:
-    message = (f"Refused to start {project_name}: {reason.rstrip('.')}. Nothing was started "
-               f"or recreated; its running containers were left as they are.")
-    log_error(component, message, paths, project=project_name)
-    now = datetime.now(timezone.utc)
-    if not start_alerts.alerted_recently(paths, project_name, reason, now):
+    message = reworded(lambda word: (
+        f"Refused to start {project_name}: {word(reason).rstrip('.')}. Nothing was started "
+        f"or recreated; its running containers were left as they are."))
+    log_told(log_error, component, [message], paths, project_name)
+    now, alerted_for = datetime.now(timezone.utc), full(reason)
+    if not start_alerts.alerted_recently(paths, project_name, alerted_for, now):
         hint = (" If you did not make this change, a container may have tampered with "
                 "the project's files: inspect it before redeploying." if tampering else "")
         # Only a delivered alert starts the quiet interval: one Pushover did
         # not take is tried again at the next refusal.
-        if notify(paths, f"{project_name}: start refused", message + hint,
+        if notify(paths, f"{project_name}: start refused", full(message) + hint,
                   component=component, project=project_name, priority=1):
-            start_alerts.record_or_warn(paths, project_name, reason, now, component)
-    return ComposeRefused(message)
+            start_alerts.record_or_warn(paths, project_name, alerted_for, now, component)
+    # Its callers print it and log it for the project, so it carries the general
+    # text. The owner is told in full first: on stderr, because an MCP result
+    # does not hold log lines, and as ERROR:, because a job's error keeps only those.
+    if told(message) != str(message):
+        print(f"ERROR: {told(message)}", file=sys.stderr)
+    return ComposeRefused(str(message))
 
 
 def _start_refusal(paths: BoxPaths, project_name: str, component: str, error: Exception,
@@ -98,9 +106,10 @@ def _start_refusal(paths: BoxPaths, project_name: str, component: str, error: Ex
     is fixed in compose.yml and redeployed; anything else may be a change to
     the project's files since the deploy."""
     if isinstance(error, _Unstartable) or (isinstance(error, IntakeError) and error.standing):
-        return _refused(paths, project_name, component,
-                        f"{error} Fix compose.yml, then {redo}", tampering=False)
-    return _refused(paths, project_name, component, str(error))
+        reason = reworded(lambda word: f"{word(error.problem)} Fix compose.yml, then {redo}")
+        return _refused(paths, project_name, component, reason, tampering=False)
+    return _refused(paths, project_name, component,
+                    error.problem if isinstance(error, IntakeError) else str(error))
 
 
 def _refuse_if_install_open(paths: BoxPaths, project_name: str, component: str,

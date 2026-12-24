@@ -11,6 +11,8 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from typing import Any, Callable
 
+from boxmunge.name_clash import told
+
 
 def capture_tool_call(
     func: Callable[[], int],
@@ -39,7 +41,7 @@ def capture_tool_call(
             "success": False,
             "exit_code": 1,
             "data": data or {},
-            "messages": captured.getvalue().splitlines() + [f"ERROR: {e}"],
+            "messages": captured.getvalue().splitlines() + [f"ERROR: {told(e)}"],
         }
 
     return {

@@ -151,6 +151,15 @@ def test_nothing_changes_access_between_the_marker_and_the_end_of_the_move(box):
     BoxConsent.remove(box, "shop", "optimus")
 
 
+def test_upgrading_again_rebuilds_the_aide_database_again(box):  # noqa: F811
+    """It makes the access files afresh, which AIDE's database then does not hold."""
+    migration.migrate(box)
+    box.upgrade_root.mkdir(mode=0o700, exist_ok=True)
+    box.aide_rules_written.write_text("3\n")
+    downgrade.write_version1(box)
+    assert finished(box) and not box.aide_rules_written.exists()
+
+
 def test_a_box_that_was_not_moved_is_left_as_it_is(box, keys):  # noqa: F811
     held = bytes_of(box, keys)
     assert downgrade.write_version1(box) == [] and bytes_of(box, keys) == held

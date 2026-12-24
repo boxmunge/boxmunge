@@ -8,8 +8,9 @@ anything outside this list) refuses the rebuild, since rebuilding would bless it
 
 INSTALLER_WRITES is derived from install.sh and bootstrap/*.sh; `*` matches
 within one path segment (in NOT_REWRITTEN, anything). tests/test_aide_paths.py reads those scripts and fails
-when one names an /etc or /usr/local/bin path that is neither covered here nor in
-NOT_REWRITTEN, so the list cannot drift. No broad /etc prefixes: a directory is
+when one names an /etc, /usr/local/bin or /var/lib/boxmunge path that is neither covered
+here nor in NOT_REWRITTEN, and checks every path of BoxPaths outside boxmunge's root too
+(Python writes those), so the list cannot drift. No broad /etc prefixes: a directory is
 allowed only as the parent of an allowed file (its mtime changes with it).
 """
 from __future__ import annotations
@@ -39,6 +40,12 @@ INSTALLER_WRITES: tuple[str, ...] = (
     "/etc/ssh/sshd_config.d/*boxmunge*",
     "/etc/boxmunge",
     "/etc/boxmunge/ssh/deploy.keys",
+    # the access record (paths.access_state), by name; not the copies a repair keeps
+    "/var/lib/boxmunge/access",
+    "/var/lib/boxmunge/access/migrated",
+    "/var/lib/boxmunge/access/access-tombstones.jsonl",
+    "/var/lib/boxmunge/access/requests.jsonl",
+    "/var/lib/boxmunge/access/downgraded.yml",  # what a rollback to 0.14.0 put aside
     "/etc/fail2ban/jail.local",
     "/etc/fail2ban/jail.d/boxmunge-*",
     "/etc/aide/aide.conf.d/90_boxmunge*",
