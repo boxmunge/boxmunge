@@ -357,6 +357,7 @@ flags are restore's, for this run only.""",
     "rehearse": """\
 Usage: boxmunge rehearse <project> [--snapshot <name>]
        boxmunge rehearse schedule [on|off [<project>]]
+       boxmunge rehearse --scheduled
 
 Fetch the project's newest off-site backup (or the one named), restore it
 into a separate copy of the project and run the project's smoke tests and
