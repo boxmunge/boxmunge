@@ -105,7 +105,9 @@ def test_the_keys_are_written_before_sshd_is_told_where_they_are() -> None:
     keys = _commands("bootstrap/deploy-keys.sh")
     assert keys[0] == "set -euo pipefail"
     assert keys[-1] == '"${venv}/bin/python" -I -m boxmunge.access.keys_install "${BOXMUNGE_ROOT}"'
-    steps = ["grep -q '^restrict,pty[ ,]' \"${OWNER_KEYS}\"", 'mv -f "${DROPIN}.tmp" "${DROPIN}"',
+    steps = ["grep -q '^restrict,pty[ ,]' \"${OWNER_KEYS}\"",
+             'unusable="$(owner_keys_unusable)"', '[[ -n "${unusable}" ]]',
+             'mv -f "${DROPIN}.tmp" "${DROPIN}"',
              "/usr/sbin/sshd -t 2>&1", 'missing="$(ineffective_settings)"', "systemctl try-reload-or-restart ssh"]
     assert [SCRIPT.count(step) for step in steps] == [1] * len(steps)
     assert sorted(steps, key=SCRIPT.index) == steps
@@ -182,7 +184,7 @@ def test_the_wrapper_hands_the_shell_the_clients_command(tmp_path) -> None:
 OWNER_LINE, PROJECT_LINE = "ssh-ed25519 AAAAowner", "ssh-ed25519 AAAAproject"
 
 
-def _session(tmp_path, opened_by: str | None, *, live_has_project_keys=False, drop_in=True, ssh=True):
+def _session(tmp_path, opened_by: str | None, *, live_has_project_keys=False, drop_in=True, ssh=True, end="\n"):
     """One forced session through the wrapper: (whether the shell ran, stderr)."""
     import subprocess
     places = {"/opt/boxmunge/env-active": tmp_path / "live", "/etc/boxmunge/ssh/deploy.keys": tmp_path / "deploy.keys",
@@ -199,7 +201,7 @@ def _session(tmp_path, opened_by: str | None, *, live_has_project_keys=False, dr
         (tmp_path / "live" / "project.keys").write_text("")
     (tmp_path / "deploy.keys").write_text(
         f'# Written by boxmunge\nrestrict,pty ssh-rsa AAAAother cr_1\n'
-        f'restrict,pty,expiry-time="20990101000000Z" {OWNER_LINE} cr_2\n')
+        f'restrict,pty,expiry-time="20990101000000Z" {OWNER_LINE} cr_2{end}')
     (tmp_path / "drop-in").write_text(DROPIN if drop_in else DROPIN.replace("ExposeAuthInfo yes", ""))
     env = {"PATH": "/usr/bin:/bin"} | ({"SSH_CONNECTION": "192.0.2.1 5 192.0.2.2 922"} if ssh else {})
     if opened_by is not None:
@@ -224,6 +226,14 @@ def test_an_older_release_serves_the_owners_connections_only(tmp_path) -> None:
 def test_a_connection_that_cannot_say_is_asked_to_reconnect(tmp_path) -> None:
     admitted, said = _session(tmp_path, None)
     assert not admitted and "connect again" in said
+    assert "with su, use this instead: sudo -iu deploy" in said
+
+
+def test_a_last_line_without_a_newline_counts(tmp_path) -> None:
+    for auth_end in ("\n", ""):
+        assert _session(tmp_path, f"publickey {OWNER_LINE}{auth_end}", end="") == (True, "")
+        assert not _session(tmp_path, f"publickey {PROJECT_LINE}{auth_end}", end="")[0]
+    assert _wrapper_text().count("while read ") == _wrapper_text().count('" ]; do') == 2
 
 
 def test_the_check_is_not_made_where_it_does_not_apply(tmp_path) -> None:

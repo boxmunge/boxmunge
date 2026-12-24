@@ -373,7 +373,7 @@ def run(paths, *, confirm=typed_confirmation, show=print) -> bool:
         if plan(paths) != repair:
             raise AccessFileError(f"Nothing was repaired: the files changed meanwhile. Try again: {REPAIR_COMMAND}")
         _write(paths, repair)
-        show(f"Repaired. {paths.access_tombstones} holds {len(repair.ledger.entries)} revocations.")
         if repair.view is not None:            # which keys are in force can have changed
             keys_file.render(paths, repair.view)
+    show(f"Repaired. {paths.access_tombstones} holds {len(repair.ledger.entries)} revocations.")
     return True

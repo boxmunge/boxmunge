@@ -186,6 +186,14 @@ def test_sshd_hardening_sh_is_idempotent_and_fails_loudly_on_trixie() -> None:
         # Without an owner key where sshd will look, nothing is changed.
         f"{_RUN} 2>/tmp/err; echo nokeys=$?; cat /tmp/err; ls {_DROPIN} 2>/dev/null\n"
         "mkdir -p /etc/boxmunge/ssh; echo 'restrict,pty ssh-ed25519 AAAA cr_1' > /etc/boxmunge/ssh/deploy.keys\n"
+        # Nor with one sshd would not take: it opens the file as deploy, and wants
+        # every directory above it to be root's alone.
+        "K=/etc/boxmunge; try() { " + _RUN + " 2>/tmp/err; echo \"$1=$?: $(cat /tmp/err)\"; }\n"
+        "chmod 700 $K; try closed; chmod 755 $K\n"
+        "chmod 600 $K/ssh/deploy.keys; try unreadable; chmod 644 $K/ssh/deploy.keys\n"
+        "chmod 775 $K/ssh; try writable; chmod 755 $K/ssh\n"
+        "chown deploy $K; try owned; chown root $K\n"
+        f"ls {_DROPIN} 2>/dev/null; test -e /tmp/systemctl.log && echo reloaded-early\n"
         f"{_RUN} >/dev/null && echo first=ok\n"
         f"{_RUN} && echo second=ok\n"
         "echo reloads=$(grep -c . /tmp/systemctl.log)\n"
@@ -224,7 +232,11 @@ def test_sshd_hardening_sh_is_idempotent_and_fails_loudly_on_trixie() -> None:
     assert "first=ok" in out and "second=ok" in out, out + result.stderr
     refused = out.split("first=ok")[0]
     assert "nokeys=1" in refused and "Its configuration is unchanged" in refused
-    assert f"\n{_DROPIN}\n" not in refused
+    assert f"\n{_DROPIN}\n" not in refused and "reloaded-early" not in refused
+    for case, command in (("closed", "chmod 755 /etc/boxmunge"), ("unreadable", "chmod 644 /etc/boxmunge/ssh/deploy.keys"),
+                          ("writable", "chmod go-w /etc/boxmunge/ssh"), ("owned", "chown root /etc/boxmunge")):
+        (said,) = [line for line in refused.splitlines() if line.startswith(f"{case}=")]
+        assert said.startswith(f"{case}=1: ERROR: ") and f"Correct it with: sudo {command}. Its config" in said, said
     assert "hardening already applied" in out
     assert "reloads=1" in out
     assert "shadowed=1" in out

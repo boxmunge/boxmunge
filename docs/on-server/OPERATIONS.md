@@ -4873,7 +4873,10 @@ as soon as the older release is live, even if this step did not finish, and take
 before. If the files cannot be
 written, an alert says so and plugins have no access on the older release until you grant it
 again with `sudo boxmunge-server plugin access add`. `force-target` to such a release does the
-same, but refuses before it starts when the files cannot be written.
+same, but refuses before it starts when the files cannot be written. It also installs the older
+release's own login shell, which knows no project keys: a connection one of them still has open
+then gets the ordinary deploy shell, for every project. The last lines of the downgrade say so and
+give the command that closes deploy's connections: `sudo loginctl terminate-user deploy`.
 
 Before a rollback swaps back, the release being rolled back from also tears down every project's
 staged release (`boxmunge-server staging-teardown-all --reason platform-rollback`, run by the
@@ -5691,7 +5694,8 @@ file as the owner's. To add a key of yours later, add its line to that file and 
   0.14.1 has no such file, so after a rollback to one, only the owner's keys can sign in.
 
 A connection that was open during the upgrade cannot say which key opened it. Close it and
-connect again if boxmunge asks for that. The `deploy-keys` line of `health` warns when sshd's
+connect again if boxmunge asks for that. If you reached deploy with `su` from another account, use
+`sudo -iu deploy` instead. The `deploy-keys` line of `health` warns when sshd's
 settings, these files or `~deploy/.ssh/authorized_keys` no longer match the access file.
 `sudo boxmunge-server access render` writes the files again.
 

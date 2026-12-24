@@ -229,13 +229,17 @@ require_free_space() {
 # The shim's scratch, removed when it exits, by one EXIT trap (cleanup_scratch):
 # TMP_DOWNLOAD (start_download) and, for a readiness check that took
 # check.lock, OWNED_CHECK_DIR (check.sh). It also ends an API service hold an
-# upgrade that failed or rolled back still has (units.sh hold_apid_services).
+# upgrade that failed or rolled back still has (units.sh hold_apid_services),
+# and repeats last what access_downgrade warned of, below all the older
+# release's own output.
+ACCESS_WARNING=""
 TMP_DOWNLOAD=""
 OWNED_CHECK_DIR=""
 cleanup_scratch() {
     [[ -z "${APID_HELD:-}" ]] || release_apid_hold
     [[ -z "$TMP_DOWNLOAD" ]] || rm -rf "$TMP_DOWNLOAD"
     [[ -z "$OWNED_CHECK_DIR" ]] || rm -rf "$OWNED_CHECK_DIR"
+    [[ -z "$ACCESS_WARNING" ]] || log "$ACCESS_WARNING"
 }
 
 # start_download: TMP_DOWNLOAD becomes a fresh root-only directory in
@@ -447,11 +451,13 @@ access_guard_target() {
 
 # access_downgrade <version>: write those files, before anything of the older
 # release is installed. Every rollback does the same in staging-teardown-all;
-# only an owner's force-target needs this call.
+# only an owner's force-target needs this call. Its warnings are said here and
+# again as the shim exits (cleanup_scratch).
 access_downgrade() {
     local output
     if output="$("$(active_venv)/bin/python" -P -m boxmunge.access.downgrade write "$BOXMUNGE_ROOT" "$1" 2>&1)"; then
         [[ -z "$output" ]] || log "$output"
+        ACCESS_WARNING="$(grep '^WARNING: ' <<<"$output" || true)"
         return 0
     fi
     remove_slot "$(standby_slot)"

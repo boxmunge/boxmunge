@@ -210,6 +210,15 @@ def test_every_combination_of_revocations_projects_to_what_is_in_force(box):  # 
             assert not any(plugin in older(box)[0].entries.get(project, {}) for project, plugin in gone)
 
 
+def test_a_force_target_says_what_an_open_connection_gets(box, capsys):  # noqa: F811
+    migration.migrate(box)
+    project_key(box, 3)
+    downgrade.main(["write", str(box.root), "0.14.0"])
+    (warning,) = [text for text in capsys.readouterr().out.splitlines() if text.startswith("WARNING: ")]
+    assert "gets the ordinary deploy shell of 0.14.0, which has no project limits" in warning
+    assert warning.endswith("sudo loginctl terminate-user deploy")
+
+
 # --- the check, and which release takes over ----------------------------------
 
 def test_the_check_changes_nothing_and_names_what_to_remove(box, keys, monkeypatch):  # noqa: F811

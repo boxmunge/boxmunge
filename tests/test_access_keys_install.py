@@ -24,7 +24,7 @@ def slot(box, monkeypatch):  # noqa: F811
 
 def sshd(files=".ssh/authorized_keys", command="none", returncode=0):
     def run(argv, **_kwargs):
-        assert argv[:2] == ["/usr/sbin/sshd", "-T"] and "user=deploy" in argv[3]
+        assert argv[:2] == ["/usr/sbin/sshd", "-T"] and argv[3] == "user=deploy,host=localhost,addr=127.0.0.1"
         return subprocess.CompletedProcess(
             argv, returncode, f"authorizedkeysfile {files}\nauthorizedkeyscommand {command}\n", "line 3: bad")
     return run
@@ -95,6 +95,23 @@ def test_keys_in_another_file_sshd_reads_are_not_left_behind(slot, home, name, s
     with pytest.raises(AccessFileError) as caught:
         keys_install.install(slot, run=sshd(setting))
     assert str(other) in str(caught.value) and str(home) in str(caught.value)
+    assert not slot.deploy_keys.exists()
+
+
+def test_a_link_among_the_files_sshd_reads_is_named(slot, home):
+    link = home.with_name("authorized_keys2")
+    link.symlink_to(home)
+    with pytest.raises(AccessFileError) as caught:
+        keys_install.install(slot, run=sshd(".ssh/authorized_keys .ssh/authorized_keys2"))
+    assert f"sshd also reads {link}" in str(caught.value) and f"remove {link}" in str(caught.value)
+    assert not slot.deploy_keys.exists()
+
+
+def test_sshd_that_names_no_key_file_stops_it(slot, home):
+    def run(argv, **_kwargs):
+        return subprocess.CompletedProcess(argv, 0, "port 922\n", "")
+    with pytest.raises(AccessFileError, match="sudo sshd -T -C user=deploy,host=localhost,addr=127.0.0.1"):
+        keys_install.install(slot, run=run)
     assert not slot.deploy_keys.exists()
 
 
