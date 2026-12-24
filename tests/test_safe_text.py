@@ -265,16 +265,16 @@ def test_dump_stderr_is_cleaned_in_the_error(paths) -> None:
 def test_restore_stderr_is_cleaned_in_the_error(tmp_path) -> None:
     import os
 
-    from boxmunge.commands import restore
+    from boxmunge import restore_core
     from boxmunge.restore_safety import RestoreError
     snapshot = tmp_path / "plain"
     snapshot.write_bytes(b"data")
     done = subprocess.CompletedProcess([], 1, "", f"{ESC}[2Krestore broke{BIDI}\n")
     fd = os.open(snapshot, os.O_RDONLY)
     try:
-        with patch.object(restore, "run_in_service", return_value=done):
+        with patch.object(restore_core, "run_in_service", return_value=done):
             with pytest.raises(RestoreError) as caught:
-                restore._run_restore_command(tmp_path, "shop", "db", "restore", fd)
+                restore_core.run_restore_command(tmp_path, "shop", "db", "restore", fd)
     finally:
         os.close(fd)
     assert str(caught.value) == "restore_command failed: restore broke"

@@ -25,8 +25,6 @@ from boxmunge.shell import ALLOWED_COMMANDS, OPERATOR_ONLY_COMMANDS, run_command
 from boxmunge.release_pin import SESSION_VAR
 from tests.access_helpers import AGENT, AGENT_GRANT, AGENT_KEY, make_document, make_key, open_with_key, put_access
 
-# Named by the presets, added by later 0.14.1 parcels.
-NEW_FORMS = {"rehearse"}
 # Commands no SSH session runs, the owner's included. FORMS has no row for them,
 # so a project key is refused by its default.
 ROOT_ONLY = {"auto-update", "bundle", "container-update", "hold", "install-txn", "project-forget", "retention",
@@ -90,7 +88,7 @@ def test_every_command_of_the_deploy_shell_is_classified():
 
 @pytest.mark.guard
 def test_the_presets_and_the_forms_agree():
-    named = set().union(*(entry.commands for entry in CLASSES.values())) - {UPLOAD} - NEW_FORMS
+    named = set().union(*(entry.commands for entry in CLASSES.values())) - {UPLOAD}
     assert named == {form for form, scope in FORMS.items() if scope.kind != OWNERS}
     for form, scope in FORMS.items():
         assert (scope.kind == SESSION) == (form in CLASSES["session"].commands), form
@@ -285,23 +283,21 @@ def test_a_verb_after_an_option_is_not_read_as_a_project(line, box, ran, capsys)
     assert "directly after" in refusal(capsys, command, *args) and ran == []
 
 
-def test_an_owners_verb_comes_before_a_project_of_that_name(monkeypatch):
+def test_a_key_rehearses_its_own_project_and_the_weekly_run_is_the_owners():
     """`rehearse schedule off shop` is the owner's, for a key that holds shop
     and a project called schedule."""
-    flags = {**FLAGS, "rehearse": command_scope.FormFlags(frozenset({"--snapshot"}), frozenset({"--scheduled"}))}
-    monkeypatch.setattr("boxmunge.access.presets.FLAGS", flags)
-    monkeypatch.setattr(command_scope, "FLAGS", flags)
-    monkeypatch.setattr(command_scope, "FORMS", {**FORMS, "rehearse": command_scope._project("--snapshot"),
-                                                 "rehearse schedule": command_scope.FormScope(OWNERS)})
-    monkeypatch.setattr(command_scope, "VERBS", command_scope._verbs())
     grant = SimpleNamespace(preset="maintain")
     session = SimpleNamespace(is_owner=False, grants=(grant,), projects={"shop": 1, "schedule": 2},
                               grant_for=lambda name: grant)
-    assert command_scope.check(session, "rehearse", ["shop", "--snapshot", "x"]).project == "shop"
-    for args in (["schedule"], ["schedule", "off", "shop"], ["schedule", "on"], ["shop", "--scheduled"],
-                 ["--snapshot", "", "schedule", "off", "shop"]):
+    for args in (["shop"], ["shop", "--snapshot", "x"], ["--snapshot=x", "shop"]):
+        assert command_scope.check(session, "rehearse", args).project == "shop"
+    for args in (["schedule"], ["schedule", "on"], ["schedule", "off"], ["schedule", "on", "shop"],
+                 ["schedule", "off", "shop"], ["--snapshot", "", "schedule", "off", "shop"],
+                 ["--scheduled"], ["shop", "--scheduled"], ["blog"], ["--snapshot", "shop", "blog"]):
         with pytest.raises(ScopeRefused):
             command_scope.check(session, "rehearse", args)
+    with pytest.raises(ScopeRefused, match="does not cover"):
+        command_scope.check(_agent("observe"), "rehearse", ["shop"])
 
 
 def test_the_owner_never_reaches_the_table(box, ran, monkeypatch, tmp_path):
@@ -476,6 +472,28 @@ def test_project_list_and_status_name_the_keys_projects_only(box, capsys):
     run_command("status", ["--json"])
     out = capsys.readouterr()
     assert "shop" in out.out and "blog" not in out.out + out.err
+
+
+def test_status_shows_the_rehearsals_of_the_keys_projects_only(box, capsys):
+    """Key 2 holds shop; blog, whose backup failed its rehearsal, is another's."""
+    from boxmunge.backup_evidence import record_snapshot, record_synced
+    from boxmunge.recovery import FAILED, PASSED, evidence
+    from tests.backup_alert_helpers import CONFIG, REMOTE, snapshot_name
+    box.config_file.write_text(CONFIG + REMOTE)
+    for project, outcome, reason in (("shop", PASSED, "fine"), ("blog", FAILED, "no orders table")):
+        (box.project_dir(project)).mkdir(parents=True, exist_ok=True)
+        (box.project_manifest(project)).write_text(f"project: {project}\n")
+        name, at = snapshot_name(project, "2026-01-01T000000"), evidence.now()
+        record_snapshot(box, project, name, now=at)
+        record_synced(box, [project], at, now=at)
+        evidence.finish(box, project, {
+            "outcome": outcome, "cause": None, "reason": reason, "coverage": evidence.WITH_CHECKS,
+            "snapshot": {"name": name, "at": at.isoformat(), "newest": True}})
+    run_command("status", [])
+    out = capsys.readouterr()
+    [line] = [text for text in out.out.splitlines() if text.startswith("Recovery rehearsal:")]
+    assert "shop: restored on" in line and "WARNING" not in line
+    assert "blog" not in out.out + out.err and "no orders table" not in out.out + out.err
 
 
 def test_inbox_and_inbox_clean_touch_the_keys_bundles_only(box, capsys):

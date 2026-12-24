@@ -15,7 +15,9 @@ To rule out deadlock, a process only ever acquires them in this order
    a time. Root's alone (lock_file.open_root_lock), as only root runs it.
    ``state/.self-test.lock`` (``self_test_record.run_lock``) comes next: one
    self-test run at a time, root's or deploy's, held across the canary's own
-   project lock.
+   project lock. ``state/.rehearsal.lock`` (``recovery.evidence.run_lock``) is
+   its like for rehearsals, held across ``state/jobs/gate.lock`` and, for a
+   short part of the run, the project's lock. No process takes both.
 3. ``state/<project>.lock`` (``project_lock``): every mutation of one
    project's compose, Caddy, or lifecycle state: deploy, stage, promote,
    unstage, rollback, restore, backup, pause, resume, recover,

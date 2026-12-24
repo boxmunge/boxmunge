@@ -73,7 +73,8 @@ BUSY_UNITS = ("boxmunge-backup.service", "boxmunge-backup-sync.service",
               "boxmunge-autofix.service", "boxmunge-cve-scan.service",
               "boxmunge-container-update.service", "boxmunge-kev-watch.service",
               "boxmunge-jobs.service", "boxmunge-plugin-runner.service",
-              "boxmunge-self-test.service", "apt-daily-upgrade.service")
+              "boxmunge-rehearsal.service", "boxmunge-self-test.service",
+              "apt-daily-upgrade.service")
 # Results that end a night: the next tick waits for the next window.
 _FINISHED = ("patched", "nothing", "failed", "rolled_back", "held")
 HOLD_NOTE_INTERVAL = timedelta(days=7)

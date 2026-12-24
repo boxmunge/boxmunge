@@ -12,6 +12,7 @@ once queue/ is empty and no worker of its own is left:
   the path unit does not trigger on it forever.
 - It starts queued jobs oldest first, at most MAX_CONCURRENT_JOBS at once
   and never two for one project (jobs with no project share one lane).
+  Rehearsals run beside these, one at a time.
 - A worker that exits EX_TEMPFAIL saw an upgrade hold the jobs gate and left
   its job queued for the new code. The runner then starts nothing more,
   waits for its other workers and exits 0, so boxmunge-jobs.path starts the
@@ -38,7 +39,7 @@ import time
 import traceback
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Iterable, Protocol
 
 from boxmunge.fs_tree import rename_nofollow
 from boxmunge.api.job_failure import (
@@ -62,6 +63,9 @@ from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 
 MAX_CONCURRENT_JOBS = 4
+# Rehearsals run beside everything else: one at a time on the box, and never
+# in the way of their project's next deploy, or in one of the places above.
+REHEARSALS = "(rehearsals)"   # not a project's name
 RUNNER_POLL_SECONDS = 2
 _RECORD_NAME = re.compile(rf"({JOB_ID_PATTERN})\.json")
 
@@ -122,6 +126,16 @@ def recover_queue(paths: BoxPaths, alive: Callable[[WorkerIdentity], bool]) -> S
     return scan
 
 
+def lane(record: dict[str, Any]) -> str | None:
+    """What the job runs one at a time with: its project's other jobs, or,
+    for a rehearsal, the other rehearsals."""
+    return REHEARSALS if record["action"] == "project.rehearse" else record["project"]
+
+
+def _places(records: Iterable[dict[str, Any]]) -> int:
+    return sum(lane(r) != REHEARSALS for r in records)
+
+
 def run_runner(paths: BoxPaths, *, spawn: Callable[[str], Child] = _spawn_worker,
                alive: Callable[[WorkerIdentity], bool] = is_alive) -> int:
     """Run the queue dry, then return 0. On an unexpected error it starts
@@ -135,7 +149,7 @@ class _Runner:
         self._paths = paths
         self._spawn = spawn
         self._alive = alive
-        self._children: dict[str, str | None] = {}  # job id -> its project (lane)
+        self._children: dict[str, dict[str, Any]] = {}  # job id -> its record
         self._exits: queue_mod.Queue[tuple[str, int]] = queue_mod.Queue()
         self._tempfailed = False
 
@@ -183,16 +197,16 @@ class _Runner:
                 return 0  # nothing runs, so every queued job that may start has
 
     def _start(self, scan: Scan) -> None:
-        busy = set(self._children.values()) | {r["project"] for r in scan.running}
+        busy = {lane(r) for r in (*self._children.values(), *scan.running)}
         for record in scan.queued:
-            if len(self._children) >= MAX_CONCURRENT_JOBS:
-                return
-            job_id, lane = record["id"], record["project"]
-            if job_id in self._children or lane in busy:
+            job_id, wanted = record["id"], lane(record)
+            if job_id in self._children or wanted in busy:
+                continue
+            if wanted != REHEARSALS and _places(self._children.values()) >= MAX_CONCURRENT_JOBS:
                 continue
             child = self._spawn(job_id)
-            self._children[job_id] = lane
-            busy.add(lane)
+            self._children[job_id] = record
+            busy.add(wanted)
             threading.Thread(target=lambda j=job_id, c=child: self._exits.put((j, c.wait())),
                              name=f"wait-{job_id}", daemon=True).start()
 
@@ -202,7 +216,7 @@ class _Runner:
             job_id, code = self._exits.get(timeout=timeout)
         except queue_mod.Empty:
             return
-        project = self._children.pop(job_id)
+        project = self._children.pop(job_id)["project"]
         if code == EX_TEMPFAIL:
             self._tempfailed = True
             return

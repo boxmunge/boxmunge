@@ -42,7 +42,7 @@ REFUSED_OPERATIONS = frozenset({
     'access.approve', 'access.request', 'access.requests', 'access.whoami',
     'domain.lookup', 'domains.list', 'inbox.list', 'job.events', 'oplog.query', 'platform.info',
     'project.abandon_install', 'project.certs_retry', 'project.promote',
-    'project.recover', 'project.rescan', 'project.stage', 'project.tls_log', 'project.unstage',
+    'project.recover', 'project.rehearse', 'project.rescan', 'project.stage', 'project.tls_log', 'project.unstage',
     'projects.list',
     'supply_chain.accept_drift',
     'supply_chain.skip_cooldown',

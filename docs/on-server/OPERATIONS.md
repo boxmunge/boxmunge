@@ -2259,6 +2259,111 @@ region = eu-west-1
 
 Then set `backup_remote: offsite:<bucket>/<this box's path>` in `boxmunge.yml`, with `backup_remote_max_age` (for example `35d`) or `backup_remote_lifecycle: external`, and run `backup-sync` to check it. The directory is mounted read-only into the `boxmunge-system` container, so edits take effect on the next sync without a restart. Backends that rewrite their config to refresh OAuth tokens cannot save the refreshed token there; prefer static-key backends (S3, B2 and similar).
 
+### Recovery rehearsal
+
+`rehearse <project>` restores the project's off-site backup into a separate copy of the project,
+runs the app's own checks on it, records the result and removes the copy. The running project is
+only read. Once `backup_remote` is set this also happens by itself: every Thursday (13:30, up to an
+hour later) `boxmunge-rehearsal.timer` takes one project, the one that has waited longest.
+`rehearse schedule off` stops the weekly run, `rehearse schedule on` starts it again, and
+`rehearse schedule` shows which project is next.
+
+`rehearse schedule off <project>` leaves one project out of the weekly run, and `on <project>`
+takes it back in. Use it for a project no rehearsal can pass, because of a file it cannot copy, say, or a
+smoke test that needs another service. The other projects keep their turns. `health` and `status` say
+that it is off, with its last result, and give no warning about it. `rehearse <project>` still works. The
+switch goes when the project is deleted; a new project of the same name starts with it on.
+
+A rehearsal
+
+1. takes the newest snapshot the remote holds (`--snapshot <name>` asks for another), reads it from
+   the remote, never from the box's own `backups/`, and writes nothing there;
+2. checks its signature, decrypts it and reads it to the end;
+3. writes a Compose project of its own, `<project>-rehearsal`: new internal networks and new
+   volumes, no ports, no fixed container names, no proxy, no way out of the box. Files the services
+   read are copied, with their owner and mode; a directory a service writes starts empty. Each
+   service runs the image ID production's tag names at that moment, nothing is pulled or built, and
+   the IDs are in the record. What Docker Compose makes of it is
+   compared with production and staging before anything starts;
+4. starts the backup service on empty data, runs the manifest's `restore_command`, then starts the
+   services that have a smoke test, and those they depend on, afresh on the restored data;
+5. runs each smoke test, and looks at each container's state and healthcheck.
+
+| Result | Meaning | Exit code |
+|---|---|---|
+| passed | the snapshot restored and every check passed. Without a smoke test the result says that only the restore was shown | 0 |
+| failed | the snapshot could not be opened, the restore command failed, or a check failed on the restored data; the check is named | 1 |
+| missing | the remote holds no backup, or not the newest one this box copied there | 1 |
+| deferred | too little free disk or memory; nothing was started | 75 |
+| skipped | an upgrade is running or in its trial period, a user-namespace migration is open, or nothing has been copied off-site yet | 75 |
+| could not run | nothing was shown either way: the remote could not be reached or the newest snapshot is still being copied to it, an image is gone from the box, Docker has no free address range for the copy, the copy could not be made separate, free disk fell below 2 GB during the run, 30 minutes passed, or the run was interrupted | 75 |
+
+A `--snapshot` name the remote does not hold is refused, with exit code 2: nothing is run or
+recorded, and `health` gives no warning about it.
+
+A newest snapshot without its signature on the remote counts as still being copied while
+`backup-sync` runs, and until the snapshot is 6 hours old. After that it is a failure. An older
+snapshot is never used in its place.
+
+If Docker has no free address range, remove networks nothing uses (`docker network ls`), or give it
+more with `default-address-pools` in `/etc/docker/daemon.json`.
+
+Only a run of the newest backup off-site counts for `health`: its pass moves the date of the last
+pass, and its failure, or a missing backup, stands until the newest passes. What an older one does
+(`--snapshot <name>`) says nothing about the newest, so a run of it only gives its own result.
+
+Each result also lists what it did not show: the copy has no way out, so nothing the app does with
+other services was tried; data the backup does not hold started empty; the version
+running now was used, even for a backup from before the last deploy; signing in through the box's
+identity service was not tried. A smoke test that needs another service, on the internet or in
+another project, therefore fails in a rehearsal; `rehearse schedule off <project>` keeps such a
+project out of the weekly run.
+
+A project is refused, by the name of the setting, when a separate copy cannot have what it uses:
+host namespaces, devices, `privileged`, a mount from outside the project's directory, a single
+file that a service writes, `network_mode: host`, or more than 256 MB of files to copy. That is
+"could not run", not a failure of the backup.
+
+So is a file or directory a service reads that belongs to another user and is private to that user
+or its group (mode 0600 or 0640, say): `deploy`, which runs the rehearsal, cannot read it or cannot
+give the copy the same owner. The result names the file. Every rehearsal of that project ends this
+way until it changes, and `health` warns from the second. Files a bundle ships are not affected, as
+each deploy installs them as `deploy`'s; it takes one put on the box by hand, or written earlier by
+a container. Either
+
+- for a password, a key, or any file that holds one, set the value with `secrets set` and let the
+  app read it from its environment. An app that insists on a private file of its own can make one
+  from that value when it starts; or
+- only for a file with nothing secret in it, ship it in the bundle, readable by everyone, and mount
+  it from there read-only.
+
+If the file must stay as it is, `rehearse schedule off <project>` leaves the project out of the
+weekly run.
+
+A rehearsal runs one at a time, and makes way for an upgrade within seconds. Its own process has low
+CPU and disk priority; its containers have a low share of the CPU, but write to disk like any other.
+It starts only with free disk of three times the snapshot plus 3 GB, and is stopped as soon as the
+disk of `/opt/boxmunge` or Docker's data has less than 2 GB free. It
+holds the project's lock only while it copies settings, not while it restores. Everything it makes
+carries a label of its own, and only what has that label and belongs to `<project>-rehearsal` is
+removed. What a power cut or a kill
+leaves is removed by the next health check or rehearsal.
+
+`health` reports it under `recovery-rehearsal`, and `status` in one line; a project key's `status`
+covers its own projects only. It is a warning at most: when a project's newest backup failed its last
+rehearsal or was missing, when two rehearsals in a row showed nothing, when none has passed for 21
+days (a week more for each further project) while the weekly run is on, or when a record is damaged.
+A weekly run that fails also sends one alert for as long as it keeps failing,
+and one when it passes again. The alert says whether the backup could not be restored, or was
+restored and the app's checks then failed in the copy. What the app prints is kept and sent without
+the values of the project's environment and secrets: those of six characters or more, and those of
+three to five, as whole words, when the variable's name contains `PASS`, `SECRET`, `TOKEN` or `KEY`,
+or the value comes from a Compose secret or is the password in a URL.
+
+The records are in `state/recovery/<project>.json`. If one is damaged, `health` names the file, and
+that project is not rehearsed until you remove it; the next rehearsal writes it again. The other
+projects keep their turns.
+
 ### Restoring
 
 Restore from the most recent backup (it names the snapshot, who signed it and when it was taken,
@@ -3473,9 +3578,10 @@ without a new error clears it.
 | `swap` | no swap is on (warning; skipped with `swap: {managed: false}`) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
 | `build-userns` | the kernel refuses unprivileged user namespaces, which each project's rootless build worker needs, so every build would fail (warning; Debian 13 allows them by default) | set the named value back in `/etc/sysctl.d/` and run `sudo sysctl --system` |
 | `build-account` | the system account `boxmunge-build`, which every project's build worker runs as, is missing or unusable, so every build would fail; or, on a box that does not remap, another account's subordinate ids or id fall in the account's reserved block of build-step ids (warning) | do what the detail says; for a missing account, run the release's `install.sh` again (every upgrade does) |
+| `recovery-rehearsal` | a project's newest off-site backup did not pass its last rehearsal or is missing from the remote, a rehearsal record is damaged, two rehearsals in a row showed nothing, none has passed for weeks while the weekly run is on, or a copy is not cleared up yet (warning) | see [Recovery rehearsal](#recovery-rehearsal); `rehearse <project>` tries again, `rehearse schedule off <project>` leaves a project out |
 | `auto-updates` | OS security updates are not being fetched or installed | see [OS security updates](#os-security-updates) |
 | `docker-patching` | Docker is held for manual patching (`host_patching.docker: manual`) and an update is pending; the last window run failed or was rolled back; or an update has been pending for more than 2 nights (the window kept being deferred). The detail also names a newer Engine major when one is available | see [Docker patching](#docker-patching) |
-| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch, log-retention, userns-commit) is inactive (warning); or `boxmunge-userns-commit.service` failed (error) | for an inactive timer, the supervisor user runs `systemctl enable --now <timer>`; for a failed commit, inspect `journalctl -u boxmunge-userns-commit.service`, fix the cause, then retry the service |
+| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch, log-retention, userns-commit, rehearsal, self-test) is inactive (warning); or `boxmunge-userns-commit.service` failed (error) | for an inactive timer, the supervisor user runs `systemctl enable --now <timer>`; for a failed commit, inspect `journalctl -u boxmunge-userns-commit.service`, fix the cause, then retry the service |
 
 Because an error during probation that was not there before the upgrade rolls it back, only three
 things report an error. One is a
@@ -4554,6 +4660,9 @@ user-namespace migration, and whenever you ask:
 ```
 self-test
 ```
+
+That shows the pipeline works. To show that a project's own off-site backup restores, use
+`rehearse <project>` (see [Recovery rehearsal](#recovery-rehearsal)).
 
 A platform upgrade (`upgrade`, or auto-update) does not run it: to check a new release at once, run
 it yourself. You can do that during probation, and it does not end it. Only `boxmunge upgrade`

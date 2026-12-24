@@ -71,7 +71,7 @@ SCOPES = {
         "project.get", "project.health", "project.logs", "project.tls_log", "project.stage",
         "project.unstage", "project.promote", "project.deploy", "project.rollback",
         "project.pause", "project.resume", "project.backup", "project.restore",
-        "project.certs_retry", "project.rescan", "project.recover", "project.abandon_install",
+        "project.certs_retry", "project.rescan", "project.rehearse", "project.recover", "project.abandon_install",
         "backups.list", "security.project", "supply_chain.project", "supply_chain.approve",
         "supply_chain.pin", "supply_chain.unpin", "supply_chain.untrust", "supply_chain.trust",
         "supply_chain.skip_cooldown", "supply_chain.accept_drift", "identity.status",
@@ -112,7 +112,7 @@ def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
         PHASE_A_ACTIONS | THEME_READS | WALL_ACTIONS | WALL_READS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS
         | GOVERN_JOBS | GOVERN_HOST | GOVERN_IDENTITY | SETTINGS_WRITES | SETTINGS_READS | SETTINGS_SESSION
-        | ACCESS_ACTIONS | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set"})
+        | ACCESS_ACTIONS | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set", "project.rehearse"})
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
     assert {a.name for a in observe} == (PHASE_A_ACTIONS | THEME_READS | WALL_READS | SETTINGS_READS
                                          | ACCESS_READS | {"app.catalog", "app.data"})
@@ -128,7 +128,8 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
     assert {a.name for a in operate} == (RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | WALL_ACTIONS
                                          | SETTINGS_WRITES | SETTINGS_SESSION
-                                         | {"app.action", "sessions.end", "appearance.set", "access.request"})
+                                         | {"app.action", "sessions.end", "appearance.set", "access.request",
+                                            "project.rehearse"})
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
     assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST | GOVERN_IDENTITY | {"access.approve"}
     for action in operate + govern:
@@ -162,6 +163,11 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
             # Root mutates its private session store under that store's lock.
             # A pinned random session id has no project and cannot be rebound.
             assert action.job and action.locks == () and action.risk is not None
+            continue
+        if action.name == "project.rehearse":
+            # Reads the live project only: the run takes the project lock itself,
+            # while it copies, so a deploy never waits half an hour for it.
+            assert (action.job, action.locks, action.resolve) == (True, (), None)
             continue
         if action.name in GOVERN_IDENTITY:
             # Inline calls to the root identity helper over SSH; the project lock only

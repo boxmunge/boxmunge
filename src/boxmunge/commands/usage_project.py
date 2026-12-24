@@ -354,6 +354,28 @@ Usage: boxmunge test-restore <project> [snapshot] [--allow-unsigned] [--trust-ke
 Check a snapshot (if none is given, as restore picks it) as restore does,
 and that it decrypts. Restores nothing. Exit 3 when it is refused; the
 flags are restore's, for this run only.""",
+    "rehearse": """\
+Usage: boxmunge rehearse <project> [--snapshot <name>]
+       boxmunge rehearse schedule [on|off [<project>]]
+       boxmunge rehearse --scheduled
+
+Fetch the project's newest off-site backup (or the one named), restore it
+into a separate copy of the project and run the project's smoke tests and
+container health checks there. The copy has its own empty volumes and
+networks with no way out, publishes nothing, and is removed afterwards. The
+live project is only read. Each check is listed, with what the run did not
+show; an app without a smoke test is only shown to restore. Takes up to 30
+minutes; one runs at a time.
+
+Exit 0: passed. 1: the backup did not restore or check out, or is missing
+off-site. 75: nothing was shown either way (short of disk or memory, an
+upgrade, or the run could not be made).
+
+One project is rehearsed each week when an off-site backup is set up.
+'schedule' shows whether that is on and whose turn is next; 'schedule off'
+turns it off, and 'schedule off <project>' for that project alone: its turn
+is skipped and health gives no warning about it, but says it is off. It can
+still be rehearsed by hand. --scheduled is for the timer.""",
     "caddy-status": """\
 Usage: boxmunge caddy-status [--json]
 

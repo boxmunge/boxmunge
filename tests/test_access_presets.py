@@ -12,10 +12,6 @@ import pytest
 import boxmunge.commands
 from boxmunge.access.presets import ACTION_SCOPES, CLASSES, FLAGS, HELP_FLAGS, PRESETS, UPLOAD, FormFlags
 
-# Named by the contract, added by later 0.14.1 parcels.
-NEW_COMMANDS = {"access", "rehearse"}
-NEW_ACTIONS = {"project.rehearse"}
-
 
 @pytest.mark.guard
 def test_the_presets_name_only_real_commands_and_actions():
@@ -23,9 +19,9 @@ def test_the_presets_name_only_real_commands_and_actions():
     from boxmunge.shell import ALLOWED_COMMANDS
 
     forms = set().union(*(entry.commands for entry in CLASSES.values())) - {UPLOAD}
-    assert {form.split()[0] for form in forms} <= ALLOWED_COMMANDS | NEW_COMMANDS
+    assert {form.split()[0] for form in forms} <= ALLOWED_COMMANDS
     actions = set().union(*(entry.actions for entry in CLASSES.values()))
-    assert actions - NEW_ACTIONS <= {action.name for action in build_registry().actions()}
+    assert actions <= {action.name for action in build_registry().actions()}
 
 
 def test_what_the_two_presets_allow():
@@ -51,7 +47,6 @@ def test_what_the_two_presets_allow():
 # --- flags ------------------------------------------------------------------
 
 FORMS = sorted(set().union(*(entry.commands for entry in CLASSES.values())) - {UPLOAD})
-BUILT = [form for form in FORMS if form.split()[0] not in NEW_COMMANDS]
 # Forms that read their own arguments, or take none: the usage alone says which flags they have.
 OWN_PARSER = {"help", "agent-help", "version", "mcp-serve", "validate", "security", "secrets list", "secrets get",
               "secrets set", "secrets unset"}
@@ -61,7 +56,7 @@ BEFORE_PARSER = {"logs": {"--host", "--boxmunge"}, "security scan": {"--apply-he
 NO_PARAMETER = {
     "prod-deploy": {"--abandon"}, "rollback": {"--leave-realm"}, "logs": {"--host", "--boxmunge"},
     "security scan": {"--apply-held"}, "supply-chain untrust": {"--host"}, "data chown": {"--no-snapshot"},
-    "test-restore": {"--allow-unsigned", "--trust-key"},
+    "test-restore": {"--allow-unsigned", "--trust-key"}, "rehearse": {"--scheduled"},
     **{f"secrets {verb}": {"--host"} for verb in ("list", "get", "set", "unset")}}
 
 
@@ -115,7 +110,7 @@ def parser_flags(monkeypatch):
 
 
 @pytest.mark.guard
-@pytest.mark.parametrize("form", BUILT)
+@pytest.mark.parametrize("form", FORMS)
 def test_every_flag_of_an_allowed_command_is_classified(form, parser_flags):
     usage = _usage_flags(form)
     assert usage == _classified(form), f"{form}: name each flag in access/presets.py FLAGS"

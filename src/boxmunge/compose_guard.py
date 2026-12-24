@@ -559,3 +559,17 @@ def compose_up_canary(paths: BoxPaths, project_name: str, *, compose_files: list
     compose_up(paths.project_dir(project_name), compose_files=compose_files, build=False,
                project_name=project_name, force_recreate=force_recreate, services=services,
                pinned=True)
+
+
+def compose_up_rehearsal(run_dir: Path, project_name: str, *, compose_file: str,
+                         start: bool = True, force_recreate: bool = False,
+                         services: list[str] | None = None) -> None:
+    """`docker compose up` for a rehearsal's own copy, without the project checks.
+
+    The file is boxmunge's, written from the model production runs with and
+    proven to share nothing with it (recovery.isolate.prove) before the first
+    call. Only a rehearsal uses this. It neither pulls nor builds: it runs
+    the images production runs.
+    """
+    compose_up(run_dir, compose_files=[compose_file], build=False, project_name=project_name,
+               start=start, force_recreate=force_recreate, services=services, pinned=True)

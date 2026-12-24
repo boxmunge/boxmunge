@@ -22,6 +22,7 @@ from boxmunge.offsite_deleted import forget_deleted
 from boxmunge.fileutil import registry_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.paths import SELF_TEST_PROJECT, InvalidProjectName, validate_project_name, validate_storage_project_name
+from boxmunge.recovery import switch
 from boxmunge.project_inventory import known_deployed, project_dirs
 from boxmunge.state import StateError
 from boxmunge.cmd_hint import cmd_hint
@@ -352,6 +353,11 @@ def register_project_locked(name: str, paths: BoxPaths, *, plugin: bool = False,
     except OSError as e:
         raise ValueError(f"the record that '{name}' was deleted (for off-site expiry) "
                          f"cannot be removed: {e}") from e
+    try:   # nor does it start with that one's rehearsals, or their switch
+        switch.forget(paths, name)
+    except OSError as e:
+        raise ValueError(f"the rehearsal records of an earlier '{name}' cannot be "
+                         f"removed: {e}") from e
     _save(_registry_path(paths), {*read.names, name}, read.unparsed)
 
 
@@ -365,6 +371,7 @@ def remove_project(name: str, paths: BoxPaths) -> None:
         read = read_registry(paths)
         if name not in read.names:
             raise ValueError(f"Project '{name}' is not registered on this server.")
+        switch.forget(paths, name)
         _save(_registry_path(paths), set(read.names - {name}), read.unparsed)
 
 

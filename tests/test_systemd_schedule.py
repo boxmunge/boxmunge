@@ -8,6 +8,8 @@ import configparser
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
+
 UNITS = Path(__file__).resolve().parent.parent / "systemd"
 
 
@@ -182,5 +184,17 @@ def test_weekly_self_test_ends_before_the_next_auto_update() -> None:
     assert latest < timedelta(hours=16)
 
 
-def test_a_missed_self_test_is_not_replayed_at_boot() -> None:
-    assert "Persistent" not in _unit("boxmunge-self-test.timer")["Timer"]
+def test_the_weekly_rehearsal_has_a_day_and_an_afternoon_to_itself() -> None:
+    """Not the self-test's day, clear of the night's jobs, and over before the
+    next auto-update."""
+    timer = _unit("boxmunge-rehearsal.timer")["Timer"]
+    assert timer["OnCalendar"] == "Thu *-*-* 13:30:00"
+    service = _unit("boxmunge-rehearsal.service")["Service"]
+    latest = (timedelta(hours=13, minutes=30) + _span(timer["RandomizedDelaySec"])
+              + _span(service["TimeoutStartSec"]) + _span(service["TimeoutStopSec"]))
+    assert latest < timedelta(hours=16)
+
+
+@pytest.mark.parametrize("name", ["self-test", "rehearsal"])
+def test_a_missed_weekly_run_is_not_replayed_at_boot(name) -> None:
+    assert "Persistent" not in _unit(f"boxmunge-{name}.timer")["Timer"]
