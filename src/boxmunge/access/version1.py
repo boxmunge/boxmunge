@@ -26,6 +26,8 @@ from boxmunge.plugin_access import BoxConsent, ConsentEntry
 from boxmunge.plugin_root_flags import RootFlags
 
 CONSENT_FILE, FLAGS_FILE = V1_FILES
+# After 00-boxmunge.conf, which must stay first. The rule refuses deploy from everywhere else.
+SSHD_ADDRESS_FILE = "/etc/ssh/sshd_config.d/10-deploy-address.conf"
 
 
 # --- plugin access ----------------------------------------------------------
@@ -141,8 +143,12 @@ def read_keys(file: Path) -> tuple[list[KeyLine], list[str]]:
             continue
         where = f"{file} line {number}"
         if not KEY_TYPE_RE.fullmatch(words[0]):
-            raise AccessFileError(f"{where} has key options, which an enrolled key cannot have. Remove the options, "
-                                  "or the line, then try again.")
+            raise AccessFileError(
+                f"{where} has key options, which an enrolled key cannot have. If from=\"...\" is one of them, sshd can "
+                f"keep that limit, for every key of deploy together. Put these two lines, with your addresses, in "
+                f"{SSHD_ADDRESS_FILE}: `Match User deploy Address *,!203.0.113.0/24` and `DenyUsers deploy`. Check "
+                "them with `sudo sshd -t`, then run `sudo systemctl reload ssh`. Then remove the options, or the line, "
+                "and try again.")
         try:
             key = parse_public_key(words[0], words[1] if len(words) > 1 else None, where)
         except ValueError as exc:

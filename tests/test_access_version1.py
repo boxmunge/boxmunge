@@ -147,6 +147,15 @@ def test_a_line_that_would_stop_working_is_refused_with_its_number(keys_file, li
         version1.read_keys(keys_file)
 
 
+def test_a_line_limited_to_an_address_says_how_sshd_can_keep_the_limit(keys_file):
+    keys_file.write_text(f'from="203.0.113.0/24" {make_key(1).line}\n')
+    with pytest.raises(ValueError) as refused:
+        version1.read_keys(keys_file)
+    for part in ("Match User deploy Address *,!203.0.113.0/24", "DenyUsers deploy", version1.SSHD_ADDRESS_FILE,
+                 "every key of deploy", "sudo sshd -t"):
+        assert part in str(refused.value)
+
+
 def test_a_line_that_is_no_key_and_a_missing_file_are_said(keys_file):
     keys_file.write_text(f"hello there\n{make_key(1).line}\n")
     lines, notices = version1.read_keys(keys_file)
