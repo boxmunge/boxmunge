@@ -25,6 +25,10 @@ project's service, so:
   read (production never depends on one), so names beginning
   `<project>-staging-` are reserved to staging copies instead.
 
+These messages name the other project and its services to the box's owner. A
+project key may not learn of them, so what it runs says ANOTHER instead; its
+own names, and what is refused, are the same.
+
 A service's own name is shared by every compose project that routes a
 service of that name (`web`, `api`), staging and production of one project
 included. Docker (Engine 28 and newer) answers a routed container's lookup
@@ -48,7 +52,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from boxmunge.capabilities import normalise_cap
 from boxmunge.identity.caddy_gate import front_name_problem
-from boxmunge.log import log_warning
+from boxmunge.log import log_file_only, log_warning
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import InvalidProjectName, validate_project_name
 from boxmunge.project_inventory import project_dir_names
@@ -63,6 +67,7 @@ PROXY_NETWORK = "boxmunge-proxy"
 # network, is passed over for the route).
 PROXY_GW_PRIORITY = -1
 STAGING_SUFFIX = "-staging"
+ANOTHER = "another project on this box"
 _WHY = ("Compose gives each routed service its own name and its containers' names "
         "on that network")
 
@@ -113,12 +118,17 @@ class NameCheck(NamedTuple):
     warnings: list[str]
 
 
-def name_problems(mine: Holder, others: list[Holder]) -> NameCheck:
+def name_problems(mine: Holder, others: list[Holder], *, for_key: bool = False) -> NameCheck:
     """Compare the names `mine` holds on boxmunge-proxy with `others`'. The
     claimant is refused: the side whose service or container name is the
     other's alias, or, for equal aliases (two projects whose names overlap),
-    the one checked second. The alias's owner is only warned."""
+    the one checked second. The alias's owner is only warned. `for_key`: for a
+    project key, which is not told who holds the other name."""
     check = NameCheck([], [])
+
+    def hidden(other: Holder) -> bool:
+        return for_key and other.project != mine.project
+
     for svc in mine.services:
         alias = mine.alias(svc)
         own = mine.holder_of(alias, besides=svc)
@@ -132,10 +142,17 @@ def name_problems(mine: Holder, others: list[Holder]) -> NameCheck:
             if held is not None and other.alias(held) == alias:
                 check.refused.append(
                     f"routed service {svc} would be reached as {alias} on {PROXY_NETWORK}, "
+                    f"which is already the alias of a service of {ANOTHER}. "
+                    f"Rename the service." if hidden(other) else
+                    f"routed service {svc} would be reached as {alias} on {PROXY_NETWORK}, "
                     f"which is already {other.label}'s alias for its service {held}. "
                     f"Rename the service.")
             elif held is not None:
                 check.warnings.append(
+                    f"routed service {svc} is reached as {alias} on {PROXY_NETWORK}, a name "
+                    f"a routed service of {ANOTHER} also holds there ({_WHY}). Names "
+                    f"on the shared proxy network must be unique to one project: ask the "
+                    f"box's owner to have that service renamed." if hidden(other) else
                     f"routed service {svc} is reached as {alias} on {PROXY_NETWORK}, a name "
                     f"{other.label}'s routed service {held} also holds there ({_WHY}). Names "
                     f"on the shared proxy network must be unique to one project: have that "
@@ -146,19 +163,25 @@ def name_problems(mine: Holder, others: list[Holder]) -> NameCheck:
             held = mine.holder_of(alias)
             if held is not None and mine.alias(held) != alias:
                 check.refused.append(
+                    f"routed service {held} would hold a name on {PROXY_NETWORK} ({_WHY}) "
+                    f"by which a service of {ANOTHER} is reached. Rename the service."
+                    if hidden(other) else
                     f"routed service {held} would hold the name {alias} on {PROXY_NETWORK} "
                     f"({_WHY}), which is how {other.label}'s service {other_svc} is "
                     f"reached. Rename the service.")
         # A project's staging copy routes the services its production does.
         shared = sorted(set(mine.services) & set(other.services))
         if shared and other.project != mine.project:
+            whose = f"those of {ANOTHER}" if for_key else f"{other.label}'s"
             check.warnings.append(
                 f"routed service(s) {', '.join(shared)} share their names with "
-                f"{other.label}'s on {PROXY_NETWORK}. A routed service's bare-name "
+                f"{whose} on {PROXY_NETWORK}. A routed service's bare-name "
                 f"lookup is answered by its own project's networks first, but any name "
                 f"they do not carry (a sibling not running, say) resolves to the other's. "
                 f"Call siblings as "
                 f"<service>.{mine.prefix}_default.")
+    if for_key:   # several projects' messages may now read the same
+        return NameCheck(*(list(dict.fromkeys(found)) for found in check))
     return check
 
 
@@ -166,10 +189,11 @@ def name_problems(mine: Holder, others: list[Holder]) -> NameCheck:
 _REPORTED: set[Path] = set()
 
 
-def _load(paths: BoxPaths, path: Path) -> dict[str, Any] | None:
+def _load(paths: BoxPaths, path: Path, *, hidden: bool) -> dict[str, Any] | None:
     """The manifest at `path`; None when nothing is there, or when it cannot
     be read: that project's names are then not compared (logged and printed
-    once per process), and no other project is refused for it."""
+    once per process), and no other project is refused for it. `hidden`: the
+    path and the reason, which quotes the file, go to the box's log alone."""
     try:
         return load_manifest(path)
     except ManifestError as e:
@@ -177,8 +201,15 @@ def _load(paths: BoxPaths, path: Path) -> dict[str, Any] | None:
             _REPORTED.add(path)
             warning = (f"the names {path}'s routed services hold on {PROXY_NETWORK} are "
                        f"not compared: {e}")
-            print(f"  WARN: {warning}", file=sys.stderr)
-            log_warning("proxy-names", warning, paths)
+            if hidden:
+                print(f"  WARN: the names that {ANOTHER} holds on {PROXY_NETWORK} are not "
+                      f"compared: its manifest cannot be read. Ask the box's owner to look "
+                      f"at the box's log.", file=sys.stderr)
+                with log_file_only(paths):
+                    log_warning("proxy-names", warning, paths)
+            else:
+                print(f"  WARN: {warning}", file=sys.stderr)
+                log_warning("proxy-names", warning, paths)
         return None
 
 
@@ -193,7 +224,8 @@ def _deployed(paths: BoxPaths) -> list[str]:
     return names
 
 
-def box_holders(paths: BoxPaths, project: str, *, staging: bool) -> list[Holder]:
+def box_holders(paths: BoxPaths, project: str, *, staging: bool,
+                for_key: bool = False) -> list[Holder]:
     """Production of every deployed project that routes services, as its
     manifest stands, except `project`'s own when that is the one checked.
     No staged release is read: a staged manifest is the slot's alone, and
@@ -202,13 +234,15 @@ def box_holders(paths: BoxPaths, project: str, *, staging: bool) -> list[Holder]
     holders = []
     for name in _deployed(paths):
         if name != project or staging:
-            manifest = _load(paths, paths.project_manifest(name))
+            manifest = _load(paths, paths.project_manifest(name),
+                             hidden=for_key and name != project)
             if manifest is not None:
                 holders.append(holder(name, manifest, staging=False))
     return [h for h in holders if h.services]
 
 
-def staging_namespace_problems(mine: Holder, projects: Iterable[str]) -> list[str]:
+def staging_namespace_problems(mine: Holder, projects: Iterable[str], *,
+                               for_key: bool = False) -> list[str]:
     """Names `<project>-staging-...` are each project's staging copy's
     aliases. No routed service's own name may begin so, nor a production
     alias (a service named `staging-...`), whatever is staged now."""
@@ -220,6 +254,10 @@ def staging_namespace_problems(mine: Holder, projects: Iterable[str]) -> list[st
                          None)
             if owner is not None:
                 problems.append(
+                    f"routed service {svc} would hold the name {name} on {PROXY_NETWORK}, "
+                    f"which is kept for the staging copy of {ANOTHER}. Names on the shared "
+                    f"proxy network must be unique to one project. Rename the service."
+                    if for_key and owner != mine.project else
                     f"routed service {svc} would hold the name {name} on {PROXY_NETWORK}; "
                     f"names beginning {owner}-staging- are the aliases of {owner}'s staging "
                     f"copy, and names on the shared proxy network must be unique to one "
@@ -232,10 +270,13 @@ def box_name_check(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
                    staging: bool) -> NameCheck:
     """name_problems of `project`'s production (or staging) with `manifest`,
     against every deployed project's production, and the staging namespace
-    rule against every deployed project."""
-    mine = holder(project, manifest, staging=staging)
-    check = name_problems(mine, box_holders(paths, project, staging=staging))
-    check.refused.extend(staging_namespace_problems(mine, {project, *_deployed(paths)}))
+    rule against every deployed project. In the words for whoever asked."""
+    from boxmunge.access.caller import for_project_key   # it imports the release core
+    mine, for_key = holder(project, manifest, staging=staging), for_project_key()
+    check = name_problems(mine, box_holders(paths, project, staging=staging, for_key=for_key),
+                          for_key=for_key)
+    check.refused.extend(staging_namespace_problems(mine, {project, *_deployed(paths)},
+                                                    for_key=for_key))
     return check
 
 

@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from boxmunge.access import caller
 from boxmunge.access.ids import IdKind, is_id, service_id
 from boxmunge.api import project_scope
 from boxmunge.api.admission import read as read_admission
@@ -298,7 +299,7 @@ class _Worker:
         outcome: _Outcome | None = None
         captured: CaptureResult | None = None
         try:
-            with capture_output(on_line) as captured:
+            with caller.running_job_of(job.principal), capture_output(on_line) as captured:
                 try:
                     outcome = self._call(job, ctx, events)
                 finally:
