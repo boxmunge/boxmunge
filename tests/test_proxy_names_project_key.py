@@ -17,7 +17,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from boxmunge import proxy_names, release_pin, shell_scope
+from boxmunge import name_clash, proxy_names, release_pin, shell_scope
 from boxmunge.access import caller
 from boxmunge.api.actions._operate import run_core
 from boxmunge.commands.capture import capture_tool_call
@@ -171,7 +171,7 @@ def _refusal(paths) -> str:
     manifest = _manifest("x", "shop-widget")
     with pytest.raises(ComposeSecurityError) as refused:
         check_release_compose(_tree(paths, "x", manifest), "x", paths, manifest)
-    return str(refused.value)
+    return name_clash.told(refused.value)
 
 
 @pytest.mark.parametrize("n,told", [(1, "project shop"), (2, ANOTHER)], ids=["owner", "project key"])
@@ -266,7 +266,7 @@ def test_a_project_keys_start_alerts_the_owner_in_full_and_once(
     said = capfd.readouterr()
     assert ANOTHER in said.out and ANOTHER in said.err
     assert not _names_it(said.out + said.err)
-    assert _names_it(checked.tolerated[0])
+    assert _names_it(name_clash.full(checked.tolerated[0])) and not _names_it(checked.tolerated[0])
     assert len(clashing) == 1 and f"project {OTHER}'s service vase" in clashing[0]
 
     monkeypatch.delenv(release_pin.SESSION_VAR)
@@ -300,7 +300,8 @@ def test_a_refused_release_is_logged_for_both_readers(paths, clashing, monkeypat
     with pytest.raises(IntakeError) as refused:
         validate_release_tree(paths.project_dir("x"), "x", paths, "deploy")
     said = capfd.readouterr()
-    assert _names_it(str(refused.value)) is _names_it(said.out + said.err) is not by_key
+    assert _names_it(told(refused.value)) is _names_it(said.out + said.err) is not by_key
+    assert not _names_it(str(refused.value))
     assert ANOTHER in _key_log(paths) and not _names_it(_key_log(paths))
     assert any("Compose validation rejected" in line and _names_it(line)
                for line in _box_log(paths))
@@ -375,8 +376,8 @@ def test_a_refused_start_in_a_jobs_result(box, clashing, principal, credential):
     assert _told_in_full_first(error.split(" / ")) is owner
 
 
-# str() of a ToldError is worded for whoever asks at that moment, so the job
-# worker must turn one into text while it still knows whose job it runs.
+# told() words a ToldError for whoever asks at that moment, so the job worker
+# must turn one into text while it still knows whose job it runs.
 
 def _raise_refused_start(paths) -> None:
     check_start(paths, "x", component="deploy", compose_files=["compose.yml"], record=True, strict=True)

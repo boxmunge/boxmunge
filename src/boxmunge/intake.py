@@ -396,5 +396,5 @@ def check_installable(tree: Path, project_dir: Path) -> None:
 
 def report_refusal(e: IntakeError) -> int:
     """Print an intake refusal to stderr and return its exit code."""
-    print(f"ERROR: {e}", file=sys.stderr)
+    print(f"ERROR: {told(e)}", file=sys.stderr)
     return e.exit_code

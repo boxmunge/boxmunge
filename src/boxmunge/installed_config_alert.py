@@ -22,7 +22,7 @@ refuses every one of them until the compose file is fixed.
 from __future__ import annotations
 
 from boxmunge.log import log_error
-from boxmunge.name_clash import log_told, reworded
+from boxmunge.name_clash import full, log_told, reworded
 from boxmunge.paths import BoxPaths
 from boxmunge.project_alerts import alert_once, clear_alert
 
@@ -42,7 +42,7 @@ def report(paths: BoxPaths, project: str, component: str, problems: list[str]) -
         reworded(lambda word, problem=problem:
                  f"{project} runs a compose file 0.12 refuses: {word(problem)} {fix}")
         for problem in problems], paths, project)
-    alert_once(paths, project, KIND, {"problems": sorted(problems)},
+    alert_once(paths, project, KIND, {"problems": sorted(map(full, problems))},
                title=f"{project}: compose.yml must be fixed before its next deploy",
                message=reworded(lambda word: "\n".join(
                    [*dict.fromkeys(map(word, problems)), fix])), component=component, priority=0)

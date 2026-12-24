@@ -21,6 +21,7 @@ from boxmunge.intake import (
 from boxmunge.manifest import (
     ManifestError, at_current_schema, load_manifest_as_written, validate_manifest,
 )
+from boxmunge.name_clash import told
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 from boxmunge.user_entries import split_user_entries
@@ -114,8 +115,8 @@ def gather_validation(project_name: str, paths: BoxPaths) -> Validation:
     try:
         check_release_compose(project_dir, project_name, paths, manifest)
     except ComposeSecurityError as e:
-        errors.append(str(e))
-        return done(str(e))
+        errors.append(told(e))
+        return done(told(e))
     warnings.extend(_undeclared_warnings(
         project_name, split_user_entries(manifest), compose_path))
     return done()

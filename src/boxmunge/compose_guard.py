@@ -48,7 +48,7 @@ from boxmunge.git_target import GitTarget, recorded_target
 from boxmunge.image_pins import pinned_image_problem
 from boxmunge.intake import IntakeError, validate_release_tree
 from boxmunge.log import log_error
-from boxmunge.name_clash import ToldError, general, log_told, reworded, told
+from boxmunge.name_clash import ToldError, full, log_told, reworded, told
 from boxmunge.notify import notify
 from boxmunge.overlay_users import stale_containers_problem, stale_overlay_problem
 from boxmunge.paths import RESERVED_PROJECT_NAMES
@@ -83,21 +83,21 @@ def _refused(paths: BoxPaths, project_name: str, component: str, reason: str,
         f"Refused to start {project_name}: {word(reason).rstrip('.')}. Nothing was started "
         f"or recreated; its running containers were left as they are."))
     log_told(log_error, component, [message], paths, project_name)
-    now = datetime.now(timezone.utc)
-    if not start_alerts.alerted_recently(paths, project_name, reason, now):
+    now, alerted_for = datetime.now(timezone.utc), full(reason)
+    if not start_alerts.alerted_recently(paths, project_name, alerted_for, now):
         hint = (" If you did not make this change, a container may have tampered with "
                 "the project's files: inspect it before redeploying." if tampering else "")
         # Only a delivered alert starts the quiet interval: one Pushover did
         # not take is tried again at the next refusal.
-        if notify(paths, f"{project_name}: start refused", message + hint,
+        if notify(paths, f"{project_name}: start refused", full(message) + hint,
                   component=component, project=project_name, priority=1):
-            start_alerts.record_or_warn(paths, project_name, reason, now, component)
+            start_alerts.record_or_warn(paths, project_name, alerted_for, now, component)
     # Its callers print it and log it for the project, so it carries the general
     # text. The owner is told in full first: on stderr, because an MCP result
     # does not hold log lines, and as ERROR:, because a job's error keeps only those.
-    if told(message) != general(message):
+    if told(message) != str(message):
         print(f"ERROR: {told(message)}", file=sys.stderr)
-    return ComposeRefused(general(message))
+    return ComposeRefused(str(message))
 
 
 def _start_refusal(paths: BoxPaths, project_name: str, component: str, error: Exception,

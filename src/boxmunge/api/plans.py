@@ -15,7 +15,7 @@ from typing import Any
 
 from boxmunge import fs_nofollow
 from boxmunge.log import log_error
-from boxmunge.name_clash import ToldError, reworded, told, worded_for_keys
+from boxmunge.name_clash import ToldError, reworded, told
 from boxmunge.api.admission import canonical
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.paths import BoxPaths
@@ -33,13 +33,14 @@ PLUGIN_READY = frozenset({
 
 class PlanUnavailable(ToldError, ActionError):
     """The targets cannot be resolved. `reason` may be a Clash: `message` is
-    worded for the caller, str() for whoever reads it."""
+    worded for the caller."""
 
     def __init__(self, reason: str) -> None:
-        super().__init__(ErrorCode.UNAVAILABLE, reworded(lambda word: (
+        problem = reworded(lambda word: (
             f"Cannot pin this action safely: {word(reason)}. Inspect the project and run "
-            f"its command over SSH.")))
-        self.message = told(self.problem)
+            f"its command over SSH."))
+        ActionError.__init__(self, ErrorCode.UNAVAILABLE, told(problem))
+        ToldError.__init__(self, problem)
 
 
 def file_hash(path: Path, *, within: Path | None = None) -> str | None:
@@ -151,10 +152,9 @@ def revalidate(name: str, params: dict[str, Any], paths: BoxPaths,
     try:
         current = resolver(params, paths) if resolver else resolve(name, params, paths)
     except Exception as exc:
-        with worded_for_keys():   # the entry is the project's, so its keys read it
-            log_error("api-plans", f"{name} revalidation failed: {type(exc).__name__}: {exc}",
-                      paths, project=params.get("project"),
-                      detail={"traceback": traceback.format_exc()})
+        log_error("api-plans", f"{name} revalidation failed: {type(exc).__name__}: {exc}",
+                  paths, project=params.get("project"),
+                  detail={"traceback": traceback.format_exc()})
         raise ActionError(ErrorCode.STALE_APPROVAL,
                           "The approved target cannot be resolved now. Nothing was run. "
                           "Inspect the project and request a new approval.") from exc

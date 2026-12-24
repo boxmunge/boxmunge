@@ -64,7 +64,7 @@ from boxmunge.api.worker_identity import PROC, current
 from boxmunge.fileutil import LockError, LockWaitTimeout, project_lock_wait
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
 from boxmunge.log import log_error, log_operation, log_warning
-from boxmunge.name_clash import worded_for_keys
+from boxmunge.name_clash import told
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -311,7 +311,7 @@ class _Worker:
                 if outcome is None:
                     ran = "" if job.started else " Nothing was run."
                     outcome = _failed(ErrorCode.FAILED,
-                                      f"internal error: {type(e).__name__}: {e}.{ran}")
+                                      f"internal error: {type(e).__name__}: {told(e)}.{ran}")
         outcome = self._core_failure(job, outcome)
         if captured is not None and captured.cut_off:
             self._log(events, CUT_OFF)
@@ -376,15 +376,13 @@ class _Worker:
             return _failed(ErrorCode.FAILED, str(e))
         except Exception as e:  # noqa: BLE001 - a bug; the job must still finish
             self._log_raised(f"job {self._id} ({self._name}) raised", e)
-            return _failed(ErrorCode.FAILED, f"internal error: {type(e).__name__}: {e}")
+            return _failed(ErrorCode.FAILED, f"internal error: {type(e).__name__}: {told(e)}")
 
     def _log_raised(self, what: str, error: Exception) -> None:
-        """Log *error* with its traceback. The entry is the project's, so its
-        keys read it, whoever asked for the job."""
-        with worded_for_keys():
-            log_error(COMPONENT, f"{what}: {type(error).__name__}: {error}", self._paths,
-                      project=self._project,
-                      detail={"traceback": "".join(traceback.format_exception(error))})
+        """Log *error* with its traceback."""
+        log_error(COMPONENT, f"{what}: {type(error).__name__}: {error}", self._paths,
+                  project=self._project,
+                  detail={"traceback": "".join(traceback.format_exception(error))})
 
     @contextmanager
     def _project_lock(self, project: str, events: EventLog) -> Iterator[None]:

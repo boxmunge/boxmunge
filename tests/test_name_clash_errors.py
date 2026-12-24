@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: Apache-2.0
+"""An exception about a name another project holds, written down by code that
+knows nothing of name clashes: a fleet loop's failure entry, a traceback. Its
+own text, and that of each exception it came from, says only that another
+project holds the name. The owner is told which one where the refusal is shown.
+"""
+from __future__ import annotations
+
+import json
+import traceback
+
+import pytest
+
+from boxmunge.api.plans import PlanUnavailable
+from boxmunge.commands.capture import capture_tool_call
+from boxmunge.commands.container_update_cmd import _failed
+from boxmunge.commands.log_cmd import query_log
+from boxmunge.commands.validate import run_validate
+from boxmunge.compose_guard import ComposeRefused, _Unstartable, check_start
+from boxmunge.compose_validate import ComposeSecurityError, StandingRefusal
+from boxmunge.container_update_targets import UpdateTarget
+from boxmunge.fleet import report_project_failure
+from boxmunge.intake import IntakeError, report_refusal, validate_release_tree
+from boxmunge.name_clash import Clash, ToldError, full, reworded, told
+from boxmunge.release_pin import SESSION_VAR
+from tests.test_proxy_names_project_key import (
+    ANOTHER, _fresh, _names_it, clashing,
+)
+
+_fresh, clashing = _fresh, clashing   # fixtures
+
+CLASH = Clash("the name is project florist's service vase", f"the name is {ANOTHER}'s")
+EVERY = {
+    "ToldError": lambda: ToldError(CLASH),
+    "ComposeSecurityError": lambda: ComposeSecurityError(CLASH),
+    "StandingRefusal": lambda: StandingRefusal(CLASH),
+    "IntakeError": lambda: IntakeError(CLASH, 3, standing=True),
+    "_Unstartable": lambda: _Unstartable(CLASH),
+    "PlanUnavailable": lambda: PlanUnavailable(CLASH),
+}
+
+
+def _subclasses(cls: type) -> set[str]:
+    return {cls.__name__}.union(*map(_subclasses, cls.__subclasses__()))
+
+
+def test_every_kind_is_covered():
+    assert _subclasses(ToldError) == set(EVERY)
+
+
+@pytest.mark.parametrize("make", EVERY.values(), ids=EVERY)
+def test_an_exception_about_a_clash_has_the_general_text(make):
+    error = make()
+    try:
+        try:
+            raise error
+        except ToldError as e:
+            raise RuntimeError(f"stopped: {e}") from e
+    except RuntimeError as outer:
+        chain = "".join(traceback.format_exception(outer))
+    for text in (str(error), repr(error), repr(error.args), "".join(error.args), chain):
+        assert ANOTHER in text and not _names_it(text), text
+    assert _names_it(told(error)) and _names_it(full(error.problem))
+
+
+def test_a_clash_is_general_unless_asked():
+    for text in (CLASH, str(CLASH), f"{CLASH}", repr(CLASH), json.dumps(CLASH)):
+        assert ANOTHER in text and not _names_it(text)
+    message = reworded(lambda word: f"refused: {word(CLASH)}")
+    assert not _names_it(message) and full(message) == f"refused: {full(CLASH)}"
+
+
+def _start_refusal(paths) -> ComposeRefused:
+    """A strict start refused by the names check, with the errors it came from."""
+    with pytest.raises(ComposeRefused) as refused:
+        check_start(paths, "x", component="deploy", compose_files=["compose.yml"],
+                    record=True, strict=True)
+    assert isinstance(refused.value.__cause__, _Unstartable)
+    return refused.value
+
+
+def _intake_refusal(paths) -> IntakeError:
+    with pytest.raises(IntakeError) as refused:
+        validate_release_tree(paths.project_dir("x"), "x", paths, "deploy")
+    assert isinstance(refused.value.__cause__, ComposeSecurityError)
+    return refused.value
+
+
+refusals = pytest.mark.parametrize("refuse", [_start_refusal, _intake_refusal],
+                                   ids=["refused start", "refused release"])
+
+
+@refusals
+def test_a_real_refusals_traceback(paths, clashing, refuse):
+    text = "".join(traceback.format_exception(refuse(paths)))
+    assert ANOTHER in text and not _names_it(text), text
+
+
+def _entries(paths, component: str) -> str:
+    """The component's entries for project x, `detail` included: its keys read them."""
+    entries = [e for e in query_log(paths, project="x").entries if e["component"] == component]
+    logged = json.dumps(entries)
+    assert "Traceback" in logged and "direct cause" in logged and ANOTHER in logged
+    return logged
+
+
+@refusals
+def test_a_fleet_loops_failure_entry(paths, clashing, refuse):
+    report_project_failure("status", "x", refuse(paths), paths)
+    assert not _names_it(_entries(paths, "status"))
+
+
+@refusals
+def test_a_container_updates_failure_entry(paths, clashing, refuse):
+    result = _failed(paths, UpdateTarget(
+        "x", paths.project_dir("x"), ["compose.yml"], "recreate", False, 0), refuse(paths))
+    assert result["status"] == "failed"
+    assert not _names_it(_entries(paths, "container-update"))
+
+
+# Where the refusal is shown, the owner still reads which project it is.
+
+def _raises(error: Exception):
+    raise error
+
+
+SHOWN = {
+    "a command": lambda paths, error, out: (report_refusal(error), out().err)[1],
+    "a fleet loop": lambda paths, error, out: (
+        report_project_failure("status", "x", error, paths), out().err.splitlines()[0])[1],
+    "an MCP or TUI result": lambda paths, error, out: "\n".join(
+        capture_tool_call(lambda: _raises(error))["messages"]),
+    "validate": lambda paths, error, out: (run_validate("x", paths), out().err)[1],
+}
+
+
+@pytest.mark.parametrize("by_key", [True, False], ids=["project key", "owner"])
+@pytest.mark.parametrize("show", SHOWN.values(), ids=SHOWN)
+def test_where_a_refusal_is_shown(paths, clashing, monkeypatch, capfd, show, by_key):
+    if by_key:
+        monkeypatch.setenv(SESSION_VAR, "1")
+    error = _intake_refusal(paths)
+    capfd.readouterr()
+    text = show(paths, error, capfd.readouterr)
+    assert _names_it(text) is not by_key and (ANOTHER in text) is by_key, text
