@@ -7,7 +7,7 @@ from typing import Any
 
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
-from boxmunge.recovery import PASSED, evidence
+from boxmunge.recovery import PASSED, evidence, switch
 
 COMPONENT = "rehearse"
 _NOT_RESTORED = ("Backup could not be restored",
@@ -34,6 +34,8 @@ def tell(paths: BoxPaths, project: str, record: dict[str, Any],
         title, meaning = MEANS[failure["cause"]]
         body = (f"{project}: {failure['reason']}. {meaning} The live project was not touched. "
                 f"Run `boxmunge rehearse {project}` to try again.")
+        if (title, meaning) == _CHECKS_FAILED:
+            body += f" {switch.leave_out(project)}."
         if notify(paths, f"{title}: {project}", body, component=COMPONENT, project=project,
                   priority=1):
             evidence.alerted(paths, project)

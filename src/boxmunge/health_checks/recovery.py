@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.config import ConfigError, read_config
-from boxmunge.recovery import cleanup, evidence
+from boxmunge.recovery import cleanup, evidence, switch
 from boxmunge.state import StateError
 
 if TYPE_CHECKING:
@@ -32,7 +32,8 @@ def summary(paths: BoxPaths, *, now: datetime | None = None) -> HealthCheck | No
             return None
         problems, passed = _projects(paths, now or evidence.now())
         problems += _left_over(paths)
-        scheduled = evidence.schedule_on(paths)
+        scheduled = switch.load(paths).on
+        left_out = _left_out(paths)
     except ConfigError:
         return HealthCheck(NAME, "ok", "not assessed: the host config cannot be loaded "
                                        "(host-config reports it)")
@@ -40,8 +41,8 @@ def summary(paths: BoxPaths, *, now: datetime | None = None) -> HealthCheck | No
         return HealthCheck(NAME, "warn", f"the rehearsals' records cannot be read: {e}. Remove "
                                          f"a damaged file; the next rehearsal writes it again")
     if problems:
-        return HealthCheck(NAME, "warn", "; ".join(problems))
-    shown = "; ".join(passed) or "no backup has been rehearsed yet"
+        return HealthCheck(NAME, "warn", "; ".join(problems + left_out))
+    shown = "; ".join(passed + left_out) or "no backup has been rehearsed yet"
     return HealthCheck(NAME, "ok", shown if scheduled
                        else f"{shown}; the weekly rehearsal is off")
 
@@ -49,7 +50,7 @@ def summary(paths: BoxPaths, *, now: datetime | None = None) -> HealthCheck | No
 def _projects(paths: BoxPaths, now: datetime) -> tuple[list[str], list[str]]:
     problems, passed = [], []
     turns = evidence.rotation(paths)
-    limit = evidence.stale_after(len(turns)) if evidence.schedule_on(paths) else None
+    limit = evidence.stale_after(len(turns)) if switch.load(paths).on else None
     for project in sorted(turns):
         record = evidence.load(paths, project)
         good = evidence.passed_line(record)
@@ -65,6 +66,18 @@ def _projects(paths: BoxPaths, now: datetime) -> tuple[list[str], list[str]]:
         elif good:
             passed.append(f"{project}: {good}")
     return problems, passed
+
+
+def _left_out(paths: BoxPaths) -> list[str]:
+    """The projects turned off, each with its last result: said, and never a
+    warning, as a project can be one no rehearsal can pass."""
+    lines = []
+    for project in evidence.left_out(paths):
+        last = evidence.load(paths, project).get("last")
+        shown = f"last result {last['outcome'].replace('_', ' ')} ({last['at'][:10]})" \
+            if last else "never rehearsed"
+        lines.append(f"{project}: the weekly rehearsal is off for it; {shown}")
+    return lines
 
 
 def _stale(record: dict[str, Any], now: datetime, limit: Any) -> bool:

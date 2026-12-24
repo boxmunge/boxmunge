@@ -34,7 +34,7 @@ from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import BoxPaths
 from boxmunge.recovery import (
     COULD_NOT_RUN, FAILED, PASSED, SKIPPED, SUFFIX, Crashed, Ended, alerts, budget, cleanup,
-    could_not_run, evidence, isolate, private,
+    could_not_run, evidence, isolate, private, switch,
 )
 from boxmunge.recovery.alerts import COMPONENT
 from boxmunge.recovery.fetch import fetch
@@ -164,7 +164,13 @@ class _Run:
 
     def _steps(self, directory: Path) -> dict[str, Any]:
         chosen = self._choose(directory)
-        manifest, service, copy = self._copy(chosen, directory)
+        try:
+            manifest, service, copy = self._copy(chosen, directory)
+        except Ended as e:
+            if e.cause != "isolation":
+                raise
+            raise could_not_run(   # the project's own files or settings: the same next time
+                e.cause, f"{e.reason}. {switch.leave_out(self.project)}") from e
         with self._plaintext(directory, chosen) as plaintext:
             self._start_empty(copy, service)
             self.echo(f"  restoring into {copy.project}...")

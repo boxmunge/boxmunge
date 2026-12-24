@@ -2268,6 +2268,12 @@ hour later) `boxmunge-rehearsal.timer` takes one project, the one that has waite
 `rehearse schedule off` stops the weekly run, `rehearse schedule on` starts it again, and
 `rehearse schedule` shows which project is next.
 
+`rehearse schedule off <project>` leaves one project out of the weekly run, and `on <project>`
+takes it back in. Use it for a project no rehearsal can pass, because of a file it cannot copy, say, or a
+smoke test that needs another service. The other projects keep their turns. `health` and `status` say
+that it is off, with its last result, and give no warning about it. `rehearse <project>` still works. The
+switch goes when the project is deleted; a new project of the same name starts with it on.
+
 A rehearsal
 
 1. takes the newest snapshot the remote holds (`--snapshot <name>` asks for another), reads it from
@@ -2304,7 +2310,8 @@ passes. Each result also lists what it did not show: the copy has no way out, so
 does with other services was tried; data the backup does not hold started empty; the version
 running now was used, even for a backup from before the last deploy; signing in through the box's
 identity service was not tried. A smoke test that needs another service, on the internet or in
-another project, therefore fails in a rehearsal.
+another project, therefore fails in a rehearsal; `rehearse schedule off <project>` keeps such a
+project out of the weekly run.
 
 A project is refused, by the name of the setting, when a separate copy cannot have what it uses:
 host namespaces, devices, `privileged`, a mount from outside the project's directory, a single
@@ -2318,11 +2325,14 @@ way until it changes, and `health` warns from the second. Files a bundle ships a
 each deploy installs them as `deploy`'s; it takes one put on the box by hand, or written earlier by
 a container. Either
 
-- ship the file in the bundle, readable by everyone, and mount it from there read-only; or
-- for a password or a key, set it with `secrets set` and let the app read it from its environment.
+- for a password, a key, or any file that holds one, set the value with `secrets set` and let the
+  app read it from its environment. An app that insists on a private file of its own can make one
+  from that value when it starts; or
+- only for a file with nothing secret in it, ship it in the bundle, readable by everyone, and mount
+  it from there read-only.
 
-An app that insists on a private file of its own can make one from that value when it starts. If
-the file must stay as it is, `rehearse schedule off` stops the weekly run, for every project.
+If the file must stay as it is, `rehearse schedule off <project>` leaves the project out of the
+weekly run.
 
 A rehearsal runs one at a time, and makes way for an upgrade within seconds. Its own process has low
 CPU and disk priority; its containers have a low share of the CPU, but write to disk like any other.
@@ -3557,7 +3567,7 @@ without a new error clears it.
 | `swap` | no swap is on (warning; skipped with `swap: {managed: false}`) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
 | `build-userns` | the kernel refuses unprivileged user namespaces, which each project's rootless build worker needs, so every build would fail (warning; Debian 13 allows them by default) | set the named value back in `/etc/sysctl.d/` and run `sudo sysctl --system` |
 | `build-account` | the system account `boxmunge-build`, which every project's build worker runs as, is missing or unusable, so every build would fail; or, on a box that does not remap, another account's subordinate ids or id fall in the account's reserved block of build-step ids (warning) | do what the detail says; for a missing account, run the release's `install.sh` again (every upgrade does) |
-| `recovery-rehearsal` | a project's off-site backup did not pass its last rehearsal or is missing from the remote, two rehearsals in a row showed nothing, none has passed for weeks while the weekly run is on, or a copy is not cleared up yet (warning) | see [Recovery rehearsal](#recovery-rehearsal); `rehearse <project>` tries again |
+| `recovery-rehearsal` | a project's off-site backup did not pass its last rehearsal or is missing from the remote, two rehearsals in a row showed nothing, none has passed for weeks while the weekly run is on, or a copy is not cleared up yet (warning) | see [Recovery rehearsal](#recovery-rehearsal); `rehearse <project>` tries again, `rehearse schedule off <project>` leaves a project out |
 | `auto-updates` | OS security updates are not being fetched or installed | see [OS security updates](#os-security-updates) |
 | `docker-patching` | Docker is held for manual patching (`host_patching.docker: manual`) and an update is pending; the last window run failed or was rolled back; or an update has been pending for more than 2 nights (the window kept being deferred). The detail also names a newer Engine major when one is available | see [Docker patching](#docker-patching) |
 | `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch, log-retention, userns-commit, rehearsal, self-test) is inactive (warning); or `boxmunge-userns-commit.service` failed (error) | for an inactive timer, the supervisor user runs `systemctl enable --now <timer>`; for a failed commit, inspect `journalctl -u boxmunge-userns-commit.service`, fix the cause, then retry the service |

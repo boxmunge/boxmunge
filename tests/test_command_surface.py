@@ -224,6 +224,9 @@ def test_check_all_read_only_reaches_read_only_mode(
     ["test-restore", "../../etc"],
     ["rehearse", "../../etc"],
     ["rehearse", "schedule", "never"],
+    ["rehearse", "schedule", "shop"],
+    ["rehearse", "schedule", "off", "../../etc"],
+    ["rehearse", "shop", "off"],
     ["backup-sync", "../../etc"],
 ])
 def test_bad_input_is_a_usage_error_not_a_traceback(

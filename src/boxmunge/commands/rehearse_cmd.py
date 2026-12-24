@@ -10,7 +10,7 @@ from boxmunge.commands.argv import parse_args, require_project_name, usage_error
 from boxmunge.config import ConfigError
 from boxmunge.log import log_error
 from boxmunge.paths import BoxPaths
-from boxmunge.recovery import FAILED, MISSING, PASSED, evidence
+from boxmunge.recovery import FAILED, MISSING, PASSED, evidence, switch
 from boxmunge.recovery.run import COMPONENT, rehearse
 from boxmunge.recovery.schedule import run_scheduled
 from boxmunge.state import StateError
@@ -73,22 +73,35 @@ def _scheduled(paths: BoxPaths) -> int:
 
 
 def _schedule(paths: BoxPaths, words: list[str]) -> int:
-    if words:
-        evidence.set_schedule(paths, words[0] == "on")
-    on = evidence.schedule_on(paths)
+    """`words`: nothing, on or off, or either with a project."""
+    if len(words) == 2 and not paths.project_manifest(words[1]).exists():
+        print(f"ERROR: {words[1]} is not a deployed project here", file=sys.stderr)
+        return 2
+    try:
+        if len(words) == 2:
+            switch.set_project(paths, words[1], words[0] == "on")
+        elif words:
+            switch.set_box(paths, words[0] == "on")
+        on, turns, left_out = (switch.load(paths).on, evidence.rotation(paths),
+                               evidence.left_out(paths))
+    except (StateError, OSError) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
     print(f"The weekly rehearsal is {'on' if on else 'off'}.")
-    turns = evidence.rotation(paths)
+    if left_out:
+        print(f"  off for: {', '.join(left_out)}")
     if on and turns:
         print(f"  one project a week, next: {', '.join(turns)}")
     elif on:
-        print("  it starts once a project has a backup off-site")
+        print("  it starts once a project has a backup off-site" if not left_out
+              else "  no other project has a backup off-site")
     return 0
 
 
 def cmd_rehearse(args: list[str]) -> None:
     """CLI entry point."""
     parsed = parse_args("rehearse", args, flags={"--scheduled"}, options={"--snapshot"},
-                        max_positional=2)
+                        max_positional=3)
     paths = BoxPaths()
     words = list(parsed.positional)
     snapshot = parsed.options.get("--snapshot")
@@ -99,7 +112,9 @@ def cmd_rehearse(args: list[str]) -> None:
     if words[:1] == ["schedule"] and (len(words) == 1 or words[1] in ("on", "off")):
         if snapshot:
             usage_error("rehearse", "schedule takes no --snapshot")
+        if len(words) == 3:
+            require_project_name("rehearse", words[2], paths=paths)
         sys.exit(_schedule(paths, words[1:]))
     if len(words) != 1:
-        usage_error("rehearse", "give one project, or schedule [on|off]")
+        usage_error("rehearse", "give one project, or schedule [on|off [<project>]]")
     sys.exit(run_rehearse(require_project_name("rehearse", words[0], paths=paths), paths, snapshot))

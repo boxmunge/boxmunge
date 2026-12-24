@@ -73,7 +73,7 @@ Project operations:
   restore <project>       Restore from a backup snapshot
   test-restore <project>  Verify a backup's signature and that it decrypts
   rehearse <project>      Restore the off-site backup into a separate copy and check it
-  rehearse schedule       The weekly rehearsal (on, off)
+  rehearse schedule       The weekly rehearsal (on, off; for the box or a project)
   caddy-status            Caddy's sites and each host's certificate (--json)
   domains [project]       Every domain served, its project, production or staging
   domain <name>           Which project serves a domain

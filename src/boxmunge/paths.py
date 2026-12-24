@@ -293,8 +293,8 @@ class BoxPaths:
         # snapshot and off-site copy, and the all-projects sync's own record.
         self.backup_state = self.state / "backup"
         self.backup_sync_state = self.state / "backup-sync.json"
-        # Rehearsals (boxmunge.recovery): each project's record, whether the
-        # weekly run is off, the lock one run holds, and the runs' own copies.
+        # Rehearsals (boxmunge.recovery): each project's record, the box's
+        # and the projects' switches for the weekly run, the lock one run holds, and the runs' own copies.
         self.recovery_state = self.state / "recovery"
         self.rehearsal_schedule = self.state / "rehearsal-schedule.json"
         self.rehearsal_lock = self.state / ".rehearsal.lock"

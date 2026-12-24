@@ -3,7 +3,7 @@
 the health tick's tidy-up after a run that was killed.
 
 It is on when an off-site backup is set up, unless the owner turned it off
-(`rehearse schedule off`). It is never tried again within the week: a run
+(`rehearse schedule off`), for the box or for a project. It is never tried again within the week: a run
 that could not be made is recorded, and the next one is a week away.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any
 from boxmunge.host_config_alert import load_for_job
 from boxmunge.log import log_operation
 from boxmunge.paths import BoxPaths
-from boxmunge.recovery import cleanup, evidence
+from boxmunge.recovery import cleanup, evidence, switch
 from boxmunge.recovery.run import COMPONENT, rehearse
 
 
@@ -24,10 +24,14 @@ def run_scheduled(paths: BoxPaths, echo: Callable[[str], None] = print) -> dict[
     if not load_for_job(paths, COMPONENT, reads=("backup_remote",)).get("backup_remote"):
         echo("rehearse: no off-site backup is set up, so there is nothing to rehearse")
         return None
-    if not evidence.schedule_on(paths):
+    if not switch.load(paths).on:
         echo("rehearse: the weekly rehearsal is off (rehearse schedule on turns it on)")
         return None
     turns = evidence.rotation(paths)
+    if not turns and evidence.left_out(paths):
+        echo("rehearse: the weekly rehearsal is off for "
+             f"{', '.join(evidence.left_out(paths))}, and no other project has a backup off-site")
+        return None
     if not turns:
         echo("rehearse: no project has a backup off-site yet")
         return None

@@ -20,7 +20,7 @@ from boxmunge.backup_evidence import deployed_projects, project_evidence
 from boxmunge.lock_file import LockFile
 from boxmunge.paths import BoxPaths
 from boxmunge.recovery import (
-    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, OUTCOMES, PASSED, SKIPPED,
+    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, OUTCOMES, PASSED, SKIPPED, switch,
 )
 from boxmunge.safe_text import line
 from boxmunge.state import StateError, read_state, write_state
@@ -136,26 +136,21 @@ def passed_line(record: dict[str, Any]) -> str | None:
 
 # -- the weekly schedule ------------------------------------------------------
 
-def schedule_on(paths: BoxPaths) -> bool:
-    """On unless the owner turned it off. Raises StateError."""
-    value = read_state(paths.rehearsal_schedule, {"on": True}).get("on")
-    if not isinstance(value, bool):
-        raise StateError(f"{paths.rehearsal_schedule}: 'on' is not true or false")
-    return value
-
-
-def set_schedule(paths: BoxPaths, on: bool) -> None:
-    write_state(paths.rehearsal_schedule, {"on": on, "at": now().isoformat()})
-
-
 def rotation(paths: BoxPaths) -> list[str]:
-    """The projects with an off-site backup, the one tried longest ago
-    first. Raises StateError."""
+    """The projects the weekly run takes, the one tried longest ago first:
+    those with an off-site backup that are not turned off. Raises StateError."""
     order = []
+    off = switch.load(paths).off
     for project in deployed_projects(paths):
-        if project_evidence(paths, project).synced_at is not None:
+        if project not in off and project_evidence(paths, project).synced_at is not None:
             order.append((load(paths, project).get("tried_at") or "", project))
     return [project for _tried, project in sorted(order)]
+
+
+def left_out(paths: BoxPaths) -> list[str]:
+    """The deployed projects the weekly run is off for. Raises StateError."""
+    off = switch.load(paths).off
+    return sorted(p for p in deployed_projects(paths) if p in off)
 
 
 def stale_after(projects: int) -> timedelta:

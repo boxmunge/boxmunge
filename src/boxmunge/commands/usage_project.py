@@ -356,7 +356,7 @@ and that it decrypts. Restores nothing. Exit 3 when it is refused; the
 flags are restore's, for this run only.""",
     "rehearse": """\
 Usage: boxmunge rehearse <project> [--snapshot <name>]
-       boxmunge rehearse schedule [on|off]
+       boxmunge rehearse schedule [on|off [<project>]]
 
 Fetch the project's newest off-site backup (or the one named), restore it
 into a separate copy of the project and run the project's smoke tests and
@@ -372,7 +372,9 @@ upgrade, or the run could not be made).
 
 One project is rehearsed each week when an off-site backup is set up.
 'schedule' shows whether that is on and whose turn is next; 'schedule off'
-turns it off. --scheduled is for its timer.""",
+turns it off, and 'schedule off <project>' for that project alone: its turn
+is skipped and health gives no warning about it, but says it is off. It can
+still be rehearsed by hand. --scheduled is for the timer.""",
     "caddy-status": """\
 Usage: boxmunge caddy-status [--json]
 

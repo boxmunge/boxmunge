@@ -352,7 +352,8 @@ def test_a_copy_not_proven_separate_never_starts(world: World, monkeypatch) -> N
     shared = model("shop")
     shared["services"]["db"]["privileged"] = True
     monkeypatch.setattr(run, "production_model", lambda *_a: shared)
-    assert "privileged" in ends(world, COULD_NOT_RUN, "isolation")["reason"]
+    reason = ends(world, COULD_NOT_RUN, "isolation")["reason"]
+    assert "privileged" in reason and "`boxmunge rehearse schedule off shop`" in reason
     assert "create" not in world.events
 
 

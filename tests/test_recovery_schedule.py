@@ -12,8 +12,9 @@ from boxmunge.commands import rehearse_cmd
 from boxmunge.commands.smoke_result import SmokeResult
 from boxmunge.docker_run import DockerError
 from boxmunge.health_checks.recovery import check_recovery, summary
+from boxmunge.project_registry import register_project_locked, remove_project
 from boxmunge.recovery import (
-    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, OUTCOMES, PASSED, SKIPPED, cleanup, evidence,
+    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, OUTCOMES, PASSED, SKIPPED, cleanup, evidence, switch,
 )
 from boxmunge.recovery.schedule import run_scheduled
 from boxmunge.restore_safety import RestoreError
@@ -54,18 +55,92 @@ def test_one_project_a_run_in_turn(world: World, monkeypatch) -> None:  # noqa: 
 def test_nothing_runs_when_off_or_without_an_off_site_backup(world: World) -> None:  # noqa: F811
     assert scheduled(world) is None
     world.add()
-    evidence.set_schedule(world.paths, False)
+    switch.set_box(world.paths, False)
     assert scheduled(world) is None
-    evidence.set_schedule(world.paths, True)
+    switch.set_box(world.paths, True)
     world.paths.config_file.write_text("hostname: box.example.com\n")
     assert scheduled(world) is None and world.events == []
 
 
 def test_it_is_on_until_turned_off(world: World) -> None:  # noqa: F811
-    assert evidence.schedule_on(world.paths)
+    assert switch.load(world.paths).on
     world.paths.rehearsal_schedule.write_text('{"on": "no"}')
     with pytest.raises(StateError):
-        evidence.schedule_on(world.paths)
+        switch.load(world.paths)
+    world.paths.rehearsal_schedule.write_text('{"off": ["shop"]}')
+    with pytest.raises(StateError):
+        switch.load(world.paths)
+
+
+# -- one project's switch -----------------------------------------------------
+
+def test_a_project_turned_off_has_no_turn_and_the_others_keep_theirs(world: World) -> None:  # noqa: F811
+    world.add("blog")
+    world.add("shop")
+    switch.set_project(world.paths, "blog", False)
+    switch.set_box(world.paths, False)
+    switch.set_box(world.paths, True)       # the box's switch leaves a project's alone
+    assert evidence.rotation(world.paths) == ["shop"]
+    for _ in range(2):
+        scheduled(world)
+    assert evidence.load(world.paths, "blog") == {}
+    assert evidence.load(world.paths, "shop")["last"]["outcome"] == PASSED
+    switch.set_project(world.paths, "shop", False)
+    assert scheduled(world) is None
+    switch.set_project(world.paths, "blog", True)
+    assert evidence.rotation(world.paths) == ["blog"]
+
+
+def test_a_project_turned_off_never_warns_and_is_said_to_be_off(world: World) -> None:  # noqa: F811
+    world.add("blog")
+    world.add("shop")
+    world.run("blog")
+    world.smoke = BAD
+    world.run("shop")
+    later = evidence.now() + timedelta(days=22)
+    assert "shop: " in row(world).detail and row(world).status == "warn"
+    switch.set_project(world.paths, "shop", False)
+    good = row(world)
+    assert good.status == "ok"
+    assert "shop: the weekly rehearsal is off for it; last result failed" in good.detail
+    stale = row(world, now=later)            # one project left: 21 days, not 28
+    assert "blog: no rehearsal has passed in 21 days" in stale.detail
+    assert "shop: the weekly rehearsal is off for it" in stale.detail
+    switch.set_project(world.paths, "blog", False)
+    assert row(world, now=later).status == "ok"
+    world.smoke = OK
+    assert world.run("shop")["last"]["outcome"] == PASSED     # by hand
+
+
+def test_a_new_project_never_starts_with_an_old_ones_switch_or_record(
+        world: World) -> None:  # noqa: F811
+    def dirty() -> None:
+        evidence.finish(world.paths, "shop", result(PASSED))
+        switch.set_project(world.paths, "shop", False)
+        switch.set_project(world.paths, "blog", False)
+
+    registry = world.paths.state / "projects.txt"
+    registry.write_text("blog\nshop\n")
+    dirty()
+    register_project_locked("shop", world.paths)              # already there: the same project
+    assert set(switch.load(world.paths).off) == {"blog", "shop"}
+    remove_project("shop", world.paths)
+    assert set(switch.load(world.paths).off) == {"blog"}
+    assert evidence.load(world.paths, "shop") == {}
+    dirty()                                                   # left by something else
+    register_project_locked("shop", world.paths)
+    assert set(switch.load(world.paths).off) == {"blog"}
+    assert evidence.load(world.paths, "shop") == {}
+
+
+def test_a_damaged_switch_file_holds_up_no_registration(world: World) -> None:  # noqa: F811
+    (world.paths.state / "projects.txt").write_text("blog\n")
+    world.paths.rehearsal_schedule.write_text("{")
+    register_project_locked("shop", world.paths)
+    remove_project("shop", world.paths)
+    assert world.paths.rehearsal_schedule.read_text() == "{"
+    with pytest.raises(StateError):
+        switch.set_project(world.paths, "blog", False)
 
 
 # -- the record ---------------------------------------------------------------
@@ -147,7 +222,9 @@ def test_the_alert_says_whether_the_backup_was_restored(
         assert title == "App checks failed on the restored backup: shop"
         assert "backup was restored, but the app's checks failed in the isolated copy" in body
         assert "needs another service or the internet fails there" in body
+        assert "`boxmunge rehearse schedule off shop`" in body
     else:
+        assert "schedule off" not in body
         assert title == "Backup could not be restored: shop"
         assert "could not be restored" in body and "was restored" not in body
 
@@ -214,7 +291,7 @@ def test_a_pass_grows_stale_only_while_the_schedule_is_on(world: World) -> None:
     now = evidence.now()
     assert row(world, now=now + timedelta(days=20)).status == "ok"
     assert "in 21 days" in row(world, now=now + timedelta(days=22)).detail
-    evidence.set_schedule(world.paths, False)
+    switch.set_box(world.paths, False)
     off = row(world, now=now + timedelta(days=22))
     assert off.status == "ok" and "the weekly rehearsal is off" in off.detail
 
@@ -268,5 +345,19 @@ def test_the_schedule_is_shown_and_set(world: World, cli) -> None:  # noqa: F811
     world.add()
     assert cli("schedule") == (0, "The weekly rehearsal is on.\n  one project a week, next: shop\n")
     assert cli("schedule", "off") == (0, "The weekly rehearsal is off.\n")
-    assert not evidence.schedule_on(world.paths)
-    assert cli("schedule", "on")[0] == 0 and evidence.schedule_on(world.paths)
+    assert not switch.load(world.paths).on
+    assert cli("schedule", "on")[0] == 0 and switch.load(world.paths).on
+    assert cli("schedule", "off", "nosuch")[0] == 2
+
+
+def test_one_projects_schedule_is_shown_and_set(world: World, cli) -> None:  # noqa: F811
+    world.add("blog")
+    world.add("shop")
+    assert cli("schedule", "off", "shop") == (
+        0, "The weekly rehearsal is on.\n  off for: shop\n  one project a week, next: blog\n")
+    assert cli("shop")[0] == 0               # by hand it still runs
+    assert "off for: blog, shop\n  no other project" in cli("schedule", "off", "blog")[1]
+    assert "off for: blog\n" in cli("schedule", "on", "shop")[1]
+    world.paths.rehearsal_schedule.write_text("{")
+    code, said = cli("schedule", "on", "blog")
+    assert code == 1 and str(world.paths.rehearsal_schedule) in said
