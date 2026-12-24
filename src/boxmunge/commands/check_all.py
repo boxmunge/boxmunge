@@ -108,6 +108,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             _pre_pass(paths, "the app admin heal", lambda: heal_app_admin(paths))
             _pre_pass(paths, "the gate socket heal", lambda: heal_gate_socket(paths))
             _pre_pass(paths, "the Caddy ingress heal", lambda: heal_ingress(paths))
+            from boxmunge.access import approving
+            _pre_pass(paths, "the access approval tidy-up", lambda: approving.tick(paths))
             from boxmunge.identity import idp_heal
             _pre_pass(paths, "the identity service heal", lambda: idp_heal.heal(paths))
     projects_dir = paths.projects

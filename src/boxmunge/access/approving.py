@@ -9,7 +9,8 @@ The order is: check, write the one-use marker with the receipt, change the
 access file, write the SSH keys, write `used`. A stop after the marker therefore never lets the
 approval run again. `settle` then finds the record and looks for the ids it was
 to make. If they are there, the approval was used. If not, nothing was granted,
-the request is voided, and the owner is told to have it asked again. Notices go out when the lock is free.
+the request is voided, and the owner is told to have it asked again. Root's health
+tick settles too, so nobody has to come by. Notices go out when the lock is free.
 """
 from __future__ import annotations
 
@@ -184,6 +185,14 @@ def settle(paths, via: str | None = None, *, wait: float | None = None) -> list[
         return []
     with _deciding(paths, via, wait) as deciding:
         return deciding.ended
+
+
+def tick(paths) -> None:
+    """Root's health tick. It leaves an approval in progress alone, and comes back in five minutes."""
+    try:
+        settle(paths, wait=0)
+    except TimeoutError:
+        pass
 
 
 @contextmanager
