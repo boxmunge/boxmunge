@@ -2,8 +2,8 @@
 """A project key's release command: checked by release_check, then run by the
 core with what that check pinned.
 
-commands/release_check.py belongs to the release core. This module is the only
-caller, and it runs nothing unless that check answered.
+This module is the only caller of commands/release_check.prepare, and nothing
+starts unless that check answered.
 """
 from __future__ import annotations
 
@@ -12,16 +12,13 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
 from boxmunge.access import caller
+from boxmunge.release_pin import SESSION_VAR
 
 if TYPE_CHECKING:
     from boxmunge.access.session import SessionIdentity
     from boxmunge.paths import BoxPaths
 
 RELEASE_FORMS = frozenset({"stage", "promote", "prod-deploy", "rollback"})
-# In the environment of everything a project key's session starts, never the
-# owner's. A release core that finds it runs only what release_check pinned.
-PROJECT_SESSION = "BOXMUNGE_PROJECT_SESSION"
-_MODULE = "boxmunge.commands.release_check"
 
 
 class ReleaseRefused(Exception):
@@ -29,8 +26,8 @@ class ReleaseRefused(Exception):
 
 
 def _prepare() -> Callable[..., object]:
-    from importlib import import_module
-    return import_module(_MODULE).prepare
+    from boxmunge.commands.release_check import prepare
+    return prepare
 
 
 def release_environment(paths: BoxPaths, form: str, project: str, args: list[str],
@@ -51,4 +48,4 @@ def release_environment(paths: BoxPaths, form: str, project: str, args: list[str
                              "changed. Ask the box's owner to look at the box's log.") from exc
     if refusal is not None:
         raise ReleaseRefused(refusal)
-    return {**os.environ, **extra, PROJECT_SESSION: "1"}
+    return {**os.environ, **extra, SESSION_VAR: "1"}

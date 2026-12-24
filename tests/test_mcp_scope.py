@@ -4,6 +4,7 @@ and each request asks again who is calling."""
 from __future__ import annotations
 
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -220,8 +221,8 @@ def test_a_tool_that_is_not_in_the_table_is_refused(box, ran, monkeypatch):
     assert "owner's" in refused(call_tool("check", {"project": "shop"})) and ran == []
 
 
-def test_a_release_is_refused_while_its_check_is_not_installed(box, ran, monkeypatch):
-    monkeypatch.setattr(release_seam, "_MODULE", "boxmunge.commands.no_such_module")
+def test_a_release_is_refused_when_its_check_cannot_be_loaded(box, ran, monkeypatch):
+    monkeypatch.setitem(sys.modules, "boxmunge.commands.release_check", None)
     for tool in ("stage", "promote", "prod_deploy"):
         assert "could not be checked" in refused(call_tool(tool, {"project": "shop"}))
     assert ran == []

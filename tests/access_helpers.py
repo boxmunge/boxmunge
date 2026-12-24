@@ -13,7 +13,7 @@ from boxmunge.access.ids import parse_public_key
 from boxmunge.access.schema import parse_access
 from boxmunge.access.tombstones import GENESIS, next_tombstone, read_ledger
 from boxmunge.access.view import AccessView
-from boxmunge.commands.release_seam import PROJECT_SESSION
+from boxmunge.release_pin import SESSION_VAR
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=timezone.utc)
 T = "2026-01-31T09:00:00Z"
@@ -153,5 +153,5 @@ def open_with_key(monkeypatch, tmp_path, n):
     file.write_text(f"publickey {make_key(n).line}\n")
     monkeypatch.setenv("SSH_USER_AUTH", str(file))
     # The shell sets this one itself; the test must leave none behind.
-    monkeypatch.setenv(PROJECT_SESSION, "1")
-    monkeypatch.delenv(PROJECT_SESSION)
+    monkeypatch.setenv(SESSION_VAR, "1")
+    monkeypatch.delenv(SESSION_VAR)

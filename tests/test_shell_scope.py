@@ -21,7 +21,7 @@ from boxmunge.access.command_scope import (
 from boxmunge.access.presets import CLASSES, FLAGS, UPLOAD
 from boxmunge.commands import release_seam, scoped_views
 from boxmunge.shell import ALLOWED_COMMANDS, OPERATOR_ONLY_COMMANDS, run_command
-from boxmunge.commands.release_seam import PROJECT_SESSION
+from boxmunge.release_pin import SESSION_VAR
 from tests.access_helpers import AGENT, AGENT_GRANT, AGENT_KEY, make_document, make_key, open_with_key, put_access
 
 # Named by the presets, added by later 0.14.1 parcels.
@@ -230,25 +230,25 @@ def test_every_process_of_a_project_key_carries_its_mark(form, box, ran, monkeyp
     named = {"status", "project-list", "access whoami"}
     run_command(command, [*verb, *([] if form in named else ["project.backup"] if form == "job run" else ["shop"])])
     run_command(command, [*verb, "--help"])
-    assert ran and all(call.sees[PROJECT_SESSION] == "1" for call in ran)
+    assert ran and all(call.sees[SESSION_VAR] == "1" for call in ran)
 
 
 def test_an_upload_of_a_project_key_carries_its_mark(box, ran):
     with pytest.raises(SystemExit):      # the stand-in for scp receives nothing
         run_command("scp", ["-t", "x"])
-    assert [(call.argv[0], call.sees[PROJECT_SESSION]) for call in ran] == [("/usr/bin/scp", "1")]
+    assert [(call.argv[0], call.sees[SESSION_VAR]) for call in ran] == [("/usr/bin/scp", "1")]
 
 
 def test_the_mark_is_the_shells_alone(box, ran, monkeypatch, tmp_path):
     """A client can neither send it nor drop it, and the owner never has it."""
-    sent = {PROJECT_SESSION: "0", "LANG": "C"}
+    sent = {SESSION_VAR: "0", "LANG": "C"}
     shell.restrict_environment(sent)
-    assert PROJECT_SESSION not in sent
-    monkeypatch.setenv(PROJECT_SESSION, "0")
-    assert run_command("check", ["shop"]) == 0 and ran.pop().sees[PROJECT_SESSION] == "1"
+    assert SESSION_VAR not in sent
+    monkeypatch.setenv(SESSION_VAR, "0")
+    assert run_command("check", ["shop"]) == 0 and ran.pop().sees[SESSION_VAR] == "1"
     open_with_key(monkeypatch, tmp_path, 1)
-    monkeypatch.setenv(PROJECT_SESSION, "1")
-    assert run_command("check", ["shop"]) == 0 and PROJECT_SESSION not in ran.pop().sees
+    monkeypatch.setenv(SESSION_VAR, "1")
+    assert run_command("check", ["shop"]) == 0 and SESSION_VAR not in ran.pop().sees
 
 
 def test_a_preset_covers_no_more_than_its_classes(box, ran, capsys):
@@ -352,8 +352,8 @@ def test_a_release_whose_check_does_not_answer_is_refused(form, prepare, box, ra
     assert "could not be checked" in said and "internal detail" not in said and ran == []
 
 
-def test_a_release_is_refused_while_the_check_is_not_installed(box, ran, capsys, monkeypatch):
-    monkeypatch.setattr(release_seam, "_MODULE", "boxmunge.commands.no_such_module")
+def test_a_release_is_refused_when_the_check_cannot_be_loaded(box, ran, capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "boxmunge.commands.release_check", None)
     assert "could not be checked" in refusal(capsys, "stage", "shop") and ran == []
 
 

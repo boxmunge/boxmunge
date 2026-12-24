@@ -17,7 +17,8 @@ from boxmunge.access import caller, command_scope, secret_audit
 from boxmunge.access.command_scope import FILTERED, Call, ScopeRefused
 from boxmunge.access.presets import PRESETS, UPLOAD
 from boxmunge.access.session import SessionRefused
-from boxmunge.commands.release_seam import PROJECT_SESSION, RELEASE_FORMS, ReleaseRefused, release_environment
+from boxmunge.commands.release_seam import RELEASE_FORMS, ReleaseRefused, release_environment
+from boxmunge.release_pin import SESSION_VAR
 
 if TYPE_CHECKING:
     from boxmunge.access.session import SessionIdentity
@@ -36,11 +37,11 @@ def open_session(paths: BoxPaths, command: str, args: list[str]) -> SessionIdent
 
     Marks this process's environment, which every process it starts inherits.
     The client has no say: restrict_environment has dropped what it sent."""
-    os.environ[PROJECT_SESSION] = "1"
+    os.environ[SESSION_VAR] = "1"
     try:
         session = caller.calling_session(paths)
         if session.is_owner:
-            del os.environ[PROJECT_SESSION]
+            del os.environ[SESSION_VAR]
         return session
     except SessionRefused as exc:
         _refuse(str(exc))
