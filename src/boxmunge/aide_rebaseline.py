@@ -63,7 +63,7 @@ _SECTIONS = ("Added entries:", "Removed entries:", "Changed entries:")
 
 
 class Skipped(Exception):
-    """AIDE is not set up on this box; nothing to do."""
+    """Nothing to do: AIDE is not set up, or the release this belongs to is not live."""
 
 
 def reported_paths(report: str) -> list[str]:
@@ -253,6 +253,11 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
 def _done(paths: BoxPaths, status: str, message: str, examples: list[str] | None = None) -> tuple[str, str]:
     _record(paths, status, message, examples)
     return status, message
+
+
+def failed(paths: BoxPaths, message: str) -> tuple[str, str]:
+    """Record that no verdict was reached, for health; returns what rebaseline would."""
+    return _done(paths, "failed", message)
 
 
 def health_row(paths: BoxPaths) -> tuple[str, str] | None:
