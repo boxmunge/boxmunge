@@ -16,6 +16,7 @@ import yaml
 import access0141_box as box
 
 OLD, BASE, NEW = "0.13.2", "0.14.0", "0.14.1"
+NEXT = "0.14.2"  # the source of NEW under a later number: what NEW itself upgrades to
 SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
 VERSION_PORT, ALERT_PORT, STORE_PORT = 47188, 47189, 47187
 VERSION_URL = f"http://127.0.0.1:{VERSION_PORT}"

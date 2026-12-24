@@ -4,8 +4,8 @@
 raw -> s132 (0.13.2, two projects, a plugin, off-site store, alert receiver)
     -> s140 (0.14.0, probation closed) -> s141 (0.14.1, probation closed)
 raw -> fresh141a (0.14.1 installed directly) -> fresh141 (with this test's services)
-raw -> plain140 (0.14.0 installed directly, one project, none of this test's systemd
-       units, and an AIDE database made after all that)
+raw -> plain140, plain132 (0.14.0 or 0.13.2 installed directly, one project, none of
+       this test's systemd units, and an AIDE database made after all that)
 """
 from __future__ import annotations
 
@@ -106,17 +106,24 @@ def _fresh141a() -> None:
     install(inside.NEW)
 
 
-def _plain140() -> None:
+def _plain(name: str, version: str) -> None:
     box.restore("raw")
-    install(inside.BASE)
+    install(version)
     inside.upload_release(inside.NEW)
     inside.wrap_tools()
     inside.offer(None)
-    box.push(inside.VERSION_SERVICE.encode(), "/usr/local/lib/vm-staging/version_service.py")
-    _logged("plain140", "boxmunge-server project-add alpha")
+    _logged(name, "boxmunge-server project-add alpha")
     ref = inside.put_bundle("alpha", 1)
-    _logged("plain140", f"prod-deploy alpha --ref {ref}", user="deploy")
-    _logged("plain140", "aideinit -y -f; ls -la /var/lib/aide; cat /opt/boxmunge/upgrade-root/aide-rules-written")
+    _logged(name, f"prod-deploy alpha --ref {ref}", user="deploy")
+    _logged(name, "aideinit -y -f; ls -la /var/lib/aide; cat /opt/boxmunge/upgrade-root/aide-rules-written")
+
+
+def _plain140() -> None:
+    _plain("plain140", inside.BASE)
+
+
+def _plain132() -> None:
+    _plain("plain132", inside.OLD)
 
 
 def _fresh141() -> None:
@@ -126,7 +133,7 @@ def _fresh141() -> None:
 
 
 BUILDERS = {"s132": _s132, "s140": _s140, "s141": _s141, "fresh141a": _fresh141a, "fresh141": _fresh141,
-            "plain140": _plain140}
+            "plain140": _plain140, "plain132": _plain132}
 
 
 def prepare(name: str) -> None:

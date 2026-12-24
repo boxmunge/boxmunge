@@ -260,6 +260,7 @@ def foreign(r):
 @row("T.11", "its port held: three attempts, one alert that it could not run, a warning and not an error", base="s141",
      source="self-test step 5")
 def port_held(r):
+    r.deploy("self-test", timeout=1800, say="ALL PASSED")  # an earlier failure would make this one "still"
     before = len(steps.alerts())
     box.root("systemd-run --unit=vm-port --collect python3 -c \"import socket, time; s = socket.socket(); "
              "s.bind(('127.0.0.1', 19876)); s.listen(); time.sleep(6000)\"")

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""K rows: an upgrade that stops because of deploy's keys, from s140."""
+"""K rows: an upgrade that stops because of deploy's keys, from s140 (K.1-K.6) and s141 (K.7-K.9)."""
 from __future__ import annotations
 
+import subprocess
 import time
 
 import access0141_box as box
@@ -21,6 +22,10 @@ def put_line(line: str, file: str = AUTHORIZED) -> None:
     box.root(f"cat /root/vm-line >> {file}; chown deploy:deploy {file}; chmod 600 {file}")
 
 
+def stops(r, since: int) -> list[dict]:
+    return [a for a in steps.alerts_since(r, since) if "stopped" in a["title"]]
+
+
 def still_old(r) -> None:
     r.deploy("version", say=inside.BASE)
     r.deploy("status", say="alpha")
@@ -38,7 +43,7 @@ def alerted(r):
            "journalctl -u boxmunge-auto-update.service -n 40 --no-pager -o cat", timeout=3000,
            say="from=")
     time.sleep(3)
-    told = [a for a in steps.alerts_since(r, before) if "stopped" in a["title"]]
+    told = stops(r, before)
     r.check(len(told) == 1, "one alert that the upgrade stopped")
     text = told[0]["message"]
     for words in ("before anything was switched over", f"upgrade --clear-blocklist {inside.NEW}", "from the deploy shell"):
@@ -64,7 +69,7 @@ def fixed(r):
     r.deploy("version", identity="owner2", say=inside.NEW)
 
 
-@row("K.3", "in a terminal the reason is printed and no alert is sent", base="s140", source="extra rows")
+@row("K.3", "from 0.14.0 in a terminal the reason is printed; 0.14.0's upgrader names no terminal, so the alert comes too", base="s140", source="extra rows")
 def terminal(r):
     put_line(option_line())
     inside.offer(inside.NEW)
@@ -72,7 +77,7 @@ def terminal(r):
     r.deploy(f"upgrade --target {inside.NEW}", options=("-tt",), expect=None, timeout=3000, say="from=")
     time.sleep(3)
     still_old(r)
-    r.check(not [a for a in steps.alerts_since(r, before) if "stopped" in a["title"]], "no such alert")
+    r.check(len(stops(r, before)) == 1, "one alert, as expected from 0.14.0's upgrader")
 
 
 @row("K.4", "a second key file with content, and /etc/boxmunge closed to deploy, each stop it by name",
@@ -80,7 +85,7 @@ def terminal(r):
 def others(r):
     box.root(f"cp /root/vm-owner-keys {AUTHORIZED} 2>/dev/null || sed -i '/^from=/d' {AUTHORIZED}")
     put_line(box.public("owner2"), "~deploy/.ssh/authorized_keys2")
-    steps.settled(r)
+    steps.after_stop(r)
     # A health tick holds the upgrade lock for a moment; the rows here are about the keys.
     box.root("systemctl stop boxmunge-health.timer")
     attempt = f"{inside.SHIM} clear-blocklist {inside.NEW}; {inside.upgrade(inside.NEW)}"
@@ -90,7 +95,7 @@ def others(r):
     box.root("rm ~deploy/.ssh/authorized_keys2; mkdir -p /etc/boxmunge; stat -c '%a' /etc/boxmunge > /root/vm-mode; "
              "chmod 700 /etc/boxmunge")
     try:
-        steps.settled(r)
+        steps.after_stop(r)
         inside.wrap_tools()
         r.root(attempt, expect=(1, 2), timeout=3000, say=("/etc/boxmunge", "chmod"))
         still_old(r)
@@ -101,7 +106,7 @@ def others(r):
 @row("K.5", "the installer killed between writing the key files and sshd's reload: the owner signs in; the next try finishes",
      base="after K.4", source="p2 row 8")
 def killed(r):
-    steps.settled(r)
+    steps.after_stop(r)
     inside.wrap_tools()
     box.root("systemctl stop boxmunge-health.timer")
     watcher = (f"until [ -s {steps.OWNER_KEYS} ]; do sleep 0.02; done; pkill -9 -f 'boxmunge-upgrade (target|run)'; "
@@ -125,13 +130,59 @@ def killed(r):
 @row("K.6", "the key files cannot be written on 0.14.1: the old configuration stays and the installer fails",
      base="after K.5", source="G8d, extra rows")
 def forced_render(r):
-    box.root(f"chattr +i {steps.OWNER_KEYS}")
+    steps.refuse_keys(r)
     try:
         r.root(f"rm -rf /root/vm-again; mkdir /root/vm-again; cd /root/vm-again; "
                f"tar xzf /root/vm-release/{inside.NEW}/boxmunge-{inside.NEW}.tar.gz; bash boxmunge/install.sh </dev/null",
                expect=tuple(range(1, 126)), timeout=3000)
         r.deploy("status", say="alpha")
     finally:
-        box.root(f"chattr -i {steps.OWNER_KEYS}")
+        steps.accept_keys()
     r.root("cd /root/vm-again && bash boxmunge/install.sh </dev/null", timeout=3000)
     r.deploy("status", say="alpha")
+
+
+def _stopping(r, options: tuple[str, ...] = (), *, drop: bool = False) -> list[dict]:
+    """deploy upgrades 0.14.1 to the next version, whose key step fails; returns the alerts about it."""
+    steps.settled(r)
+    inside.upload_release(inside.NEXT)
+    inside.wrap_tools()
+    inside.offer(inside.NEXT)
+    box.root("systemctl stop boxmunge-health.timer")
+    steps.refuse_keys(r)
+    before, command = len(steps.alerts()), f"upgrade --target {inside.NEXT}"
+    try:
+        if drop:
+            session = subprocess.Popen(box.ssh_argv("deploy", command, options=options), stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            r.root("until pgrep -f 'bash .*install[.]sh' >/dev/null; do sleep 0.2; done; pgrep -af 'bash .*install[.]sh'",
+                   say="install.sh", timeout=1200)
+            session.kill()
+            r.step("deploy with key owner (session killed while the installer ran)", command, session.wait(),
+                   session.communicate()[0], 0)
+            r.root("sleep 3; pgrep -af 'bash .*install[.]sh'", say="install.sh")
+            r.root("while pgrep -f 'bash .*install[.]sh' >/dev/null; do sleep 1; done; sleep 35; "
+                   "tail -n 15 $(ls -t /opt/boxmunge/logs/upgrade*.log | head -1)", timeout=1800, say="not ready")
+        else:
+            r.deploy(command, options=options, expect=None, timeout=3000, say="deploy's SSH keys are not ready")
+            time.sleep(3)
+        r.deploy("version", say=inside.NEW)
+        return stops(r, before)
+    finally:
+        steps.accept_keys()
+
+
+@row("K.7", "0.14.1's own upgrader stops on the keys at a terminal: the reason is read there and no alert is sent",
+     base="s141", source="after fresh-aide")
+def at_terminal(r):
+    r.check(not _stopping(r, ("-tt",)), "no alert that the upgrade stopped")
+
+
+@row("K.8", "the same without a terminal: one alert", base="s141", source="after fresh-aide")
+def no_terminal(r):
+    r.check(len(_stopping(r)) == 1, "one alert that the upgrade stopped")
+
+
+@row("K.9", "the same started at a terminal whose ssh session drops: one alert", base="s141", source="after fresh-aide")
+def dropped(r):
+    r.check(len(_stopping(r, ("-tt",), drop=True)) == 1, "one alert that the upgrade stopped")

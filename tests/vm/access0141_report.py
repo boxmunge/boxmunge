@@ -8,7 +8,7 @@ from collections import Counter
 import access0141_box as box
 
 ROW_MODULES = tuple(f"access0141_rows_{part}" for part in (
-    "upgrade", "scope", "revoke", "request", "rollback", "stop", "repair", "recovery", "more", "aide"))
+    "upgrade", "scope", "revoke", "request", "rollback", "stop", "repair", "recovery", "more", "aide", "first"))
 
 
 def write() -> None:

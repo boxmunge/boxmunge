@@ -111,6 +111,23 @@ def settled_lock(r: box.Recorder) -> None:
            timeout=700, say="lock free")
 
 
+def after_stop(r: box.Recorder) -> None:
+    """Before a retry after a stopped upgrade: its leftover `sleep 60` can still hold the lock."""
+    r.note("Waited 60 s after the stopped upgrade before the next try (see F5).")
+    time.sleep(60)
+    settled(r)
+
+
+def refuse_keys(r: box.Recorder) -> None:
+    """Make 0.14.1's key step stop: the file differs from what it renders and cannot be replaced.
+    A file with the right content is not written, so making it immutable alone would do nothing."""
+    r.root(f"echo '# changed by the VM test' >> {OWNER_KEYS}; chattr +i {OWNER_KEYS}; lsattr {OWNER_KEYS}", say="i")
+
+
+def accept_keys() -> None:
+    box.root(f"chattr -i {OWNER_KEYS}")
+
+
 def tick(r: box.Recorder, **options) -> str:
     """One health tick, as the timer runs it."""
     return r.root("systemctl start boxmunge-health.service; "

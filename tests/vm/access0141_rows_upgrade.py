@@ -23,6 +23,7 @@ def documented_check(r):
 @row("U.2", "0.14.0: a passkey is enrolled and the sensitive read works through the dashboard plugin", base="s140",
      source="G1")
 def passkey_before(r):
+    steps.settled(r)
     steps.enroll(r, "main")
     steps.browse(r, "main", steps.read("alpha", "project.logs"), say="200 {")
 
@@ -36,6 +37,8 @@ def before(r):
            "ls -la /opt/boxmunge/config; cat /opt/boxmunge/config/plugins.yml")
     r.root("docker exec $(docker ps -qf name=ops | head -1) python /app/call.py POST /v1/actions/jobs.list "
            "'{\"params\":{}}'", say="200 ")
+    # So that this test's own units are in AIDE's database, as an owner's own files are.
+    r.root("aideinit -y -f; ls -la /var/lib/aide", say="aide.db", timeout=2400)
 
 
 @row("U.4", "deploy upgrades 0.14.0 to 0.14.1 over SSH and reads the one-line enrolment summary", base="s140",

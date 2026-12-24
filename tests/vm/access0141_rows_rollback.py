@@ -160,7 +160,7 @@ def failed_upgrade(r, condition: str, where: str, says: str = "made to fail") ->
     wrap_when_installed(condition, says)
     r.root(inside.upgrade(inside.NEW), expect=None, timeout=3000,
            say=f"Rollback complete: reverted to {inside.BASE}")
-    r.root("systemctl stop vm-wrap; journalctl -u vm-wrap --no-pager -o cat | tail -3; cat /opt/boxmunge/upgrade-state/blocklist.json",
+    r.root("systemctl stop vm-wrap; journalctl -u vm-wrap --no-pager -o cat | grep -m1 wrapped; cat /opt/boxmunge/upgrade-state/blocklist.json",
            say=("wrapped", inside.NEW))
     r.note(f"meant to fail at: {where}")
     r.deploy("version", say=inside.BASE)

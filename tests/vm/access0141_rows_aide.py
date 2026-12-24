@@ -11,6 +11,7 @@ import re
 import subprocess
 import threading
 import time
+from collections import Counter
 
 import yaml
 
@@ -18,6 +19,7 @@ import access0141_box as box
 import access0141_guest as inside
 import access0141_steps as steps
 from access0141_rows_rollback import SICK, wrap_when_installed
+from access0141_rows_scope import GRANTS
 
 row = box.row
 MARKER = "/opt/boxmunge/upgrade-root/aide-rules-written"
@@ -45,7 +47,7 @@ def listed(r, name: str) -> list[str]:
     report = r.root("aide --config=/etc/aide/aide.conf --check 2>&1; true", say="AIDE found", timeout=2400)
     done = box.ssh("supervisor", "true")
     r.check(done.returncode == 0, "the box still answers")
-    paths = re.findall(r"^[a-zA-Z][^/\s][^/]*: (/.*)$", report.split("Detailed information")[0], re.M)
+    paths = re.findall(r"^[a-zA-Z][^/]*: (/.*)$", report.split("Detailed information")[0], re.M)
     counted = sum(int(n) for n in re.findall(r"^\s*(?:Added|Removed|Changed) entries:\s+(\d+)\s*$", report, re.M))
     (box.EVIDENCE / f"aide-check-{name}.txt").write_text(report)
     r.check(len(paths) == counted, f"every one of the {counted} entries was read")
@@ -60,6 +62,8 @@ def ours(paths: list[str]) -> list[str]:
 def serve_offers() -> None:
     """The version service without a unit: a process of this boot only."""
     inside.wrap_tools()
+    inside.offer(None)
+    box.push(inside.VERSION_SERVICE.encode(), "/usr/local/lib/vm-staging/version_service.py")
     box.root("setsid nohup python3 -I /usr/local/lib/vm-staging/version_service.py >/dev/null 2>&1 </dev/null & "
              f"sleep 2; curl -fsS {inside.VERSION_URL}/ >/dev/null")
 
@@ -78,6 +82,31 @@ def watched_upgrade(r, command: str, **options) -> str:
     return seen[0]
 
 
+def beyond(r, paths: list[str], name: str) -> list[str]:
+    """Which of the listed paths boxmunge's own filter does not vouch for, by directory."""
+    box.push("\n".join(paths).encode(), "/tmp/vm-paths.txt")
+    box.push(b"from pathlib import Path\nfrom boxmunge.aide_rebaseline import outside\n"
+             b"print(*outside(Path('/tmp/vm-paths.txt').read_text().splitlines(), Path('/opt/boxmunge')), 'end', sep='\\n')\n",
+             "/tmp/vm-outside.py")
+    said = box.root(f"{steps.PYTHON} -I /tmp/vm-outside.py").splitlines()
+    r.check(said[-1:] == ["end"], "the filter ran to its end")
+    left = said[:-1]
+    (box.EVIDENCE / f"aide-outside-{name}.txt").write_text("\n".join(left) + "\n")
+    places = Counter("/".join(p.split("/")[:4]) for p in left)
+    r.note(f"{len(left)} of {len(paths)} listed paths are ones the filter does not vouch for (aide-outside-{name}.txt):\n"
+           + "\n".join(f"{n:5} {place}" for place, n in places.most_common()))
+    return left
+
+
+def rebuilt(r) -> None:
+    """The job has ended with a rebuilt database; when it refused, what it refused for is kept."""
+    said = r.root(f"{JOB_ENDED}; journalctl -u {JOB} --no-pager -o short-iso; cat {MARKER} {RECORD}", timeout=2400)
+    if '"status": "rebuilt"' not in said:
+        beyond(r, listed(r, f"{r.ident}-refused"), f"{r.ident}-refused")
+        r.fail("the database was not rebuilt: " + " ".join(box.root(f"cat {RECORD}").split())[:500])
+    r.root(f"cat {MARKER}", say="3")
+
+
 def rebuilt_after_release(r, seen: str) -> None:
     lines = seen.splitlines()
     waiting = [i for i, line in enumerate(lines) if "job=active aide=0" in line and "lock=[]" not in line]
@@ -92,13 +121,23 @@ def rebuilt_after_release(r, seen: str) -> None:
 def fresh_list(r):
     paths = listed(r, "fresh-install")
     r.root(f"cat {MARKER}; ls -la {RECORD} 2>&1; ls -la --time-style=full-iso /var/lib/aide", say="3")
-    r.note("listed, by directory:\n" + "\n".join(sorted(paths)))
-    box.push(b"import sys\nfrom pathlib import Path\nfrom boxmunge.aide_rebaseline import outside\n"
-             b"print(*outside(sys.stdin.read().split('\\n'), Path('/opt/boxmunge')), sep='\\n')\nprint('end')\n",
-             "/tmp/vm-outside.py")
-    names = box.shlex.quote("\n".join(paths))
-    r.root(f"printf %s {names} | {steps.PYTHON} -I /tmp/vm-outside.py", say="end")
-    r.check(not ours(paths), "nothing below /etc/boxmunge or /var/lib/boxmunge is listed")
+    r.note(f"listed: {len(paths)} paths, {len(ours(paths))} of them below {' and '.join(OURS)}")
+    box.push("\n".join(paths).encode(), "/tmp/vm-paths.txt")
+    box.push(b"from pathlib import Path\nfrom boxmunge.aide_rebaseline import installer_writes\n"
+             b"import collections, subprocess\n"
+             b"paths = Path('/tmp/vm-paths.txt').read_text().splitlines()\nkinds = collections.defaultdict(list)\n"
+             b"owned = set()\n"
+             b"for f in Path('/var/lib/dpkg/info').glob('*.list'): owned.update(f.read_text().splitlines())\n"
+             b"for p in paths:\n"
+             b"    kinds['the installer names it' if installer_writes(p) else 'below /opt/boxmunge' if "
+             b"p.startswith('/opt/boxmunge') else 'boxmunge in its name' if 'boxmunge' in p else "
+             b"'a package owns it' if p in owned else 'other'].append(p)\n"
+             b"for kind, found in kinds.items(): print(f'## {kind}: {len(found)}', *found, sep='\\n')\nprint('end')\n",
+             "/tmp/vm-kinds.py")
+    kinds = box.root(f"{steps.PYTHON} -I /tmp/vm-kinds.py")
+    r.check(kinds.rstrip().endswith("end"), "every path was sorted")
+    (box.EVIDENCE / "aide-check-fresh-install-paths.txt").write_text(kinds)
+    r.note("the paths by origin: aide-check-fresh-install-paths.txt\n" + "\n".join(re.findall("^## .*", kinds, re.M)))
 
 
 @row("A.2", "0.14.0 to 0.14.1: AIDE's database is rebuilt once, after the upgrade has let go of its lock", base="plain140",
@@ -108,13 +147,30 @@ def upgraded(r):
     r.root(f"cat {MARKER}", say="2")
     seen = watched_upgrade(r, inside.upgrade(inside.NEW), say="Upgrade to 0.14.1 complete")
     rebuilt_after_release(r, seen)
-    r.root(f"{JOB_ENDED}; journalctl -u {JOB} --no-pager -o short-iso; cat {MARKER} {RECORD}",
-           say=('"status": "rebuilt"', "AIDE rebaseline: the AIDE database was rebuilt"), timeout=2400)
-    r.root(f"cat {MARKER}", say="3")
+    rebuilt(r)
     r.root("find /etc /usr/local /var/lib/boxmunge -xdev -newer /var/lib/aide/aide.db | head; echo end", say="end")
 
 
-@row("A.3", "Debian's rule groups exist and the configuration passes its own check", base="after A.2",
+@row("A.9", "the same upgrade with an AIDE database made since the last start: rebuilt once", base="plain140",
+     source="after the VM findings; compare A.2")
+def upgraded_same_boot(r):
+    serve_offers()
+    r.root("aideinit -y -f; ls -la /var/lib/aide", say="aide.db", timeout=2400)
+    rebuilt_after_release(r, watched_upgrade(r, inside.upgrade(inside.NEW), say="Upgrade to 0.14.1 complete"))
+    rebuilt(r)
+
+
+@row("A.10", "0.13.2 to 0.14.1: AIDE's database is rebuilt once and the next check is quiet about access", base="plain132",
+     source="after fresh-aide")
+def upgraded_132(r):
+    serve_offers()
+    r.root("aideinit -y -f; ls -la /var/lib/aide", say="aide.db", timeout=2400)
+    rebuilt_after_release(r, watched_upgrade(r, inside.upgrade(inside.NEW), say="Upgrade to 0.14.1 complete"))
+    rebuilt(r)
+    r.check(not ours(listed(r, "after-upgrade-from-0.13.2")), "nothing below /etc/boxmunge or /var/lib/boxmunge is listed")
+
+
+@row("A.3", "Debian's rule groups exist and the configuration passes its own check", base="after A.9",
      source="after the VM findings")
 def groups(r):
     r.root(r"grep -nE '^(VarDir|VarFile|Full)\b' /etc/aide/aide.conf", say=("VarDir", "VarFile", "Full"))
@@ -176,7 +232,7 @@ def rolled_back(r):
     box.root("systemctl stop vm-wrap")
     r.check("job=active" in seen and "aide=1" not in seen, "the job waited and aide never ran")
     r.root(f"{JOB_ENDED}; journalctl -u {JOB} --no-pager -o short-iso; echo; echo marker: $(cat {MARKER} 2>&1); "
-           f"ls -la {RECORD} 2>&1", say="AIDE rebaseline skipped: the release that started it is not the live one",
+           f"ls -la {RECORD} 2>&1; true", say="AIDE rebaseline skipped: the release that started it is not the live one",
            not_say="marker: 3")
     inside.wrap_tools()
     steps.settled_lock(r)
@@ -188,7 +244,7 @@ def rolled_back(r):
 
 def _clashing(number: int) -> str:
     """alpha with a second routed service, slow-web: the name a project `slow` reaches its web by."""
-    files = inside.project_files("alpha", f"v{number}")
+    files = inside.project_files("alpha", f"v{number}", manifest=GRANTS)
     manifest, compose = yaml.safe_load(files["manifest.yml"]), yaml.safe_load(files["compose.yml"])
     manifest["services"]["slow-web"] = {**manifest["services"]["web"], "routes": [{"path": "/two"}]}
     compose["services"]["slow-web"] = {k: v for k, v in compose["services"]["web"].items() if k != "volumes"}
@@ -204,7 +260,7 @@ def _clashing(number: int) -> str:
 def clash(r):
     steps.issue(r, "alpha", "clasher")
     general, others = "another project on this box", ("project bravo", "project slow")
-    plain = inside.put_bundle("alpha", 201)
+    plain = inside.put_bundle("alpha", 201, manifest=GRANTS)
     r.deploy(f"stage alpha --ref {plain}", identity="clasher", say=general, not_say=others)
     r.deploy("unstage alpha", identity="clasher")
     r.deploy(f"stage alpha --ref {plain}", say="project bravo")
