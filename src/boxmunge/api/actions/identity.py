@@ -41,6 +41,8 @@ ROLE_PATTERN = "[a-z][a-z0-9_-]{0,31}"
 USER_PATTERN = "[0-7][0-9a-hjkmnp-tv-z]{25}"
 TTL_MIN, TTL_MAX = 600, 1_209_600
 _SSH_KINDS = frozenset({PrincipalKind.OPERATOR, PrincipalKind.AGENT})
+# A project agent's presets, not these kinds, open an action to it.
+_CALLER_KINDS = _SSH_KINDS | {PrincipalKind.PROJECT_AGENT}
 
 PROJECT: dict[str, Any] = {
     "type": "string", "pattern": "[a-z0-9][a-z0-9-]{0,62}",
@@ -81,7 +83,7 @@ def helper_call(paths: Any, verb: str, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _call(ctx: ActionContext, verb: str, args: dict[str, Any]) -> dict[str, Any]:
-    if ctx.principal.kind not in _SSH_KINDS:
+    if ctx.principal.kind not in _CALLER_KINDS:
         raise ActionError(ErrorCode.UNAVAILABLE, f"Identity commands run over SSH: {cmd_hint('identity ...')}")
     return helper_call(ctx.paths, verb, args)
 

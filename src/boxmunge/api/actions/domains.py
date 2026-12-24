@@ -81,14 +81,17 @@ def _unreadable_note(unreadable: list[str]) -> str:
             f"(domains.list says why), so this answer may be incomplete.")
 
 
+def no_such_domain(domain: str, note: str = "") -> ActionError:
+    return ActionError(ErrorCode.NOT_FOUND, f"No project on this box serves {domain}.{note}")
+
+
 def _domain_lookup(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     index = collect(ctx.paths)
     domain = normalise(params["domain"])
     matches = lookup(index, domain)
     unreadable = unreadable_projects(index)
     if not matches:
-        raise ActionError(ErrorCode.NOT_FOUND, f"No project on this box serves {domain}."
-                          + _unreadable_note(unreadable))
+        raise no_such_domain(domain, _unreadable_note(unreadable))
     if matches[0].via == WILDCARD and not wildcard_trusted(index):
         # One of those projects may serve it exactly, which beats the wildcard.
         raise ActionError(ErrorCode.CONFLICT,

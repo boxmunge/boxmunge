@@ -22,6 +22,7 @@ from typing import Any, Callable
 from boxmunge.access.presets import ACTION_SCOPES, SCOPE_PROJECT
 from boxmunge.api.context import ActionContext
 from boxmunge.api.param_tiers import tier_rule_problem
+from boxmunge.api.project_scope import preset_refusal
 from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal, supervisor_refusal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk
@@ -153,6 +154,8 @@ class Registry:
         return tuple(self._actions[name] for name in sorted(self._actions))
 
     def available_to(self, principal: Principal) -> tuple[Action, ...]:
+        if principal.kind is PrincipalKind.PROJECT_AGENT:
+            return tuple(a for a in self.actions() if preset_refusal(principal, a) is None)
         return tuple(
             a for a in self.actions()
             if refusal(principal, a.tier, agent_allowed=a.agent_allowed) is None
