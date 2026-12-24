@@ -29,11 +29,12 @@ def fd_path(fd):
 
 @pytest.fixture
 def box(installed, paths):  # noqa: F811
-    for name, doc in (("plugin-policy.yml", {"version": 1, "app_data": True}),
-                      ("plugin-root-flags.yml", {"version": 1, "sensitive": {"shop": {"dashboard": ["project.logs"]}},
-                                                 "security": ["dashboard"]})):
-        (paths.config / name).write_text(yaml.safe_dump(doc))
-        (paths.config / name).chmod(0o644)
+    policy = paths.config / "plugin-policy.yml"
+    policy.write_text(yaml.safe_dump({"version": 1, "app_data": True}))
+    policy.chmod(0o644)
+    RootFlags.grant_sensitive(paths, "shop", "dashboard", "project.logs")
+    RootFlags.set_security(paths, "dashboard", True)
+    BoxConsent.add(paths, "shop", "dashboard", "observe", "root")      # ends a grant: a tombstone
     paths.deploy_state.mkdir(parents=True, exist_ok=True)
     paths.project_deploy_state("shop").write_text(json.dumps({"current_ref": "r1", "deployed_at": "s1"}))
     consent = paths.config / "plugin-consent"

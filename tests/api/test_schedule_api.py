@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from boxmunge import plugin_policy
+from boxmunge.plugin_access import BoxConsent
 from boxmunge.api.actions import build_registry
 from boxmunge.api.actions.schedule import SCHEDULE
 from boxmunge.api.audit import AuditLog
@@ -28,9 +29,9 @@ def installed(paths, monkeypatch):
     paths.audit_log.touch()
     registration = {'version': 1, 'plugins': {'dashboard': {
         'revision': 'r1', 'host': 'ui.example.com', 'uid': 62000, 'grant': {}, 'release': {'role': 'ui'}}}}
-    for name, doc in (('plugins.yml', registration), ('plugin-access.yml', {'version': 1, 'entries': {}})):
-        (paths.config / name).write_text(yaml.safe_dump(doc))
-        (paths.config / name).chmod(0o644)
+    (paths.config / 'plugins.yml').write_text(yaml.safe_dump(registration))
+    (paths.config / 'plugins.yml').chmod(0o644)
+    BoxConsent.create_empty(paths)
     auth = SimpleNamespace(grants=PluginGrants(paths, owner=os.getuid()),
                            ceremonies=SimpleNamespace(states=lambda principal, allows: []))
     invoker = Invoker(build_registry(), paths, StubHost(schedule=fixture.schedule(1797595200.0)),

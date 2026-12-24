@@ -85,6 +85,15 @@ def _no_ready_wait_without_docker(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _enrolment_without_root(monkeypatch):
+    """Registering and deleting a project ask a root helper to enrol it and to end
+    its access: no test runs sudo.
+    tests/test_access_enrolment.py runs the helper's own functions in-process."""
+    for name in ("enrol", "end"):
+        monkeypatch.setattr(f"boxmunge.consent_snapshot_client.{name}", lambda paths, project: True)
+
+
+@pytest.fixture(autouse=True)
 def _autofix_probe_without_docker(request, monkeypatch):
     """Outside the integration tier the scan's urgent-autofix probe (a
     `docker run` in the image) finds the image not patchable. So every test

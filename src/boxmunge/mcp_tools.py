@@ -388,9 +388,9 @@ def _tool_project_add(name: str) -> dict:
     from boxmunge.project_registry import add_project
     paths = _get_paths()
     def do_add() -> int:
-        add_project(name, paths)
+        enrolled = add_project(name, paths)
         print(f"Project '{name}' registered.")
-        return 0
+        return 0 if enrolled else 1
     return capture_tool_call(do_add)
 
 

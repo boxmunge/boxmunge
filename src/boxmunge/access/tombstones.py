@@ -7,7 +7,7 @@ short or changed is noticed. Pure functions over bytes; the store does the
 opening, locking and writing.
 
 A line written by a later release may have a kind or fields unknown here. It
-still counts, by its id and by its fingerprint if it has one, and is kept.
+still counts, by its id and by its key if it has one, and is kept.
 """
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from boxmunge.access.ids import (
-    ACCESS_FILE, AccessFileError, IdKind, check_id, format_time, is_id, is_service_id, one_of,
-    text, time_text,
+    ACCESS_FILE, AccessFileError, IdKind, check_id, format_time, is_id, is_service_id, nonempty,
+    one_of, text, time_text,
 )
 from boxmunge.closed_manifest import shown
 
@@ -32,6 +32,7 @@ REPAIR_COMMAND = "sudo boxmunge-server access verify --repair"
 _TOMBSTONE_KINDS = {kind.name.lower(): kind for kind in (
     IdKind.CREDENTIAL, IdKind.GRANT, IdKind.PRINCIPAL, IdKind.PROJECT, IdKind.PAIRING)}
 _BY = "by must be a principal id or a platform service."
+_KEY = ("fingerprint", "public_key")
 _REQUIRED = ("seq", "kind", "id", "revoked_at", "by", "reason", "prev")
 
 
@@ -44,7 +45,8 @@ class Tombstone:
     seq: int
     kind: str
     id: str
-    fingerprint: str | None      # a credential's; absent from the line otherwise
+    fingerprint: str | None      # a credential's, as is the next; absent from the line otherwise
+    public_key: str | None
     revoked_at: str
     by: str
     reason: str
@@ -75,12 +77,12 @@ def _tombstone(record: dict, seq: int, prev: str) -> Tombstone:
     # Any service counts here: a later release may have more of them.
     if not is_id(IdKind.PRINCIPAL, record["by"]) and not text(record["by"], "by").startswith("svc:"):
         raise ValueError(_BY)
-    fingerprint = record.get("fingerprint")
-    if kind == "credential":
-        text(fingerprint, "fingerprint")       # as the access file had it; compared as it is
+    if kind == "credential":                   # both as the access file had them; compared as they are
+        text(record.get("fingerprint"), "fingerprint")
+        nonempty(record.get("public_key"), "public_key")
     digest = "sha256:" + hashlib.sha256(_canonical(record)).hexdigest()
     known = {name: record[name] for name in _REQUIRED}
-    known["fingerprint"] = fingerprint if isinstance(fingerprint, str) else None
+    known |= {name: record[name] if isinstance(record.get(name), str) else None for name in _KEY}
     kept = {name: value for name, value in record.items() if known.get(name) is None}
     return Tombstone(**known, hash=digest, extra=MappingProxyType(kept))
 
@@ -134,12 +136,12 @@ def read_ledger(data: bytes | None, head: str, *, unreadable: str | None = None)
 
 
 def next_tombstone(ledger: Ledger, *, kind: str, id: str, by: str, reason: str, revoked_at: datetime,
-                   fingerprint: str | None = None) -> Tombstone:
+                   fingerprint: str | None = None, public_key: str | None = None) -> Tombstone:
     """The entry that follows *ledger*; its hash is the head to record."""
     if ledger.fault:
         raise AccessFileError(f"Nothing was revoked. {ledger.fault}")
-    if one_of(tuple(_TOMBSTONE_KINDS))(kind, "kind") != "credential" and fingerprint is not None:
-        raise ValueError("fingerprint belongs to a credential only.")
+    if one_of(tuple(_TOMBSTONE_KINDS))(kind, "kind") != "credential" and (fingerprint or public_key):
+        raise ValueError("fingerprint and public_key belong to a credential only.")
     if not is_id(IdKind.PRINCIPAL, by) and not is_service_id(by):
         raise ValueError(_BY)
     if any(entry.id == id for entry in ledger.entries):
@@ -147,7 +149,8 @@ def next_tombstone(ledger: Ledger, *, kind: str, id: str, by: str, reason: str, 
     seq = len(ledger.entries) + 1
     record = {"seq": seq, "kind": kind, "id": id, "revoked_at": format_time(revoked_at), "by": by,
               "reason": reason, "prev": ledger.head}
-    entry = _tombstone(record | ({} if fingerprint is None else {"fingerprint": fingerprint}), seq, ledger.head)
+    key = {name: value for name, value in zip(_KEY, (fingerprint, public_key)) if value is not None}
+    entry = _tombstone(record | key, seq, ledger.head)
     if sum(len(item.line) for item in (*ledger.entries, entry)) > TOMBSTONES_MAX_BYTES:
         raise AccessFileError(f"Nothing was revoked: {TOMBSTONES_FILE} would pass {TOMBSTONES_MAX_BYTES} bytes.")
     return entry

@@ -102,9 +102,30 @@ def test_a_revoked_consent_refuses_the_next_read_immediately(installed, paths): 
     before = ACCESS.loads
     assert request(app, 'app.data', params)[0] == 200
     assert ACCESS.loads == before                    # nothing changed: nothing re-read
-    access = paths.config / 'plugin-access.yml'
-    access.write_text('version: 1\nentries: {}\n')   # revoke, with no time passing
-    access.chmod(0o644)
+    BoxConsent.remove(paths, 'shop', 'dashboard')     # with no time passing
+    status, result = request(app, 'app.data', params)
+    assert status == 403, result
+
+
+@pytest.mark.parametrize('file', ['access_file', 'access_tombstones'])
+def test_either_access_file_alone_ends_a_cached_decision(installed, paths, file):  # noqa: F811
+    """The tombstones change first, so a revocation holds before the access file is written."""
+    app, calls, _ = installed
+    BoxConsent.add(paths, 'blog', 'dashboard', 'observe', 'root')
+    BoxConsent.remove(paths, 'blog', 'dashboard')     # both files exist from here on
+    BoxConsent.add(paths, 'shop', 'dashboard', 'observe', 'root')
+    files = (paths.access_file, paths.access_tombstones)
+    before = {f: f.read_bytes() for f in files}
+    BoxConsent.remove(paths, 'shop', 'dashboard')
+    after = {f: f.read_bytes() for f in files}
+    for f in files:
+        f.write_bytes(before[f])
+    params = {'project': 'shop', 'name': 'summary'}
+    assert request(app, 'app.data', params)[0] == 200
+    loads = ACCESS.loads
+    assert request(app, 'app.data', params)[0] == 200 and ACCESS.loads == loads
+    changed = getattr(paths, file)
+    changed.write_bytes(after[changed])
     status, result = request(app, 'app.data', params)
     assert status == 403, result
 

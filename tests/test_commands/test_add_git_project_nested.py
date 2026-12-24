@@ -81,6 +81,22 @@ def test_the_nested_compose_is_checked_with_the_target_recorded(
     assert "WARN: bad mount. prod-deploy refuses" in capsys.readouterr().out
 
 
+def test_the_nested_compose_is_checked_after_the_enrolment(paths, origin, _no_compose_resolution, monkeypatch) -> None:
+    steps = []
+    monkeypatch.setattr("boxmunge.consent_snapshot_client.enrol", lambda *a: steps.append("enrolled") or True)
+    _no_compose_resolution.side_effect = lambda *a: steps.append("checked")
+    assert _add(paths, origin[0]) == 0
+    assert steps == ["enrolled", "checked"]
+
+
+def test_a_project_that_is_not_enrolled_is_still_finished(paths, origin, monkeypatch, capsys) -> None:
+    monkeypatch.setattr("boxmunge.consent_snapshot_client.enrol", lambda *a: False)
+    assert _add(paths, origin[0]) == 1
+    out = capsys.readouterr().out
+    assert "Run 'prod-deploy foo-uat'" in out and "did you mean" in out
+    assert load_registered_projects(paths) == {"foo-uat"}
+
+
 def _raise(e: Exception) -> None:
     raise e
 

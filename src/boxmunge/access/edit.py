@@ -96,22 +96,28 @@ def _without(access: AccessFile, id: str) -> tuple[AccessFile, list[_Entry]]:
 
 # --- adding -----------------------------------------------------------------
 
-def _added(access: AccessFile, section: str, key: str, row) -> AccessFile:
+def _added(access: AccessFile, section: str, new: Mapping[str, Any]) -> AccessFile:
     rows = getattr(access, section)
-    if key in rows or any(kept.key == key for kept in access.inert_in(section)):
-        raise AccessFileError(f"{key} is already in the {section} of {ACCESS_FILE}.")
-    return _checked(replace(access, **{section: MappingProxyType({**rows, key: row})}))
+    for key in new:
+        if key in rows or any(kept.key == key for kept in access.inert_in(section)):
+            raise AccessFileError(f"{key} is already in the {section} of {ACCESS_FILE}.")
+    return _checked(replace(access, **{section: MappingProxyType({**rows, **new})}))
 
 
 def add_project(access: AccessFile, name: str, project: Project) -> AccessFile:
-    return _added(access, "projects", name, project)
+    return _added(access, "projects", {name: project})
+
+
+def add_projects(access: AccessFile, projects: Mapping[str, Project]) -> AccessFile:
+    """Many at once, checked once: checking a large file for each would take minutes."""
+    return _added(access, "projects", projects)
 
 
 def add_principal(access: AccessFile, principal_id: str, principal: Principal) -> AccessFile:
     if isinstance(principal, PluginPrincipal) and any(
             row.raw.get("plugin") == principal.plugin for row in access.inert_in("principals")):
         raise AccessFileError(f"Plugin {principal.plugin} already has a principal, kept but not in force.")
-    return _added(access, "principals", principal_id, principal)
+    return _added(access, "principals", {principal_id: principal})
 
 
 def add_credential(access: AccessFile, ledger: Ledger, credential_id: str, credential: Credential) -> AccessFile:
@@ -121,13 +127,13 @@ def add_credential(access: AccessFile, ledger: Ledger, credential_id: str, crede
     view = AccessView(access, ledger)
     if holder := view.credential_for_key(credential.fingerprint):
         raise AccessFileError(f"This key is already in {ACCESS_FILE}, as {holder}.")
-    newest = view.newest_for_key(credential.fingerprint)
+    newest = view.newest_for_key(credential.fingerprint, credential.public_key)
     if newest and credential.reinstates is None:
         raise AccessFileError(f"This key was revoked at {newest.revoked_at}: {newest.reason}. "
                               "Adding it again must say that it is reinstated.")
     if credential.reinstates != (newest and newest.hash):
         raise AccessFileError("reinstates must name the newest revocation of this key.")
-    return _added(access, "credentials", credential_id, credential)
+    return _added(access, "credentials", {credential_id: credential})
 
 
 def add_grant(access: AccessFile, grant: Grant) -> AccessFile:
@@ -138,10 +144,13 @@ def add_grant(access: AccessFile, grant: Grant) -> AccessFile:
 
 
 def set_flags(access: AccessFile, principal_id: str, flags: Flags) -> AccessFile:
-    """Give a plugin principal these flags, in place of any it has."""
+    """Give a plugin principal these flags, in place of any it has. With none set, no row is kept."""
     if any(row.key == principal_id for row in access.inert_in("flags")):
         raise AccessFileError(f"The flags of {principal_id} are kept but not in force, and cannot be changed here.")
-    return _checked(replace(access, flags=MappingProxyType({**access.flags, principal_id: flags})))
+    rows = {**access.flags, principal_id: flags}
+    if not flags.security_view:
+        del rows[principal_id]
+    return _checked(replace(access, flags=MappingProxyType(rows)))
 
 
 # --- removing ---------------------------------------------------------------
@@ -150,6 +159,12 @@ def credentials_of(access: AccessFile, principal_id: str) -> tuple[str, ...]:
     """The ids of every key this principal has in the file, in force or not."""
     return tuple(entry.id for entry in _entries(access)
                  if entry.section == "credentials" and entry.row["principal"] == principal_id)
+
+
+def names_project(access: AccessFile, project_id: str) -> bool:
+    """Whether any row but the project's own holds its id, in force or not, in
+    whatever field: a row a later release wrote may name it in one unknown here."""
+    return render_access(access).count(project_id.encode()) > 1
 
 
 def remove_project(access: AccessFile, project_id: str) -> AccessFile:
@@ -228,8 +243,10 @@ def _revoked(access, ledger, section, id, along, by, reason, now) -> Revoked:
     for entry in (first, *(entry for entry in gone if entry.section in along)):
         if entry.id in known:
             continue
+        known.add(entry.id)                    # two rows kept but not in force may share an id
+        key = {name: entry.row[name] for name in ("fingerprint", "public_key")} \
+            if entry.section == "credentials" else {}
         new.append(next_tombstone(ledger, kind=_KINDS[entry.section], id=entry.id, by=by, reason=reason,
-                                  revoked_at=now, fingerprint=entry.row["fingerprint"]
-                                  if entry.section == "credentials" else None))
+                                  revoked_at=now, **key))
         ledger = replace(ledger, entries=(*ledger.entries, new[-1]))
     return _checked(replace(left, head=ledger.head)), tuple(new)

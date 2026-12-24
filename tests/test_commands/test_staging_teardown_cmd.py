@@ -124,3 +124,64 @@ def test_the_reason_is_required(argv) -> None:
     with pytest.raises(SystemExit) as e:
         cmd_staging_teardown_all(argv)
     assert e.value.code == 2
+
+
+# --- the files an older release reads ----------------------------------------
+
+def _record(monkeypatch, *, access=None, jobs=None):
+    calls = []
+
+    def step(name, error):
+        def run(paths):
+            calls.append(name)
+            if error:
+                raise error
+            return [] if name == "access" else 0
+        return run
+    monkeypatch.setattr("boxmunge.access.downgrade.write_version1", step("access", access))
+    monkeypatch.setattr("boxmunge.api.job_downgrade.strip_identity_fields", step("jobs", jobs))
+    monkeypatch.setattr("boxmunge.commands.staging_teardown_cmd.project_dirs",
+                        lambda paths: calls.append("projects") or [])
+    return calls
+
+
+@pytest.mark.parametrize("access, jobs, titles", [
+    (None, None, []),
+    (RuntimeError("disk"), None, ["boxmunge rollback: plugin access not carried back"]),
+    (None, OSError("disk"), ["boxmunge rollback: job records not rewritten"]),
+])
+def test_the_access_files_come_first_and_no_failure_stops_the_rest(
+        paths, monkeypatch, capsys, access, jobs, titles) -> None:
+    calls = _record(monkeypatch, access=access, jobs=jobs)
+    sent, notify = _alerts()
+    with notify:
+        assert run_staging_teardown_all(paths, "platform-rollback") == 0
+    assert calls == ["access", "jobs", "projects"]
+    assert [a["title"] for a in sent] == titles
+    assert ("disk" in capsys.readouterr().err) is bool(titles)
+
+
+def test_a_rollback_between_releases_with_the_access_file_prepares_nothing(paths, monkeypatch) -> None:
+    calls = _record(monkeypatch)
+    monkeypatch.setattr("boxmunge.access.downgrade.rollback_reads_version1", lambda paths: False)
+    assert run_staging_teardown_all(paths, "platform-rollback") == 0
+    assert calls == ["projects"]
+
+
+def test_removed_project_keys_are_alerted(paths, monkeypatch) -> None:
+    _record(monkeypatch)
+    monkeypatch.setattr("boxmunge.access.downgrade.write_version1",
+                        lambda paths: ["Access: written.", "WARNING: 2 project keys were removed."])
+    sent, notify = _alerts()
+    with notify:
+        run_staging_teardown_all(paths, "platform-rollback")
+    assert [a["body"] for a in sent] == ["2 project keys were removed."]
+
+
+def test_the_arguments_an_older_shim_passes_are_accepted(monkeypatch) -> None:
+    """0.14.0's shim runs exactly this during an upgrade to a later release."""
+    monkeypatch.setattr("boxmunge.commands.staging_teardown_cmd.run_staging_teardown_all",
+                        lambda paths, reason: 0 if reason == "platform-rollback" else 9)
+    with pytest.raises(SystemExit) as stop:
+        cmd_staging_teardown_all(["--reason", "platform-rollback"])
+    assert stop.value.code == 0

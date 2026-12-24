@@ -8,7 +8,7 @@ import yaml
 from boxmunge import plugin_policy
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.paths import validate_project_name
-from boxmunge.plugin_access import consent_lock
+from boxmunge.access.store import consent_lock
 
 FILE = 'plugin-admission.yml'
 

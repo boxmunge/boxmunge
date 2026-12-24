@@ -4865,7 +4865,15 @@ blocklist it, so auto-update retries; a second one does. Promotion and `clear-bl
 count. Interrupted before the swap, the previous release simply stays live. A rollback that is
 itself interrupted is finished by the next health-timer run.
 
-Before a rollback swaps back, the release being rolled back from tears down every project's
+Before a rollback to a release before 0.14.1 swaps back, the release being rolled back from
+writes that release's files from the access now in force: plugin access, and the owner's keys
+in `~deploy/.ssh/authorized_keys`. What you revoked stays revoked. Project keys are removed and
+one alert says how many; issue them again after the next upgrade. If the files cannot be
+written, an alert says so and plugins have no access on the older release until you grant it
+again with `sudo boxmunge-server plugin access add`. `force-target` to such a release does the
+same, but refuses before it starts when the files cannot be written.
+
+Before a rollback swaps back, the release being rolled back from also tears down every project's
 staged release (`boxmunge-server staging-teardown-all --reason platform-rollback`, run by the
 shim; an older release does not know `.releases/staged/`) and sends one high-priority alert
 per project: "staged release discarded by the platform rollback; re-stage it". A staged release
@@ -5292,7 +5300,7 @@ already be recorded, as it is after `server-setup`.
 **The dashboard sees every project.** A first enable (no starter installed
 yet) gives the dashboard view (observe) access to every project, including
 projects added later, through root's existing `"*"` entry in
-`config/plugin-access.yml` (origin `ui enable`). View access includes each
+`config/access.yml` (origin `ui enable`). View access includes each
 project's status, health and app data (the box policy's `app_data` default);
 only logs and security findings are sensitive reads that need separate grants.
 A later `ui enable` never puts back a `"*"` entry you removed and never replaces
@@ -5553,7 +5561,7 @@ sudo boxmunge-server plugin access add ops-dashboard --project '*' --level manag
 
 This names the plugin and covers current and future projects. A project
 manifest's plugin wildcard instead accepts observe only; `operate` and `manage`
-are refused. Root entries are stored with origins in `config/plugin-access.yml`.
+are refused. Root entries are stored with origins in `config/access.yml`.
 Deployment publishes root-held `config/plugin-consent/<project>.json`; rollback
 restores the restored release's consent. Editing a live manifest without
 redeployment does not change exposure.
@@ -5568,7 +5576,7 @@ sudo boxmunge-server plugin access security ops-dashboard on
 sudo boxmunge-server plugin access security ops-dashboard off
 ```
 
-The root flags live in `config/plugin-root-flags.yml`. Logs maps to
+The root flags live in `config/access.yml` too. Logs maps to
 `project.logs`, security to `security.project`. The security flag covers the
 `/v1/security/*` views (sessions, passkeys, sign-ins, audit log, shield),
 `security.summary`, `supply_chain.summary`, `supply_chain.project` and ending
@@ -5597,12 +5605,9 @@ plugin/project. Manage also refuses former operations such as stage, promote,
 unstage, rescan, certs retry and recovery. Migration notices name these narrower
 permissions and skipped grants on nonexistent projects.
 
-Migration completion is recorded in root-owned `state/plugin-access-migrated`.
-Every upgrade refreshes project snapshots; individual publication failures warn
-and continue. Deleting box consent does not rerun grant migration. Grants
-changed under 0.13.0 after rollback are not re-migrated on re-upgrade; changed
-legacy grants produce a warning. Before rolling back to 0.13.0, remove source
-plugins. New first-install registrations carry only a self-named observe
+That migration ran on the way to 0.13.1, and its completion is recorded in
+root-owned `state/plugin-access-migrated`. Every upgrade refreshes project
+snapshots; individual publication failures warn and continue. New first-install registrations carry only a self-named observe
 placeholder for 0.13.0 readers. Plugin/project namespace separation means that
 placeholder grants no real project; a new install does not gain legacy
 all-project access. Existing registrations retain their legacy fields for
@@ -5610,11 +5615,104 @@ downgrade.
 
 Removal clears root box entries and flags and lists remaining project manifest
 references; deploy those projects to remove them. New installs report existing
-consent for a reused name. Project deletion clears its snapshot, box entries and
-sensitive flags. An absent/corrupt box-consent file denies all plugin access;
-missing project snapshots instead remove only manifest consent and warn. Repair
-state as root; messages name the missing layer. Never widen policy or add manage
+consent for a reused name. Deleting a project clears its snapshot and ends the
+access every plugin has to it; if you use the name again, grant it again. An
+absent or damaged access file denies all plugin access; missing project
+snapshots instead remove only manifest consent and warn. Repair state as root;
+messages name the missing layer. Never widen policy or add manage
 just to silence a sensitive-read refusal.
+
+### The access file
+
+From 0.14.1, root keeps plugin access and the owner's SSH keys in
+`config/access.yml`. The upgrade moves the entries of `config/plugin-access.yml`
+and `config/plugin-root-flags.yml` there with the same meaning, and leaves a copy
+of both files in `state/migrations/`. The commands above work as before. Do not
+edit the file by hand.
+
+The file holds at most 256 KiB. New projects are enrolled in it up to 80% of
+that, roughly 1,600 projects, so that there is always room for keys and grants.
+Removing works at any size. Projects, keys or grants may be what fills it; remove
+what you no longer need, a project with `project-delete`. A project that was not
+enrolled runs as usual, but no project key can be given access to it. The upgrade
+keeps to the same 80%, except that a project named by existing plugin access is
+always moved with it. It says how many projects it left out and goes on.
+
+If the upgrade says that `config/plugin-access.yml` does not exist while plugins
+are installed, put the file back. If it is lost, make it again, owned by
+`root:deploy` with mode 0644, with these two lines, then give each plugin its
+access again with `plugin access add` and repeat the upgrade:
+
+```yaml
+version: 1
+entries: {}
+```
+
+Every grant and key you remove is also recorded in
+`/var/lib/boxmunge/access/access-tombstones.jsonl`, which only ever grows. A
+removed grant stays removed when an older `access.yml` is put back. Neither file
+is in a stash, a project backup or the off-box backup copy, and no restore
+touches them.
+
+A rollback to 0.14.0 writes the two older files again from what is granted at
+that moment, so what you removed after the upgrade stays removed. If they cannot
+be written, 0.14.0 gives plugins no box-level access, and you grant it again
+there with `plugin access add`.
+
+`boxmunge-server health` reports a damaged access file or tombstone file, and
+one with the wrong owner or mode, and names the command to run. To repair the
+tombstone file:
+
+```console
+sudo boxmunge-server access verify --repair
+```
+
+It shows how many entries are intact, recovered and lost, and everything that
+will be active afterwards. Check that list: a removal that was lost cannot be
+seen from the file, so remove again what should not be there. It then asks you
+to type `repair`, and keeps the damaged file beside the new one.
+
+If a rollback could not write the older files and you then gave access on 0.14.0,
+the next upgrade takes what 0.14.0 has and replaces `access.yml`. It says so when
+the replaced file held more: access and keys that only it held are not carried
+over, so give them again.
+
+#### Limiting the addresses deploy signs in from
+
+The upgrade refuses a line in deploy's `authorized_keys` that has options, such as
+`from="..."`. sshd can keep an address limit instead. It then covers every sign-in
+as deploy, with any key, so list every address that any of them needs, CI included.
+Do this before you remove the option from the key line.
+
+1. As the supervisor user, make `/etc/ssh/sshd_config.d/10-deploy-address.conf`
+   (leave `00-boxmunge.conf` alone, boxmunge rewrites it):
+
+   ```text
+   Match User deploy Address *,!203.0.113.0/24
+       DenyUsers deploy
+   ```
+
+   Replace `203.0.113.0/24`. It is an address range for documentation, and as
+   written the rule refuses everyone. Put a `!` before each address or range, with
+   commas and no spaces. If you use IPv6, list that too:
+   `*,!198.51.100.7,!2001:db8::/32`. These are examples as well.
+   A host name pattern, such as `from="*.example.com"`, cannot be written as an
+   `Address` rule. Use the addresses instead.
+2. Run `sudo sshd -t`. It finds mistakes in the form, but not a wrong address.
+3. Test the effect, before the reload:
+
+   ```sh
+   sudo sshd -T -C user=deploy,host=x,addr=YOUR.IP | grep -i denyusers
+   ```
+
+   For each address that you allow, it must print nothing. For one that you do not
+   allow, it must print `denyusers deploy`.
+4. Keep the session you have open, and run `sudo systemctl reload ssh`.
+5. Sign in as deploy from a second terminal before you close the first. If that
+   fails, the supervisor user can still sign in: the rule names only deploy.
+   Correct or remove the file, and reload again.
+
+Then remove the option from the key line and repeat the upgrade.
 
 ## Fetch edited plugin layouts over SSH
 

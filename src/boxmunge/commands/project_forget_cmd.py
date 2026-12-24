@@ -10,7 +10,7 @@ of the project do. Operator-only: run it as root, as boxmunge-server.
 """
 import sys
 
-from boxmunge.plugin_consent_snapshot import clear_project as clear_project_consent
+from boxmunge.plugin_consent_snapshot import remove as end_project_access
 from boxmunge import docker_containers
 from boxmunge.commands.project_delete_cmd import remove_project_state
 from boxmunge.docker import DockerError
@@ -56,7 +56,7 @@ def run_project_forget(project: str, paths: BoxPaths) -> int:
             volumes = docker_containers.project_volumes(project)
             remove_project_state(paths, project)
             remove_project(project, paths)
-            _clear_consent(paths, project)
+            ended = _end_access(paths, project)
     except (LockError, DockerError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -75,7 +75,7 @@ def run_project_forget(project: str, paths: BoxPaths) -> int:
     if volumes:
         print(f"Docker volumes are kept: {', '.join(volumes)}. Remove them with "
               f"`docker volume rm` once you are sure their data is not wanted.")
-    return 0
+    return 0 if ended else 1
 
 
 def cmd_project_forget(args: list[str]) -> None:
@@ -85,9 +85,12 @@ def cmd_project_forget(args: list[str]) -> None:
     sys.exit(run_project_forget(project, BoxPaths()))
 
 
-def _clear_consent(paths, project):
+def _end_access(paths, project) -> bool:
     try:
-        clear_project_consent(paths, project)
+        end_project_access(paths, project)
+        return True
     except (OSError, ValueError) as exc:
-        print(f"{exc}; project removed but plugin consent not cleared; run "
+        print(f"ERROR: {exc}\n  Access to '{project}' has not ended: its plugin grants and project keys are "
+              f"still in force; run "
               f"`sudo {paths.bin / 'boxmunge-consent-snapshot'} remove {project}`", file=sys.stderr)
+        return False

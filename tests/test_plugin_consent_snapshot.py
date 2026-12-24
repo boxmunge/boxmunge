@@ -354,7 +354,7 @@ def test_publish_repairs_unreadable_old_snapshot(paths, damage):
     assert json.loads(paths.audit_log.read_text().splitlines()[-1])['params']['old_hash'] == 'unreadable'
 
 
-def test_sudo_remove_cannot_clear_root_entries_after_registry_edit(paths, monkeypatch):
+def test_remove_through_sudo_ends_every_grant_on_a_deleted_project(paths, monkeypatch):
     from boxmunge.plugin_root_flags import RootFlags
     active(paths)
     publish(paths, 'shop')
@@ -364,8 +364,7 @@ def test_sudo_remove_cannot_clear_root_entries_after_registry_edit(paths, monkey
     monkeypatch.setenv('SUDO_UID', '1001')
     remove(paths, 'shop')
     assert not (paths.config / 'plugin-consent/shop.json').exists()
-    assert 'shop' in BoxConsent.load(paths).entries
-    assert RootFlags.load(paths).permits_sensitive('shop', 'dashboard', 'project.logs')
+    assert BoxConsent.load(paths).entries == {} and RootFlags.load(paths).sensitive == {}
 
 
 def test_same_ref_new_switch_invalidates_old_snapshot(paths):

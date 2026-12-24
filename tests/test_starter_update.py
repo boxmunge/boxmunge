@@ -38,7 +38,7 @@ def _entry(box):
 
 def _untouched(box):
     """DNS, auth host, consent and grants: what the update must not change."""
-    return {"auth": ui_config.read(box), "consent": (box.config / "plugin-access.yml").read_bytes(),
+    return {"auth": ui_config.read(box), "consent": box.access_file.read_bytes(),
             "ceremonies": (box.config / "ui-state" / "ui-ceremonies.json").read_bytes(),
             "grant": {k: _entry(box)[k] for k in ("grant", "host", "uid")}}
 

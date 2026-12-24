@@ -436,6 +436,29 @@ PYPLUGIN
     [[ -z "$reason" ]] || die "$reason"
 }
 
+# access_guard_target <version>: refuse a downgrade whose release cannot be given
+# this box's plugin access and owner keys (boxmunge.access.downgrade).
+access_guard_target() {
+    local reason
+    semver_lt "$1" "$(installed_version)" || return 0
+    reason="$("$(active_venv)/bin/python" -P -m boxmunge.access.downgrade check "$BOXMUNGE_ROOT" "$1" 2>&1)" \
+        || die "$reason"
+}
+
+# access_downgrade <version>: write those files, before anything of the older
+# release is installed. Every rollback does the same in staging-teardown-all;
+# only an owner's force-target needs this call.
+access_downgrade() {
+    local output
+    if output="$("$(active_venv)/bin/python" -P -m boxmunge.access.downgrade write "$BOXMUNGE_ROOT" "$1" 2>&1)"; then
+        [[ -z "$output" ]] || log "$output"
+        return 0
+    fi
+    remove_slot "$(standby_slot)"
+    bm_log error upgrade "downgrade to $1 stopped: its access files could not be written" "{\"version\": \"$1\"}"
+    die "The downgrade to $1 stopped before the older release was installed (not blocklisted): $output. Until this is resolved plugins may have no access; to stay on this release, run: sudo boxmunge-server upgrade --apply"
+}
+
 # Refuse a downgrade below the rollback-safety floor while a project uses identity.
 # Older releases would regenerate its Caddy site without the gate. The
 # supervisor's --accept-ungated-identity-routes (ACCEPT_UNGATED_IDENTITY=1,
