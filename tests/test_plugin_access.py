@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from boxmunge import plugin_policy
+from boxmunge.access import enrolment
 from boxmunge.plugin_access import BoxConsent, Need, resolve
 from boxmunge.plugin_consent_schema import parse_project_consent
 from boxmunge.plugin_policy import DEFAULT_READS, ACTION_TIERS, BoxPolicy
@@ -143,18 +144,16 @@ def test_box_consent_roundtrip_and_modes(paths):
         box.entries["shop"]["later"] = box.entries["shop"]["optimus"]
 
 
-def test_clear_project_removes_all_entries_for_project(paths):
+def test_ending_a_project_removes_all_entries_for_project(paths):
     for project, plugin in (("shop", "optimus"), ("shop", "another"), ("blog", "optimus"), ("*", "optimus")):
         BoxConsent.add(paths, project, plugin, "operate", "root")
-    BoxConsent.clear_project(paths, "shop")
-    BoxConsent.clear_project(paths, "shop")
+    enrolment.end(paths, "shop")
+    enrolment.end(paths, "shop")
     assert BoxConsent.entries_naming_plugin(paths, "optimus") == ["*", "blog"]
     assert BoxConsent.entries_naming_plugin(paths, "another") == []
     BoxConsent.remove(paths, "blog", "optimus")
     BoxConsent.remove(paths, "blog", "optimus")
     assert set(BoxConsent.load(paths).entries) == {"*"}
-    BoxConsent.clear_project(paths, "*")
-    assert BoxConsent.load(paths).entries == {}
 
 
 @pytest.mark.parametrize("args", [("../shop", "optimus", "operate", "root"), ("shop", "*", "operate", "root"), ("shop", "optimus", "govern", "root"), ("shop", "optimus", "observe", "")])
@@ -278,8 +277,8 @@ def test_consent_mutation_preserves_unavailable_document(paths):
     before = file.read_bytes()
     for change in (lambda: BoxConsent.add(paths, "shop", "optimus", "operate", "root"),
                    lambda: BoxConsent.remove(paths, "shop", "optimus"),
-                   lambda: BoxConsent.clear_project(paths, "shop")):
-        with pytest.raises(plugin_policy.AccessUnavailable):
+                   lambda: enrolment.end(paths, "shop")):
+        with pytest.raises(ValueError):
             change()
         assert file.read_bytes() == before
 

@@ -283,14 +283,14 @@ def policy_permits(policy, need):
 
 
 def test_a_name_used_again_starts_with_no_access(paths, monkeypatch):
-    from boxmunge.plugin_consent_snapshot import clear_project, publish, read_snapshot
+    from boxmunge.plugin_consent_snapshot import publish, read_snapshot, remove
     from tests.test_plugin_consent_snapshot import active
     active(paths, {"allow": {"dashboard": "manage"}})
     publish(paths, "shop")
     BoxConsent.add(paths, "shop", "dashboard", "manage", "root")
     RootFlags.grant_sensitive(paths, "shop", "dashboard", "project.logs")
     (paths.state / "projects.txt").write_text("")
-    clear_project(paths, "shop")
+    remove(paths, "shop")
     assert not (paths.config / "plugin-consent/shop.json").exists()
     active(paths, release="brand-new-project")
     publish(paths, "shop")

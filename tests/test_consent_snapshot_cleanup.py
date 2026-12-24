@@ -8,7 +8,7 @@ import pytest
 
 from boxmunge import plugin_policy
 from boxmunge.plugin_access import BoxConsent
-from boxmunge.plugin_consent_snapshot import clear_project, publish
+from boxmunge.plugin_consent_snapshot import publish, remove
 from boxmunge.plugin_root_flags import RootFlags
 from tests.test_plugin_consent_snapshot import active
 
@@ -21,7 +21,7 @@ def owner(monkeypatch):
 
 def test_cleanup_before_ui_setup_leaves_migration_unblocked(paths):
     from boxmunge.userns.ui_state import require_no_ui_state
-    clear_project(paths, "shop")
+    remove(paths, "shop")
     assert not paths.audit_log.exists()
     assert not (paths.config / "ui-state").exists()
     assert not paths.access_file.exists()
@@ -38,7 +38,7 @@ def test_root_cleanup_recreates_missing_log_and_clears_all_consent(paths, monkey
     RootFlags.grant_sensitive(paths, "shop", "dashboard", "project.logs")
     (paths.state / "projects.txt").write_text("")
     paths.audit_log.unlink()
-    clear_project(paths, "shop")
+    remove(paths, "shop")
     assert not (paths.config / "plugin-consent/shop.json").exists()
     assert "shop" not in BoxConsent.load(paths).entries
     assert "shop" not in RootFlags.load(paths).sensitive

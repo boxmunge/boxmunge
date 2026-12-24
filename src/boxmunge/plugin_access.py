@@ -129,12 +129,6 @@ class BoxConsent:
         return cls._change(paths, lambda work: plugin_grants.set_tier(work, paths, project, plugin, None, None))
 
     @classmethod
-    def clear_project(cls, paths, project):
-        """End the project's enrolment, and every grant on it with it."""
-        check_project(project)
-        return cls._change(paths, lambda work: plugin_grants.end_project(work, project))
-
-    @classmethod
     def entries_naming_plugin(cls, paths, plugin) -> list[str]:
         validate_project_name(plugin)
         return sorted(project for project, plugins in cls.load(paths).entries.items() if plugin in plugins)

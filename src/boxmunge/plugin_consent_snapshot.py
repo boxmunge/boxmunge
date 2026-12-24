@@ -21,14 +21,19 @@ from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import descend, open_dir_beneath
 from boxmunge.git_target import GitTarget
 from boxmunge.paths import validate_project_name, validate_storage_project_name
+from boxmunge.access import enrolment
+from boxmunge.access.ids import AccessFileError
 from boxmunge.access.store import consent_lock
-from boxmunge.plugin_access import BoxConsent
 from boxmunge.project_registry import load_registered_projects, read_only_registry
 from boxmunge import plugin_store
 from boxmunge.plugin_consent_schema import parse_project_consent
 from boxmunge.consent_snapshot_records import record_operation
 
 MAX_SNAPSHOT_BYTES = 64 * 1024
+
+
+class NotDeployed(ValueError):
+    """The project has no active release, and nothing records that it ever had one."""
 
 
 class SnapshotUnavailable(ValueError):
@@ -145,10 +150,11 @@ def _active_consent(paths, project):
 
 
 def _registered(paths, project):
+    """Whether the registry names the project. None when there is no registry
+    file: that says nothing about any name, and none is inferred."""
     validate_storage_project_name(project)
     if project in plugin_store.installed(paths):
         raise ValueError(f"{project} is a plugin name, not a project.")
-    # Publication requires an actual registry, not an inferred migration.
     try:
         state = open_dir_beneath(paths.root, ["state"])
         try:
@@ -156,7 +162,7 @@ def _registered(paths, project):
         finally:
             os.close(state)
     except FileNotFoundError:
-        return False
+        return None
     with read_only_registry():
         return project in load_registered_projects(paths)
 
@@ -177,13 +183,27 @@ def _old_hash(paths, project):
 
 
 def publish(paths, project):
-    """Root publishes only the registered project's deployed manifest."""
+    """Root enrols the registered project if it is not, then publishes its deployed
+    manifest's consent. One that was never deployed is enrolled only."""
+    _publish(paths, project, enrol=True)
+
+
+def _publish(paths, project, *, enrol):
     _root(paths, "publish", project)
     validate_project_name(project)
     with consent_lock(paths, "plugin-consent-snapshot.lock"), record_operation(paths, "publish", project) as record:
         if not _registered(paths, project):
             raise ValueError(f"Project {project} is not registered; check the project name or register it first.")
-        release_id, switch_id, consent, manifest_hash = _active_consent(paths, project)
+        if enrol:
+            enrolment.enrol(paths, project)
+        try:
+            release_id, switch_id, consent, manifest_hash = _active_consent(paths, project)
+        except (OSError, ValueError) as exc:
+            if not _never_deployed(paths, project, exc):
+                raise
+            if enrol:
+                return
+            raise NotDeployed(str(exc)) from exc
         allow = dict(consent.allow)
         if consent.wildcard:
             allow["*"] = consent.wildcard
@@ -200,9 +220,16 @@ def publish(paths, project):
                            mode=0o644, owner=(plugin_policy.OWNER, plugin_policy.GROUP), refuse_link=True)
 
 
+def _never_deployed(paths, project, exc) -> bool:
+    from boxmunge.project_inventory import _records_a_deploy
+    absent = isinstance(exc, FileNotFoundError) or str(exc).startswith("Active release_id")
+    return absent and not _records_a_deploy(paths.project_deploy_state(project))
+
+
 def publish_all(paths) -> list[str]:
     """Publish every registered project's consent, at an upgrade. Returns a line for
-    each one skipped: a project without usable consent never blocks the others."""
+    each one skipped: a project without usable consent never blocks the others.
+    The migration, which runs next, enrols them."""
     from boxmunge.project_registry import read_registry
     with exclusive_lock(paths.config / "plugins.lock"):
         with read_only_registry():
@@ -211,41 +238,38 @@ def publish_all(paths) -> list[str]:
                  for name, reason in zip(registry.unparsed, registry.problems)]
         for project in sorted(registry.names - plugin_store.installed(paths).keys()):
             try:
-                publish(paths, project)
+                _publish(paths, project, enrol=False)
+            except NotDeployed:
+                lines.append(f"WARNING: {project}: consent snapshot skipped: not deployed yet; its custom consent "
+                             "starts empty until its first deploy.")
             except Exception as exc:
-                from boxmunge.project_inventory import _records_a_deploy
-                never = isinstance(exc, FileNotFoundError) or str(exc).startswith("Active release_id")
-                lines.append(f"WARNING: {project}: consent snapshot skipped: " + (
-                    "not deployed yet; its custom consent starts empty until its first deploy."
-                    if never and not _records_a_deploy(paths.project_deploy_state(project))
-                    else f"{type(exc).__name__}: {exc}"))
+                lines.append(f"WARNING: {project}: consent snapshot skipped: {type(exc).__name__}: {exc}")
         return lines
 
 
 def remove(paths, project):
-    """A sudo caller can remove snapshots, never root-held access entries."""
-    _remove(paths, project, root_entries=os.environ.get("SUDO_UID", "0") == "0")
-
-
-def clear_project(paths, project):
-    """Root project deletion and forgetting clear all project consent directly."""
-    _remove(paths, project, root_entries=True)
-
-
-def _remove(paths, project, *, root_entries):
+    """End a deleted project's enrolment, with every grant on it, and remove its
+    snapshot. Whoever asks: the registry, and not the caller, says that it is deleted."""
     _root(paths, "remove", project)
-    validate_storage_project_name(project)
-    if _registered(paths, project):
-        raise ValueError(f"Project {project} is still registered; delete it first.")
     if not _has_consent_state(paths):
-        return
-    with consent_lock(paths, "plugin-consent-snapshot.lock"), record_operation(paths, "remove", project) as record:
         if _registered(paths, project):
             raise ValueError(f"Project {project} is still registered; delete it first.")
+        return
+    with consent_lock(paths, "plugin-consent-snapshot.lock"), record_operation(paths, "remove", project) as record:
+        registered = _registered(paths, project)
+        if registered:
+            raise ValueError(f"Project {project} is still registered; delete it first.")
+        if registered is None:
+            registry = paths.state / "projects.txt"
+            raise ValueError(f"{registry} does not exist, so nothing says that {project} was deleted, and its access "
+                             f"was not ended. Put the file back, or, on a box without projects, make an empty one "
+                             f"with: sudo -u deploy touch {registry}")
         old_hash = _old_hash(paths, project)
         # The access file takes its own lock, and not the project lock.
-        if root_entries:
-            BoxConsent.clear_project(paths, project)
+        try:
+            enrolment.end(paths, project)
+        except FileNotFoundError as exc:
+            raise AccessFileError(str(exc)) from exc
         record.update(old_hash=old_hash)
         try:
             directory = _directory(paths)

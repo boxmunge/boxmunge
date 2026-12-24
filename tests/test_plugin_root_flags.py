@@ -7,8 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from boxmunge.access import enrolment
 from boxmunge import plugin_policy
-from boxmunge.plugin_access import BoxConsent
 from boxmunge.plugin_policy import AccessUnavailable
 from boxmunge.plugin_root_flags import RootFlags
 
@@ -55,8 +55,8 @@ def test_clear_and_references_preserve_other_flags(paths):
     for plugin in ("optimus", "another"):
         RootFlags.set_security(paths, plugin, True)
     assert RootFlags.entries_naming_plugin(paths, "optimus") == {"sensitive": ["blog", "shop"], "security": True}
-    BoxConsent.clear_project(paths, "shop")
-    BoxConsent.clear_project(paths, "shop")
+    enrolment.end(paths, "shop")
+    enrolment.end(paths, "shop")
     assert RootFlags.entries_naming_plugin(paths, "another") == {"sensitive": [], "security": True}
     RootFlags.clear_plugin(paths, "optimus")
     RootFlags.clear_plugin(paths, "optimus")

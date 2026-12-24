@@ -1,0 +1,12 @@
+{
+ "id": "0.14.1-project-delete-ends-access",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Deleting a project ends plugin access to it",
+ "change": "project-delete now also ends the access plugins were given to the project with `sudo boxmunge-server plugin access`. Until now, a delete run from the deploy shell left that access in place for the next project of the same name. If you use the name again, grant plugin access again. When the access cannot be ended, project-delete says so, prints the command that ends it and exits with an error; a new project of that name is not registered until it has ended.",
+ "verify": "After a project-delete, sudo boxmunge-server plugin access no longer lists the project.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

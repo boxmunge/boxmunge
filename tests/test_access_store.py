@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from boxmunge import plugin_policy
-from boxmunge.access import edit, store
+from boxmunge.access import edit, enrolment, store
 from boxmunge.access.ids import AccessFileError
 from boxmunge.access.plugin_grants import find
 from boxmunge.access.tombstones import GENESIS
@@ -200,7 +200,7 @@ def test_ending_a_project_ends_what_was_granted_on_it_and_a_new_one_has_a_new_id
     grant(paths)
     RootFlags.grant_sensitive(paths, "shop", "optimus", "project.logs")
     old = store.load_view(paths).access.projects["shop"].id
-    BoxConsent.clear_project(paths, "shop")
+    enrolment.end(paths, "shop")
     assert BoxConsent.load(paths).entries == {} and RootFlags.load(paths) == RootFlags()
     grant(paths, "other")
     assert store.load_view(paths).access.projects["shop"].id != old

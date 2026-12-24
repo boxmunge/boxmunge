@@ -101,7 +101,7 @@ def test_every_staging_invocation_names_the_slot(paths, fake_containers) -> None
                 patch("boxmunge.staging_bringup.caddy_reload"), \
                 patch("boxmunge.commands.unstage_cmd.caddy_reload"), \
                 patch("boxmunge.commands.project_delete_cmd.caddy_reload"), \
-                patch("boxmunge.commands.project_delete_cmd.clear_project_consent") as clear:
+                patch("boxmunge.commands.project_delete_cmd.end_project_access") as clear:
             assert run_stage("myapp", paths, ref=V3) == 0     # re-stage: down + up
             assert run_promote("myapp", paths) == 0           # deploy + teardown
             place_bundle(paths, timestamp="2026-10-16T120000000000", files=SMOKED)
