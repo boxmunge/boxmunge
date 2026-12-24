@@ -46,6 +46,10 @@ To rule out deadlock, a process only ever acquires them in this order
    status screen operations take only the latter two, in that order, and
    re-read the active grant under the screen lock. Ceremony locks are never
    held while acquiring the screen lock.
+8. ``config/ui-state/plugin-access.lock`` (``access.store.consent_lock``)
+   covers the access file and its tombstones. Root's alone, not re-entrant,
+   and innermost: it is taken inside ``upgrade.lock``, ``plugins.lock`` or a
+   project lock, and no other lock but the audit log's own is acquired while holding it.
 
 Gating checks (paused, quarantined, monitor-stopped) that decide whether a
 project may be mutated are made *after* taking the project lock, so a

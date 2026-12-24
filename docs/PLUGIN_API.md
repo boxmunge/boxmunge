@@ -82,7 +82,7 @@ and project deletion clears it. A missing, unreadable or stale snapshot supplies
 no manifest consent and raises a health warning; default platform reads remain
 available. Malformed consent fails deployment.
 
-Root's `config/plugin-access.yml` adds per-project, per-plugin entries with a
+Root's `config/access.yml` adds per-project, per-plugin entries with a
 visible origin. Manifest and box consent combine at the higher level, then
 `config/plugin-policy.yml` caps them. A root project `"*"` entry may name a
 plugin at any level and covers current and future projects. This differs from a
@@ -95,8 +95,8 @@ absent policy uses the built-in ceiling. It can disable `app_data`,
 `app_action`, platform actions or reads, sensitive reads and security views. It
 cannot add new operations or change their ceremony. Invalid/unreadable policy or
 box-consent state denies plugin access and appears in health; a missing
-box-consent file is an error, never an allow-all default. `ui setup` creates it empty; `ui enable AUTH_HOST`
-from the deploy shell recreates a missing one.
+access file is an error, never an allow-all default. The upgrade to 0.14.1 creates it, and `ui setup` does
+on a box without one. If it goes missing later, the message says how to put it back.
 
 `project.backup`, `project.health` and `project.resume` require manage plus a
 live gate-session proof. `project.pause`, `project.rollback`, `project.restore`,
@@ -108,7 +108,7 @@ actions are unavailable unless explicitly classified; general project/wildcard
 consent never grants box-wide actions.
 
 Sensitive reads `project.logs` and `security.project` require a separate root
-flag per plugin and project in `config/plugin-root-flags.yml`, and the owner's
+flag per plugin and project in `config/access.yml`, and the owner's
 passkey sign-in session (see "Opt-in security views"). Neither manage consent nor a security flag substitutes for that
 sensitive-read entry. Root enables them with `plugin access sensitive add
 ops-dashboard --read logs --project shop` or `--read security` and revokes with

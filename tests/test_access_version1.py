@@ -156,6 +156,13 @@ def test_a_line_that_is_no_key_and_a_missing_file_are_said(keys_file):
     assert lines == [] and "does not exist" in notices[0]
 
 
+def test_keys_are_not_read_through_a_link(keys_file, tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(keys_file)
+    with pytest.raises(OSError, match="symlink"):
+        version1.read_keys(link)
+
+
 def test_written_keys_read_back_and_the_file_keeps_its_mode(keys_file, tmp_path):
     from types import SimpleNamespace
     rows = [SimpleNamespace(**credential_row("pr", n, label=f"key {n}")) for n in (1, 2)]

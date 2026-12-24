@@ -5300,7 +5300,7 @@ already be recorded, as it is after `server-setup`.
 **The dashboard sees every project.** A first enable (no starter installed
 yet) gives the dashboard view (observe) access to every project, including
 projects added later, through root's existing `"*"` entry in
-`config/plugin-access.yml` (origin `ui enable`). View access includes each
+`config/access.yml` (origin `ui enable`). View access includes each
 project's status, health and app data (the box policy's `app_data` default);
 only logs and security findings are sensitive reads that need separate grants.
 A later `ui enable` never puts back a `"*"` entry you removed and never replaces
@@ -5561,7 +5561,7 @@ sudo boxmunge-server plugin access add ops-dashboard --project '*' --level manag
 
 This names the plugin and covers current and future projects. A project
 manifest's plugin wildcard instead accepts observe only; `operate` and `manage`
-are refused. Root entries are stored with origins in `config/plugin-access.yml`.
+are refused. Root entries are stored with origins in `config/access.yml`.
 Deployment publishes root-held `config/plugin-consent/<project>.json`; rollback
 restores the restored release's consent. Editing a live manifest without
 redeployment does not change exposure.
@@ -5576,7 +5576,7 @@ sudo boxmunge-server plugin access security ops-dashboard on
 sudo boxmunge-server plugin access security ops-dashboard off
 ```
 
-The root flags live in `config/plugin-root-flags.yml`. Logs maps to
+The root flags live in `config/access.yml` too. Logs maps to
 `project.logs`, security to `security.project`. The security flag covers the
 `/v1/security/*` views (sessions, passkeys, sign-ins, audit log, shield),
 `security.summary`, `supply_chain.summary`, `supply_chain.project` and ending
@@ -5605,12 +5605,9 @@ plugin/project. Manage also refuses former operations such as stage, promote,
 unstage, rescan, certs retry and recovery. Migration notices name these narrower
 permissions and skipped grants on nonexistent projects.
 
-Migration completion is recorded in root-owned `state/plugin-access-migrated`.
-Every upgrade refreshes project snapshots; individual publication failures warn
-and continue. Deleting box consent does not rerun grant migration. Grants
-changed under 0.13.0 after rollback are not re-migrated on re-upgrade; changed
-legacy grants produce a warning. Before rolling back to 0.13.0, remove source
-plugins. New first-install registrations carry only a self-named observe
+That migration ran on the way to 0.13.1, and its completion is recorded in
+root-owned `state/plugin-access-migrated`. Every upgrade refreshes project
+snapshots; individual publication failures warn and continue. New first-install registrations carry only a self-named observe
 placeholder for 0.13.0 readers. Plugin/project namespace separation means that
 placeholder grants no real project; a new install does not gain legacy
 all-project access. Existing registrations retain their legacy fields for
@@ -5618,11 +5615,44 @@ downgrade.
 
 Removal clears root box entries and flags and lists remaining project manifest
 references; deploy those projects to remove them. New installs report existing
-consent for a reused name. Project deletion clears its snapshot, box entries and
-sensitive flags. An absent/corrupt box-consent file denies all plugin access;
-missing project snapshots instead remove only manifest consent and warn. Repair
-state as root; messages name the missing layer. Never widen policy or add manage
+consent for a reused name. Deleting a project clears its snapshot and ends the
+access every plugin has to it; if you use the name again, grant it again. An
+absent or damaged access file denies all plugin access; missing project
+snapshots instead remove only manifest consent and warn. Repair state as root;
+messages name the missing layer. Never widen policy or add manage
 just to silence a sensitive-read refusal.
+
+### The access file
+
+From 0.14.1, root keeps plugin access and the owner's SSH keys in
+`config/access.yml`. The upgrade moves the entries of `config/plugin-access.yml`
+and `config/plugin-root-flags.yml` there with the same meaning, and leaves a copy
+of both files in `state/migrations/`. The commands above work as before. Do not
+edit the file by hand.
+
+Everything you remove is also recorded in
+`/var/lib/boxmunge/access/access-tombstones.jsonl`, which only ever grows. A
+removed grant stays removed when an older `access.yml` is put back. Neither file
+is in a stash, a project backup or the off-box backup copy, and no restore
+touches them.
+
+A rollback to 0.14.0 writes the two older files again from what is granted at
+that moment, so what you removed after the upgrade stays removed. If they cannot
+be written, 0.14.0 gives plugins no box-level access, and you grant it again
+there with `plugin access add`.
+
+`boxmunge-server health` reports a damaged access file or tombstone file, and
+one with the wrong owner or mode, and names the command to run. To repair the
+tombstone file:
+
+```console
+sudo boxmunge-server access verify --repair
+```
+
+It shows how many entries are intact, recovered and lost, and everything that
+will be active afterwards. Check that list: a removal that was lost cannot be
+seen from the file, so remove again what should not be there. It then asks you
+to type `repair`, and keeps the damaged file beside the new one.
 
 ## Fetch edited plugin layouts over SSH
 
