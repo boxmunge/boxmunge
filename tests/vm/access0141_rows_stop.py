@@ -26,11 +26,13 @@ def stops(r, since: int) -> list[dict]:
     return [a for a in steps.alerts_since(r, since) if "stopped" in a["title"]]
 
 
-def still_old(r) -> None:
+def still_old(r, begun: bool = False) -> None:
+    """0.14.0 is live and serves. Once the keys are enrolled (begun) an access file may be there, but
+    without the marker that would make it count."""
     r.deploy("version", say=inside.BASE)
     r.deploy("status", say="alpha")
-    r.root("cat /opt/boxmunge/upgrade-state/blocklist.json; test ! -e /opt/boxmunge/config/access.yml && echo no access file",
-           say=("no access file",))
+    absent = "/var/lib/boxmunge/access/migrated" if begun else "/opt/boxmunge/config/access.yml"
+    r.root(f"cat /opt/boxmunge/upgrade-state/blocklist.json; test ! -e {absent} && echo not moved over", say="not moved over")
 
 
 @row("K.1", "auto-update meets a key it cannot enrol: nothing is switched, and the alert says why and what to do",
@@ -98,7 +100,7 @@ def others(r):
         steps.after_stop(r)
         inside.wrap_tools()
         r.root(attempt, expect=(1, 2), timeout=3000, say=("/etc/boxmunge", "chmod"))
-        still_old(r)
+        still_old(r, begun=True)
     finally:
         box.root("chmod $(cat /root/vm-mode) /etc/boxmunge")
 
