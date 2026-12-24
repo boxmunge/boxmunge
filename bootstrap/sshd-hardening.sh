@@ -120,19 +120,19 @@ owner_keys_unusable() {
             return
         fi
     done
-    runuser -u deploy -- head -c1 "${OWNER_KEYS}" >/dev/null 2>&1 && return
+    /usr/sbin/runuser -u deploy -- head -c1 "${OWNER_KEYS}" >/dev/null 2>&1 && return
     if ! id -u deploy >/dev/null 2>&1; then
         echo "there is no deploy account. Create it as bootstrap/init-host.sh does"
         return
     fi
     for path in / "${places[@]}"; do
         if [[ -d "${path}" ]]; then need=x; else need=r; fi
-        runuser -u deploy -- test "-${need}" "${path}" && continue
+        /usr/sbin/runuser -u deploy -- test "-${need}" "${path}" && continue
         if [[ "${need}" == x ]]; then need=755; else need=644; fi
         echo "deploy cannot get past ${path}. Correct it with: sudo chmod ${need} ${path}"
         return
     done
-    echo "deploy cannot read it. This shows why: sudo runuser -u deploy -- head -c1 ${OWNER_KEYS}"
+    echo "deploy cannot read it. This shows why: sudo /usr/sbin/runuser -u deploy -- head -c1 ${OWNER_KEYS}"
 }
 
 [[ -f "${SOURCE}" ]] || { echo "ERROR: ${SOURCE} is missing from the release bundle." >&2; exit 1; }
