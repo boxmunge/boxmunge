@@ -229,7 +229,7 @@ export PATH="/stub/bin:$PATH" BOXMUNGE_SUDOERS_FILE=/tmp/sudoers-boxmunge BOXMUN
 mkdir -p "$BOXMUNGE_SYSTEMD_DIR"
 cp /bundle/boxmunge/systemd/boxmunge-* "$BOXMUNGE_SYSTEMD_DIR/"
 # These belong to 0.13, not the 0.12.8 the hop starts on.
-rm "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-apid* "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-app-admin.service \
+rm "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-access-render.service "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-apid* "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-app-admin.service \
     "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-gate.service "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-userns-commit.{service,timer}
 # A pre-existing socket must survive even though the floor shim's snapshot
 # knows only service, timer and path files. The installer must complete that snapshot.
