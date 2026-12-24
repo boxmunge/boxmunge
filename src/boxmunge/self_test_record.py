@@ -211,29 +211,39 @@ def settle_older(paths: BoxPaths, invocation: str, ended: datetime) -> bool:
     return old
 
 
-def ended_by_box(paths: BoxPaths, invocation: str, step: str, reason: str) -> bool:
+def ended_by_box(paths: BoxPaths, invocation: str, step: str,
+                 reason: str) -> dict[str, str] | None:
     """Keep, once, the result of that `scheduled` run, which the box ended. It
     takes the place of the run's own "interrupted" one, and leaves a verdict
-    that run reached, or a later run's result, alone. Whether the last result
-    is the one kept here, now or by an earlier call."""
+    that run reached, or a later run's result, alone.
+
+    Returns the result to alert, the same at each call: the one kept here, or
+    the failed restore that run had found. None after a pass, or once a later
+    run's result has taken its place."""
     text = line(reason, REASON_LIMIT)
+    alert = None
 
     def change(data: dict[str, Any]) -> None:
+        nonlocal alert
         entry, last = data.get("scheduled", {}), data.get("result")
-        if entry.get("invocation") != invocation or entry.get("recorded"):
+        if entry.get("invocation") != invocation:
+            return
+        since = last is not None and when(last["at"]) >= when(entry["at"])
+        if since and (last["trigger"], last["outcome"]) == (SCHEDULED, RESTORE_FAILED):
+            alert = last
+        if entry.get("recorded"):
+            if last is not None and (last["step"], last["reason"]) == (step, text):
+                alert = last
             return
         entry["recorded"] = True
-        since = last is not None and when(last["at"]) >= when(entry["at"])
         if since and (last["trigger"], last["outcome"]) != (SCHEDULED, COULD_NOT_RUN):
             return
         if not (since and last["step"] == "interrupted"):
             data["not_run_count"] = data.get("not_run_count", 0) + 1
-        data["result"] = {"outcome": COULD_NOT_RUN, "at": stamp(now_utc()), "step": step,
-                          "reason": text, "trigger": SCHEDULED}
-    data = _update(paths, change)
-    result = data.get("result", {})
-    return (data.get("scheduled", {}).get("invocation") == invocation
-            and (result.get("step"), result.get("reason")) == (step, text))
+        alert = data["result"] = {"outcome": COULD_NOT_RUN, "at": stamp(now_utc()), "step": step,
+                                  "reason": text, "trigger": SCHEDULED}
+    _update(paths, change)
+    return alert
 
 
 def scheduled_over(paths: BoxPaths, invocation: str) -> None:

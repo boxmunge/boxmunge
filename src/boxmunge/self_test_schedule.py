@@ -230,10 +230,12 @@ def alert_time_limit(paths: BoxPaths) -> None:
     itself ended (ENDED_BY_BOX), one that ended while it was still starting
     included. One the owner, an upgrade or a shutdown stopped is
     forgotten quietly; after a reboot systemd no longer knows the run's
-    invocation. So is one from before the record began. A run whose own
-    verdict stands, or that a later run's result follows, is only logged. An
-    alert no channel took is sent again at the next tick, for ALERT_RETRY,
-    unless there is no channel to take it."""
+    invocation. So is one from before the record began. The alert is of
+    the failed restore if the run had found one: it may have been stopped
+    before it could send that itself. A run that had passed, or that a later
+    run's result follows, is only logged. An alert no channel took is sent
+    again at the next tick, for ALERT_RETRY, unless there is no channel to
+    take it."""
     # The record first: a run that begins in between is then not taken for one
     # systemd no longer knows.
     record = rec.load(paths)
@@ -260,8 +262,10 @@ def alert_time_limit(paths: BoxPaths) -> None:
     if same and state["Result"] in ENDED_BY_BOX:
         step, ended = ENDED_BY_BOX[state["Result"]]
         why = f"the run of {stopped['at']} {ended}"
-        if (rec.ended_by_box(paths, stopped["invocation"], step, why)
-                and not alerts.alert_failure(paths, rec.COULD_NOT_RUN, step, why)
+        result = rec.ended_by_box(paths, stopped["invocation"], step, why)
+        if (result is not None
+                and not alerts.alert_failure(paths, result["outcome"], result["step"],
+                                             result["reason"])
                 and alerts.has_channel(paths)):
             if rec.now_utc() - rec.when(stopped["at"]) < ALERT_RETRY:
                 log_warning(COMPONENT, f"Alert not delivered ({why}); retrying on the next tick",

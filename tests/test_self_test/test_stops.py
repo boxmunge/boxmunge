@@ -178,12 +178,61 @@ def test_a_later_runs_result_is_not_replaced(paths, box, root, sent, unit, monke
     assert sent == [] and "scheduled" not in record
 
 
-def test_a_verdict_the_run_recorded_is_not_contradicted(paths, box, root, sent, unit, monkeypatch):
-    """Killed after its result was kept, before it ended."""
-    monkeypatch.setattr(sched.self_test_cmd, "show", _stop)
-    with pytest.raises(Stopped):
-        sched.run_scheduled(paths)
+def _killed_after_its_verdict(paths, monkeypatch) -> None:
+    """Its result was kept, and it ended before it could alert."""
+    with monkeypatch.context() as m:
+        m.setattr(sched.self_test_cmd, "show", _stop)
+        with pytest.raises(Stopped):
+            sched.run_scheduled(paths)
     assert "scheduled" in rec.load(paths)
+
+
+def test_a_failed_restore_the_run_could_not_alert_is_alerted(paths, box, root, sent, unit,
+                                                             monkeypatch):
+    box.restore = 1
+    _killed_after_its_verdict(paths, monkeypatch)
+    found = rec.load(paths)
+    for _ in range(2):
+        sched.tick(paths)
+        sched.alert_time_limit(paths)
+    (title, body, _), = sent
+    assert title == "Self-test failed: backup or restore"
+    assert f"Step {found['result']['step']}: {found['result']['reason']}" in body
+    assert "time limit" not in body
+    record = rec.load(paths)
+    assert record["result"] == found["result"] and record["not_run_count"] == 0
+    assert record["alerted"]["outcome"] == "restore_failed" and "scheduled" not in record
+
+
+def test_that_alert_is_sent_again_until_it_is_delivered(paths, box, root, sent, unit, monkeypatch):
+    box.restore = 1
+    _killed_after_its_verdict(paths, monkeypatch)
+    monkeypatch.setattr(self_test_alerts, "has_channel", lambda _paths: True)
+    with monkeypatch.context() as m:
+        m.setattr(self_test_alerts, "notify", lambda *_a, **_k: False)
+        for _ in range(2):
+            sched.alert_time_limit(paths)
+    assert "scheduled" in rec.load(paths)
+    for _ in range(2):
+        sched.alert_time_limit(paths)
+    assert [title for title, *_ in sent] == ["Self-test failed: backup or restore"]
+    assert "scheduled" not in rec.load(paths) and rec.load(paths)["not_run_count"] == 0
+
+
+@pytest.mark.parametrize("later", ["pass", "fail"])
+def test_a_later_result_ends_the_alert_of_a_failed_restore(paths, box, root, sent, unit,
+                                                           monkeypatch, later):
+    """A run by hand: whoever started it sees how it ended."""
+    box.restore = 1
+    _killed_after_its_verdict(paths, monkeypatch)
+    box.healthy, box.rows, box.restore = [True, True], [3, 0, 3], int(later == "fail")
+    assert st.run_self_test(paths) == box.restore
+    sched.alert_time_limit(paths)
+    assert sent == [] and "scheduled" not in rec.load(paths)
+
+
+def test_a_pass_the_run_recorded_is_not_contradicted(paths, box, root, sent, unit, monkeypatch):
+    _killed_after_its_verdict(paths, monkeypatch)
     sched.alert_time_limit(paths)
     record = rec.load(paths)
     assert record["result"]["outcome"] == "passed" and "scheduled" not in record
@@ -252,7 +301,7 @@ def test_the_result_of_one_run_is_never_kept_for_another(paths, entry):
     else:
         rec.begin_watch(paths)
     before = rec.load(paths)
-    assert rec.ended_by_box(paths, ONE, "time-limit", "why") is False
+    assert rec.ended_by_box(paths, ONE, "time-limit", "why") is None
     assert rec.load(paths) == before
 
 

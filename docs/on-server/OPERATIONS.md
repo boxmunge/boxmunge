@@ -4538,8 +4538,9 @@ health tick or self-test removes what it left. `repair-deps` and the user-namesp
 was off is not made up at boot. A run that was killed is cleared up by the next health tick, within
 about five minutes. A weekly attempt is stopped after 10 minutes and counts as one that could not
 run. A weekly run still going after 80 minutes, or one the box ran out of memory for, is stopped,
-and that tick alerts that the self-test could not run (again at each tick until a channel takes it,
-for 24 hours); one stopped with `systemctl stop` or by a shutdown sends no alert.
+and that tick alerts that the self-test could not run, or that backup or restore failed if the run
+had already found that (again at each tick until a channel takes it, for 24 hours). A run that had
+already passed sends no alert, and neither does one stopped with `systemctl stop` or by a shutdown.
 
 To turn the weekly run off, the supervisor user adds this to `/opt/boxmunge/config/boxmunge.yml`:
 
