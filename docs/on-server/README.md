@@ -49,6 +49,10 @@ test-restore <p>     check the latest backup decrypts
 rehearse <project>   restore the off-site backup into a separate copy and check it
 self-test            exercise deploy, backup and restore on a canary project
 
+access whoami        which key you are using and what it may do
+access request ...   ask the owner for a key, a project or a plugin's level
+access add <project> give someone a key for one project (owner)
+
 security [<project>] container security and CVE state
 security scan [<p>]  run a CVE scan now
 upgrade              upgrade the boxmunge platform

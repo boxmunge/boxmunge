@@ -346,7 +346,10 @@ def smoke_ok(
 
 
 def going_ahead(paths: BoxPaths, dry_run: bool) -> None:
-    """A deploy going ahead ends the upgrade's probation; a refusal or a
-    dry run does not."""
+    """A deploy going ahead ends the upgrade's probation; a dry run does not.
+
+    Called once there is a release to deploy, before the last checks of the
+    bundle, commit and images: a deploy one of those refuses has already
+    ended it. One refused before this call has not."""
     if not dry_run:
         clear_probation_if_active(paths, "deploy")

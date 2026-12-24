@@ -1,0 +1,12 @@
+{
+ "id": "0.14.1-queued-owner-jobs",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Run again a job that was still queued at the upgrade",
+ "change": "A job that you queued over SSH before the upgrade, and that had not started, is recorded under an operator: id. 0.14.1 does not run it: the job fails with \"Run it again. Nothing was run.\" Start it again with the same `job run` command. Jobs that had finished are not affected.",
+ "verify": "jobs lists no failed job with that message, or you have run it again.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
