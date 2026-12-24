@@ -131,7 +131,7 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
     `ledger`, `rerun`: as resolve_release_digests. `recorded`: the digests
     the release recorded, run instead of resolved (_run_recorded), which
     never take the keep-approved rule. `paths` enables operational logging
-    of local image ID refreshes."""
+    of local image ID refreshes and the record of pulled bases."""
     builds = sorted(n for n, s in services.items() if s.get("build") is not None)
     pulls = sorted(n for n, s in services.items() if s.get("build") is None
                    and isinstance(s.get("image"), str) and not is_platform_image(s["image"]))
@@ -150,7 +150,7 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
                                       paths=paths)
     render(digests)
     if builds:
-        build_services(target, builds, pull=pull, unpinned=digests.unpinned_builds)
+        build_services(paths, target, builds, pull=pull, unpinned=digests.unpinned_builds)
     return {**decided, **digests.kept_refs}, digests
 
 
@@ -174,7 +174,7 @@ def _run_recorded(target: ReleaseTarget, services: dict[str, dict], recorded: Re
         _run([*target.command(), "pull", "--ignore-buildable", "--policy", "missing", "--", *pulls],
              cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
     if builds:
-        build_services(target, builds, pull=pull, unpinned=rendered.unpinned_builds)
+        build_services(paths, target, builds, pull=pull, unpinned=rendered.unpinned_builds)
     # History and staged slots keep registry identity across store migrations,
     # but the next ledger and deploy record must use the current store's IDs.
     ids = {}

@@ -106,6 +106,24 @@ def _no_real_nft(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _roomy_disks(request, monkeypatch):
+    """Outside the integration tier the disk-space check finds plenty of room
+    on one disk, whatever this machine has, and asks no Docker."""
+    if request.node.get_closest_marker("integration"):
+        return
+    monkeypatch.setattr("boxmunge.health_checks.disk_space.docker_root", lambda: "/var/lib/docker")
+    monkeypatch.setattr("boxmunge.health_checks.disk_space._usage", lambda path: (1, 100 * 1024**3))
+
+
+@pytest.fixture(autouse=True)
+def _no_old_build_cache(monkeypatch):
+    """A nightly container update finds the one-time build cache clean-up
+    done; test_old_build_cache.py runs it on a faked docker."""
+    monkeypatch.setattr("boxmunge.commands.container_update_cmd.prune_old_build_cache",
+                        lambda paths: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_writable_diagnostic_logs(request, monkeypatch):
     """Outside the integration tier the writable diagnostics' default log
     fetch (after a deploy, on a smoke failure) finds no logs, as on a box
