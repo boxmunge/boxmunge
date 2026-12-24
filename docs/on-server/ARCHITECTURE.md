@@ -279,6 +279,7 @@ Operational state is stored as JSON files under `/opt/boxmunge/state/`:
 - `state/deploy/<project>.json` -- current ref (the bundle name, e.g. `myapp-2026-10-13T101500123456`, or the git commit), deploy timestamp, pre-deploy snapshot filename, recent history, a `data chown` snapshot pending for the next deploy, and the restart policies `data chown` holds at "no" until boxmunge starts the service again
 - `state/backup/<project>.json`, `state/backup-sync.json` -- what the snapshots on disk do not show: a continuing backup or sync failure and its cause, a night a project was rightly skipped, the last off-site copy, and which alerts the operator was sent (freshness itself is read from the snapshot names in `backups/`)
 - `state/recovery/<project>.json`, `state/rehearsal-schedule.json` -- what the project's off-site backup rehearsals showed (the last result, the last pass, a failure that stands), and whether the weekly run is on, for the box and for each project. `state/rehearsal/<project>/<id>/` exists only while a rehearsal runs or is still to be cleared up
+- `state/self-test.json` -- the self-test's last result, the last pass, a failed restore that stands, and the run in progress
 - `<project>/.releases/staged/meta.json` -- the staged release (id, ref, state); there is none while nothing is staged
 
 All state writes are atomic: the new content is written to a temporary file in the same directory, then renamed into place with `os.rename()`. This prevents partial reads if a check or deploy runs concurrently.
