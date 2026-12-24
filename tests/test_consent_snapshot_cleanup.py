@@ -24,8 +24,8 @@ def test_cleanup_before_ui_setup_leaves_migration_unblocked(paths):
     clear_project(paths, "shop")
     assert not paths.audit_log.exists()
     assert not (paths.config / "ui-state").exists()
-    assert not (paths.config / "plugin-access.yml").exists()
-    assert not (paths.config / "plugin-root-flags.yml").exists()
+    assert not paths.access_file.exists()
+    assert not paths.access_state.exists()
     require_no_ui_state(paths)
 
 

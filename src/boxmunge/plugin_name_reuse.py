@@ -27,11 +27,11 @@ def project_name_reuse_notices(paths, project):
                              "data, as it views every project. Only logs and security findings need "
                              "separate grants.")
                 continue
-            lines.append(f"Project {project} inherits config/plugin-access.yml entry "
+            lines.append(f"Project {project} inherits config/access.yml entry "
                          f"{scope}: {plugin} ({entry.tier}). {remedy}")
     for plugin, reads in sorted(flags.sensitive.get(project, {}).items()):
         if reads:
-            lines.append(f"Project {project} inherits config/plugin-root-flags.yml "
+            lines.append(f"Project {project} inherits config/access.yml "
                          f"sensitive-read flags for {plugin}: {', '.join(sorted(reads))}. {remedy}")
     return lines
 

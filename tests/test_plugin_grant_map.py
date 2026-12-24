@@ -176,10 +176,10 @@ def test_legacy_manifest_grant_cannot_change_live_consent(manager):
     manager.backend.block["grant"] = {"operate": ["myapp"], "observe": "all"}
     first = install(manager)
     assert first["grant"] == {"dashboard": "observe"} and "all" not in first
-    before = (manager.paths.config / "plugin-access.yml").read_bytes()
+    before = manager.paths.access_file.read_bytes()
     manager.backend.block["grant"] = {"operate": "all"}
     install(manager)
-    assert (manager.paths.config / "plugin-access.yml").read_bytes() == before
+    assert manager.paths.access_file.read_bytes() == before
 
 
 def test_operator_cli_replaces_grants_with_access(manager, monkeypatch, capsys):

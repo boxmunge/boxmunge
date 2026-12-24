@@ -2,9 +2,10 @@
 """Report unavailable access files and consent whose names no longer exist."""
 import os
 
+from boxmunge.access import store
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.plugin_access import BoxConsent
-from boxmunge.plugin_access_notices import current_notices, waiting_consent
+from boxmunge.plugin_access_notices import current_notices, recorded_notices, waiting_consent
 from boxmunge.plugin_consent_snapshot import SnapshotUnavailable, current_snapshot, read_snapshot, snapshot_projects
 from boxmunge.plugin_policy import AccessUnavailable, BoxPolicy
 from boxmunge.plugin_root_flags import RootFlags
@@ -13,6 +14,16 @@ from boxmunge.project_registry import load_registered_projects, read_only_regist
 from boxmunge.project_inventory import _records_a_deploy
 from boxmunge.paths import validate_project_name, InvalidProjectName
 from boxmunge.state import StateError
+
+
+def _file_notes(paths):
+    """Rows of the access file that are set aside, and version 1 files that are not in use."""
+    notes = [f"access.yml: {notice}" for notice in store.read_access(paths).notices]
+    if store.migrated(paths) and (left := store.v1_files(paths)):
+        notes.append(f"{' and '.join(path.name for path in left)} came from an earlier release and "
+                     f"{'is' if len(left) == 1 else 'are'} not in use. Take over what is in there with: "
+                     f"{store.MIGRATE_COMMAND}")
+    return notes
 
 
 def check_plugin_access(paths):
@@ -26,12 +37,13 @@ def check_plugin_access(paths):
     except AccessUnavailable as exc:
         errors.append(f"{exc}; plugins have no access until the file is repaired.")
     box = None
-    if plugins or os.path.lexists(paths.config / "plugin-access.yml"):
+    if plugins or os.path.lexists(paths.access_file) or store.v1_files(paths):
         try:
             box = BoxConsent.load(paths)
         except AccessUnavailable as exc:
-            errors.append(f"{exc}; plugins have no access. An absent file is created by "
-                          "`ui enable AUTH_HOST` over SSH; a damaged one needs the supervisor.")
+            errors.append(f"{exc}; plugins have no access.")
+        else:
+            warnings += _file_notes(paths)
     with read_only_registry():
         projects = load_registered_projects(paths) - plugins
     flags = None
@@ -39,21 +51,22 @@ def check_plugin_access(paths):
         flags = RootFlags.load(paths)
         for project, entries in flags.sensitive.items():
             if project != "*" and project not in projects:
-                warnings.append(f"plugin-root-flags.yml names missing project {project}.")
+                warnings.append(f"access.yml names missing project {project}.")
             for plugin, reads in entries.items():
                 grants.append(f"Sensitive reads: {plugin} / {project}: {', '.join(sorted(reads))}")
                 if plugin not in plugins:
-                    warnings.append(f"plugin-root-flags.yml names plugin {plugin}, which is not installed.")
+                    warnings.append(f"access.yml names plugin {plugin}, which is not installed.")
         if flags.security:
             grants.append(f"Security flags: {', '.join(sorted(flags.security))}")
         for plugin in sorted(flags.security - plugins):
-            warnings.append(f"plugin-root-flags.yml names plugin {plugin}, which is not installed.")
+            warnings.append(f"access.yml names plugin {plugin}, which is not installed.")
     except AccessUnavailable as exc:
-        errors.append(f"{exc}; plugins have no access until the file is repaired.")
+        # An unusable access file is one problem, already reported above.
+        if box is not None:
+            errors.append(f"{exc}; plugins have no access until the file is repaired.")
     if box is not None:
-        from boxmunge.plugin_grant_migration import migration_notices
         import re
-        for line in current_notices(migration_notices(paths), box=box, flags=flags, projects=projects):
+        for line in current_notices(recorded_notices(paths), box=box, flags=flags, projects=projects):
             if not line.startswith('WARNING:'):
                 if line.startswith('INFO:'):
                     grants.append(line)
@@ -85,10 +98,10 @@ def check_plugin_access(paths):
             warnings.append(line)
         for project, entries in box.entries.items():
             if project != "*" and project not in projects:
-                warnings.append(f"plugin-access.yml names missing project {project}.")
+                warnings.append(f"access.yml names missing project {project}.")
             for plugin in entries:
                 if plugin not in plugins:
-                    warnings.append(f"plugin-access.yml names plugin {plugin}, which is not installed.")
+                    warnings.append(f"access.yml names plugin {plugin}, which is not installed.")
     try:
         snapshots = set(snapshot_projects(paths))
     except SnapshotUnavailable as exc:

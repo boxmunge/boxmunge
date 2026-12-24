@@ -7,9 +7,8 @@ from boxmunge import plugin_policy, plugin_store
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.paths import validate_project_name, validate_storage_project_name
 from boxmunge.plugin_access import BoxConsent, ConsentEntry, check_project
-from boxmunge.plugin_access_notices import current_notices, waiting_consent
+from boxmunge.plugin_access_notices import current_notices, recorded_notices, waiting_consent
 from boxmunge.plugin_consent_snapshot import current_snapshot, snapshot_projects, SnapshotUnavailable
-from boxmunge.plugin_grant_migration import migration_notices
 from boxmunge.plugin_root_flags import RootFlags
 from boxmunge.project_registry import load_registered_projects, read_only_registry
 from boxmunge.project_inventory import _records_a_deploy
@@ -87,7 +86,7 @@ def _show(paths, plugin):
         if plugin is None or plugin == name:
             print(f'Root security flag: {identity(name)}: on; origin: root flag; '
                   f'policy permits: {", ".join(sorted(policy.security_views)) or "none"}. {SECURITY_SCOPE}')
-    for notice in current_notices(migration_notices(paths), box=box, flags=flags,
+    for notice in current_notices(recorded_notices(paths), box=box, flags=flags,
                                   projects=projects - installed.keys()):
         if plugin is None or notice_names(notice, plugin):
             print(notice)

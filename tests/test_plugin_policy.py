@@ -137,7 +137,7 @@ def test_policy_file_safety(paths, monkeypatch, problem):
     elif problem == "mode":
         file.chmod(0o666)
     elif problem == "oversize":
-        file.write_bytes(b" " * (64 * 1024 + 1))
+        file.write_bytes(b" " * (256 * 1024 + 1))
     elif problem == "unknown":
         file.write_text("version: 1\nallow_everything: true\n")
     elif problem == "malformed":
@@ -190,26 +190,29 @@ def test_closed_box_wide_set_matches_live_catalogue():
 @pytest.mark.parametrize("loader_name", ["policy", "consent", "flags"])
 @pytest.mark.parametrize("problem", ["malformed", "schema", "unreadable", "symlink", "dangling", "owner", "oversize", "utf8", "config_mode", "deep_yaml"])
 def test_unavailable_files_raise_distinct_error(paths, monkeypatch, loader_name, problem):
+    from boxmunge.access import store
     from boxmunge.plugin_access import BoxConsent
     from boxmunge.plugin_root_flags import RootFlags
-    name = {"policy": "plugin-policy.yml", "consent": "plugin-access.yml", "flags": "plugin-root-flags.yml"}[loader_name]
+    name = {"policy": "plugin-policy.yml", "consent": "access.yml", "flags": "access.yml"}[loader_name]
     loader = {"policy": BoxPolicy, "consent": BoxConsent, "flags": RootFlags}[loader_name]
     file = paths.config / name
-    file.write_text("version: 1\n" if loader_name == "policy" else "version: 1\nentries: {}\n")
-    if loader_name == "flags":
-        file.write_text("version: 1\nsensitive: {}\nsecurity: []\n")
-    file.chmod(0o644)
+    if loader_name == "policy":
+        file.write_text("version: 1\n")
+        file.chmod(0o644)
+    else:
+        BoxConsent.create_empty(paths)
+    reader = plugin_policy if loader_name == "policy" else store
     if problem == "malformed":
         file.write_text("{broken")
     elif problem == "schema":
         file.write_text("version: false\n")
     elif problem == "unreadable":
-        original = plugin_policy.open_regular_nofollow
+        original = reader.open_regular_nofollow
         def unreadable(path, *args, **kwargs):
             if path.name == name:
                 raise PermissionError("file cannot be read")
             return original(path, *args, **kwargs)
-        monkeypatch.setattr(plugin_policy, "open_regular_nofollow", unreadable)
+        monkeypatch.setattr(reader, "open_regular_nofollow", unreadable)
     elif problem in ("symlink", "dangling"):
         target = file.with_suffix(".real")
         file.rename(target)
@@ -227,7 +230,7 @@ def test_unavailable_files_raise_distinct_error(paths, monkeypatch, loader_name,
             return st
         monkeypatch.setattr(os, "fstat", other_owner)
     elif problem == "oversize":
-        file.write_bytes(b" " * (64 * 1024 + 1))
+        file.write_bytes(b" " * (256 * 1024 + 1))
     elif problem == "deep_yaml":
         file.write_text("x: " + "[" * 1500 + "0" + "]" * 1500)
     elif problem == "utf8":
@@ -245,7 +248,7 @@ def test_only_absent_policy_defaults(paths):
     assert BoxPolicy.load(paths) == BoxPolicy()
     with pytest.raises(plugin_policy.AccessUnavailable) as caught:
         BoxConsent.load(paths)
-    assert "plugin-access.yml" in str(caught.value)
+    assert "config/access.yml" in str(caught.value)
 
 
 def test_flag_policy_ceiling_names_closed_operations(paths):

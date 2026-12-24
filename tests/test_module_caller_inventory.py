@@ -18,7 +18,6 @@ RUNNERS = ("pyproject.toml", "Makefile", "install.sh", "bootstrap", "scripts", "
 
 UNCALLED = {
     "boxmunge.__main__": "`python -m boxmunge`, run by name only",
-    "boxmunge.access.edit": "the changes to the access file, ahead of the store that writes them",
     "boxmunge.git_mirror": "git-source v2's mirror primitives, tested ahead of the deploy path that calls them",
     "boxmunge.tui.widgets": "TUI widgets no screen uses yet",
 }

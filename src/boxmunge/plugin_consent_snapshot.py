@@ -16,13 +16,13 @@ from datetime import datetime, timezone
 import yaml
 
 from boxmunge import plugin_policy
-from boxmunge.fileutil import atomic_write_bytes
+from boxmunge.fileutil import atomic_write_bytes, exclusive_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import descend, open_dir_beneath
 from boxmunge.git_target import GitTarget
 from boxmunge.paths import validate_project_name, validate_storage_project_name
-from boxmunge.plugin_access import BoxConsent, consent_lock
-from boxmunge.plugin_root_flags import RootFlags
+from boxmunge.access.store import consent_lock
+from boxmunge.plugin_access import BoxConsent
 from boxmunge.project_registry import load_registered_projects, read_only_registry
 from boxmunge import plugin_store
 from boxmunge.plugin_consent_schema import parse_project_consent
@@ -200,6 +200,28 @@ def publish(paths, project):
                            mode=0o644, owner=(plugin_policy.OWNER, plugin_policy.GROUP), refuse_link=True)
 
 
+def publish_all(paths) -> list[str]:
+    """Publish every registered project's consent, at an upgrade. Returns a line for
+    each one skipped: a project without usable consent never blocks the others."""
+    from boxmunge.project_registry import read_registry
+    with exclusive_lock(paths.config / "plugins.lock"):
+        with read_only_registry():
+            registry = read_registry(paths)
+        lines = [f"WARNING: {name.strip()}: consent snapshot skipped: {reason}"
+                 for name, reason in zip(registry.unparsed, registry.problems)]
+        for project in sorted(registry.names - plugin_store.installed(paths).keys()):
+            try:
+                publish(paths, project)
+            except Exception as exc:
+                from boxmunge.project_inventory import _records_a_deploy
+                never = isinstance(exc, FileNotFoundError) or str(exc).startswith("Active release_id")
+                lines.append(f"WARNING: {project}: consent snapshot skipped: " + (
+                    "not deployed yet; its custom consent starts empty until its first deploy."
+                    if never and not _records_a_deploy(paths.project_deploy_state(project))
+                    else f"{type(exc).__name__}: {exc}"))
+        return lines
+
+
 def remove(paths, project):
     """A sudo caller can remove snapshots, never root-held access entries."""
     _remove(paths, project, root_entries=os.environ.get("SUDO_UID", "0") == "0")
@@ -221,10 +243,9 @@ def _remove(paths, project, *, root_entries):
         if _registered(paths, project):
             raise ValueError(f"Project {project} is still registered; delete it first.")
         old_hash = _old_hash(paths, project)
-        # Each root-held store takes its own lock; none takes the project lock.
+        # The access file takes its own lock, and not the project lock.
         if root_entries:
             BoxConsent.clear_project(paths, project)
-            RootFlags.clear_project(paths, project)
         record.update(old_hash=old_hash)
         try:
             directory = _directory(paths)
@@ -247,7 +268,7 @@ def _has_consent_state(paths):
     except FileNotFoundError:
         return False
     try:
-        for name in ("plugin-consent", "plugin-access.yml", "plugin-root-flags.yml"):
+        for name in ("plugin-consent", "access.yml", "plugin-access.yml", "plugin-root-flags.yml"):
             try:
                 os.stat(name, dir_fd=config, follow_symlinks=False)
             except FileNotFoundError:

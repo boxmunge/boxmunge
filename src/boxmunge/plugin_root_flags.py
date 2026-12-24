@@ -1,25 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 """Root-held sensitive reads and security flags, separate from project consent.
 
-An absent plugin-root-flags.yml grants nothing. Unsafe or corrupt state raises
-AccessUnavailable; callers must deny access and surface the error in health.
-Changes use their own exclusive lock and bounded atomic root-owned 0644 writes.
+They are the `reads` and `flags` of the plugins in the access file. An absent
+file grants nothing. Unsafe or corrupt state raises AccessUnavailable; callers
+must deny access and surface the error in health.
 """
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping
 
-import yaml
-
 from boxmunge import plugin_policy
-from boxmunge.closed_manifest import check_fields
-from boxmunge.fileutil import atomic_write_bytes
+from boxmunge.access import plugin_grants
+from boxmunge.access.schema import READS
+from boxmunge.access.store import change, load_view
 from boxmunge.paths import validate_project_name, validate_storage_project_name
-from boxmunge.plugin_access import consent_lock
 from boxmunge.plugin_policy import AccessUnavailable, SENSITIVE_READS
-
-FILE_NAME = "plugin-root-flags.yml"
-LOCK_NAME = "plugin-root-flags.lock"
 
 
 def _read_name(read):
@@ -75,22 +70,20 @@ class RootFlags:
     @classmethod
     def load(cls, paths, *, owner=None):
         try:
-            doc = plugin_policy._read_document(paths, FILE_NAME, owner=owner)
-            if doc is None:
-                return cls()
-            check_fields(doc, "plugin-root-flags", {"version", "sensitive", "security"})
-            if type(doc["version"]) is not int or doc["version"] != 1:
-                raise ValueError("plugin-root-flags.version must be 1.")
-            if not isinstance(doc["sensitive"], dict):
-                raise ValueError("plugin-root-flags.sensitive must be a mapping.")
-            if not isinstance(doc["security"], list):
-                raise ValueError("plugin-root-flags.security must be a list of plugin names.")
-            for plugins in doc["sensitive"].values():
-                if not isinstance(plugins, dict) or any(not isinstance(reads, list) for reads in plugins.values()):
-                    raise ValueError("Sensitive projects must map plugin names to lists of read names.")
-            return cls.of(doc["sensitive"], doc["security"])
+            return cls.in_force(load_view(paths, owner=owner))
+        except FileNotFoundError:
+            return cls()
         except (OSError, ValueError) as exc:
-            raise AccessUnavailable(f"{FILE_NAME} is unavailable: {exc}. Root: repair it by hand, or remove config/{FILE_NAME} to clear every flag, then retry.") from exc
+            raise AccessUnavailable(str(exc)) from exc
+
+    @classmethod
+    def in_force(cls, view):
+        """The sensitive reads and security flags among an access view's plugins."""
+        sensitive = {}
+        for project, plugin, grant in plugin_grants.in_force(view):
+            if grant.reads:
+                sensitive.setdefault(project, {})[plugin] = [READS[read] for read in grant.reads]
+        return cls.of(sensitive, plugin_grants.security_plugins(view))
 
     def permits_sensitive(self, project, plugin, read):
         return read in SENSITIVE_READS and read in self.sensitive.get(project, {}).get(plugin, ())
@@ -98,56 +91,31 @@ class RootFlags:
     @classmethod
     def _change(cls, paths, mutate):
         try:
-            with consent_lock(paths, LOCK_NAME):
-                flags = cls.load(paths)
-                sensitive = {project: {plugin: set(reads) for plugin, reads in plugins.items()}
-                             for project, plugins in flags.sensitive.items()}
-                security = set(flags.security)
-                mutate(sensitive, security)
-                result = cls.of(sensitive, security)
-                doc = {"version": 1, "sensitive": {
-                    project: {plugin: sorted(reads) for plugin, reads in plugins.items()}
-                    for project, plugins in result.sensitive.items()}, "security": sorted(result.security)}
-                body = yaml.safe_dump(doc, sort_keys=True).encode("utf-8")
-                if len(body) > plugin_policy.MAX_BYTES:
-                    raise ValueError("Root flags exceed 64 KiB. Remove unused entries before adding more.")
-                atomic_write_bytes(paths.config / FILE_NAME, body, mode=0o644,
-                                   owner=(plugin_policy.OWNER, plugin_policy.GROUP), refuse_link=True)
-                return result
+            return cls.in_force(change(paths, mutate))
         except (OSError, ValueError) as exc:
-            raise AccessUnavailable(f"{FILE_NAME} could not be changed: {exc}. Root: repair config/{FILE_NAME} by hand, or remove it to clear every flag, then retry.") from exc
+            raise AccessUnavailable(str(exc)) from exc
 
     @classmethod
     def grant_sensitive(cls, paths, project, plugin, read):
-        validate_storage_project_name(project)
-        validate_project_name(plugin)
-        _read_name(read)
-        def mutate(sensitive, security):
-            sensitive.setdefault(project, {}).setdefault(plugin, set()).add(read)
-        return cls._change(paths, mutate)
+        return cls._set_read(paths, project, plugin, read, True)
 
     @classmethod
     def revoke_sensitive(cls, paths, project, plugin, read):
+        return cls._set_read(paths, project, plugin, read, False)
+
+    @classmethod
+    def _set_read(cls, paths, project, plugin, read, on):
         validate_storage_project_name(project)
         validate_project_name(plugin)
         _read_name(read)
-        def mutate(sensitive, security):
-            if project in sensitive and plugin in sensitive[project]:
-                sensitive[project][plugin].discard(read)
-                if not sensitive[project][plugin]:
-                    del sensitive[project][plugin]
-                if not sensitive[project]:
-                    del sensitive[project]
-        return cls._change(paths, mutate)
+        return cls._change(paths, lambda work: plugin_grants.set_read(work, paths, project, plugin, read, on))
 
     @classmethod
     def set_security(cls, paths, plugin, on):
         validate_project_name(plugin)
         if type(on) is not bool:
             raise ValueError("Security flag must be a boolean.")
-        def mutate(sensitive, security):
-            security.add(plugin) if on else security.discard(plugin)
-        return cls._change(paths, mutate)
+        return cls._change(paths, lambda work: plugin_grants.set_security(work, paths, plugin, on))
 
     @classmethod
     def entries_naming_plugin(cls, paths, plugin):
@@ -158,17 +126,7 @@ class RootFlags:
                 "security": plugin in flags.security}
 
     @classmethod
-    def clear_project(cls, paths, project):
-        validate_storage_project_name(project)
-        return cls._change(paths, lambda sensitive, security: sensitive.pop(project, None))
-
-    @classmethod
     def clear_plugin(cls, paths, plugin):
+        """Turn the security flag off and end every sensitive read of this plugin."""
         validate_project_name(plugin)
-        def mutate(sensitive, security):
-            security.discard(plugin)
-            for project in list(sensitive):
-                sensitive[project].pop(plugin, None)
-                if not sensitive[project]:
-                    del sensitive[project]
-        return cls._change(paths, mutate)
+        return cls._change(paths, lambda work: plugin_grants.clear_reads(work, paths, plugin))

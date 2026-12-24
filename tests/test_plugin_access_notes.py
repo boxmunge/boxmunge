@@ -9,10 +9,23 @@ from boxmunge import plugin_policy, plugin_store
 from boxmunge.commands.plugin_access_cmd import _show
 from boxmunge.health_checks.plugin_access import check_plugin_access
 from boxmunge.plugin_access import BoxConsent
-from boxmunge.plugin_grant_migration import _plan
 from boxmunge.plugin_root_flags import RootFlags
 from tests.test_plugin_consent_snapshot import active
 from boxmunge.plugin_consent_snapshot import publish
+
+
+# Lines the 0.13.1 migration recorded, in its words.
+NARROWED = ('WARNING: dashboard: legacy access narrowed: legacy observe included project.logs and security.project; '
+            'these now need `plugin access sensitive add dashboard --read logs --project <p>` or '
+            '`plugin access sensitive add dashboard --read security --project <p>`, respectively.')
+OBSERVED = ['WARNING: dashboard: future projects need explicit consent; to restore all-projects observe, run '
+            '`sudo boxmunge-server plugin access add dashboard --project "*" --level observe`.', NARROWED]
+OPERATED = ['WARNING: dashboard: future projects are not auto-covered because a named observe exception exists; '
+            'after removing the exception reasoning, run `sudo boxmunge-server plugin access add dashboard '
+            '--project "*" --level manage`.',
+            'WARNING: security_view for dashboard not migrated: it only allowed viewing; the new flag also allows '
+            'ending sessions; run `plugin access security dashboard on` to opt in',
+            NARROWED + ' Legacy operate no longer enables project.promote, project.stage; manage refuses these operations.']
 
 
 @pytest.fixture
@@ -23,11 +36,8 @@ def notes(paths, monkeypatch):
     (paths.state / 'projects.txt').write_text('shop\nblog\n')
     BoxConsent.add(paths, 'shop', 'dashboard', 'observe', 'migrated')
     BoxConsent.add(paths, 'blog', 'dashboard', 'observe', 'migrated')
-    from types import SimpleNamespace
-    plugin = SimpleNamespace(registration=lambda: {'grant': {}, 'all': 'observe'}, security_view=False, release=None)
-    lines = _plan({'dashboard': plugin}, {'shop', 'blog'})[2]
     marker = paths.state / 'plugin-access-migrated'
-    marker.write_text(yaml.safe_dump({'source_revision': 'absent', 'notices': lines}))
+    marker.write_text(yaml.safe_dump({'source_revision': 'absent', 'notices': OBSERVED}))
     marker.chmod(0o644)
     return marker
 
@@ -78,11 +88,7 @@ def test_missing_plugin_project_consent_is_information_with_removal_steps(paths,
 
 
 def test_manage_recommendation_needs_manage_and_keeps_operation_limits_as_information(paths, notes, capsys):
-    from types import SimpleNamespace
-    plugin = SimpleNamespace(registration=lambda: {'grant': {'shop': 'observe'}, 'all': 'operate'},
-                             security_view=True, release=None)
-    lines = _plan({'dashboard': plugin}, {'shop', 'blog'})[2]
-    notes.write_text(yaml.safe_dump({'source_revision': 'absent', 'notices': lines}))
+    notes.write_text(yaml.safe_dump({'source_revision': 'absent', 'notices': OPERATED}))
     BoxConsent.add(paths, '*', 'dashboard', 'observe', 'operator')
     assert 'future projects are not auto-covered' in check_plugin_access(paths).detail
     BoxConsent.add(paths, '*', 'dashboard', 'manage', 'operator')
@@ -102,11 +108,38 @@ def test_manage_recommendation_needs_manage_and_keeps_operation_limits_as_inform
     assert 'legacy operate no longer enables' in output
 
 
-def test_unavailable_flags_do_not_hide_sensitive_recommendation(paths, notes):
-    (paths.config / 'plugin-root-flags.yml').write_text('version: broken\n')
+def test_an_unusable_access_file_is_the_error_shown(paths, notes):
+    paths.access_file.write_text('version: broken\n')
     check = check_plugin_access(paths)
-    assert check.status == 'error'
-    assert 'legacy access narrowed' in check.detail
+    assert check.status == 'error' and 'config/access.yml' in check.detail
+
+
+@pytest.mark.parametrize('kind', ['symlink', 'fifo', 'hardlink', 'oversize', 'malformed', 'mode', 'owner'])
+def test_an_unsafe_record_is_refused_and_absent_means_no_notices(paths, notes, monkeypatch, tmp_path, kind):
+    from boxmunge.plugin_access_notices import recorded_notices
+    assert recorded_notices(paths) == OBSERVED
+    body = notes.read_bytes()
+    if kind == 'mode':
+        notes.chmod(0o666)
+    elif kind == 'owner':
+        monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid() + 1)
+    elif kind == 'oversize':
+        notes.write_bytes(b' ' * (64 * 1024 + 1))
+    elif kind == 'malformed':
+        notes.write_text('notices: [1]')
+    else:
+        notes.unlink()
+        assert recorded_notices(paths) == []
+        other = tmp_path / 'other'
+        other.write_bytes(body)
+        if kind == 'symlink':
+            notes.symlink_to(other)
+        elif kind == 'hardlink':
+            os.link(other, notes)
+        else:
+            os.mkfifo(notes)
+    with pytest.raises((OSError, ValueError)):
+        recorded_notices(paths)
 
 
 def test_a_project_registered_after_the_migration_does_not_keep_the_note_alive(paths, notes):

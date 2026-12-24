@@ -40,6 +40,7 @@ from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.app_bridge import AppRelay, endpoint, resolve
 from boxmunge.fileutil import atomic_write_text, project_lock
 from boxmunge.paths import BoxPaths
+from boxmunge.plugin_access import BoxConsent
 
 RP = "fixture.example.test"
 PARAMS = {"type": "object", "properties": {"amount": {"type": "integer", "minimum": 1, "maximum": 10}},
@@ -162,8 +163,10 @@ class ControlsApp(ApiApp):
 
 def build(root, plugin, *, dev_apps=()):
     require_fixture(root)
+    from boxmunge import plugin_policy
     from boxmunge.api import root_state
     root_state.OWNER, root_state.GROUP = os.getuid(), os.getgid()
+    plugin_policy.OWNER, plugin_policy.GROUP = os.getuid(), os.getgid()
     paths = BoxPaths(root.resolve())
     from boxmunge.api.dev.local_apps import mappings
     configured = mappings(paths, dev_apps)
@@ -189,8 +192,7 @@ def build(root, plugin, *, dev_apps=()):
         "host": "ui.fixture.example.test", "uid": 62000}}}
     atomic_write_text(paths.config / "plugins.yml", yaml.safe_dump(registration), mode=0o600, refuse_link=True)
     # Fixture consent is explicit and lives only inside the marked dev tree.
-    access = {"version": 1, "entries": {"shop": {plugin: {"tier": "operate", "origin": "explicit dev controls fixture"}}}}
-    atomic_write_text(paths.config / "plugin-access.yml", yaml.safe_dump(access), mode=0o644, refuse_link=True)
+    BoxConsent.add(paths, "shop", plugin, "operate", "explicit dev controls fixture")
     grants = PluginGrants(paths, owner=os.getuid())
     registry = build_registry()
     action = registry.get("app.action")
