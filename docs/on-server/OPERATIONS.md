@@ -5632,9 +5632,11 @@ edit the file by hand.
 
 The file holds at most 256 KiB. New projects are enrolled in it up to 80% of
 that, roughly 1,600 projects, so that there is always room for keys and grants.
-Removing works at any size. A project that was not enrolled runs as usual, but
-cannot be given plugin or project key access; delete projects you no longer need
-with `project-delete`.
+Removing works at any size. Projects, keys or grants may be what fills it; remove
+what you no longer need, a project with `project-delete`. A project that was not
+enrolled runs as usual, but no project key can be given access to it. The upgrade
+keeps to the same 80%, except that a project named by existing plugin access is
+always moved with it. It says how many projects it left out and goes on.
 
 If the upgrade says that `config/plugin-access.yml` does not exist while plugins
 are installed, put the file back. If it is lost, make it again, owned by
@@ -5669,6 +5671,48 @@ It shows how many entries are intact, recovered and lost, and everything that
 will be active afterwards. Check that list: a removal that was lost cannot be
 seen from the file, so remove again what should not be there. It then asks you
 to type `repair`, and keeps the damaged file beside the new one.
+
+If a rollback could not write the older files and you then gave access on 0.14.0,
+the next upgrade takes what 0.14.0 has and replaces `access.yml`. It says so when
+the replaced file held more: access and keys that only it held are not carried
+over, so give them again.
+
+#### Limiting the addresses deploy signs in from
+
+The upgrade refuses a line in deploy's `authorized_keys` that has options, such as
+`from="..."`. sshd can keep an address limit instead. It then covers every sign-in
+as deploy, with any key, so list every address that any of them needs, CI included.
+Do this before you remove the option from the key line.
+
+1. As the supervisor user, make `/etc/ssh/sshd_config.d/10-deploy-address.conf`
+   (leave `00-boxmunge.conf` alone, boxmunge rewrites it):
+
+   ```text
+   Match User deploy Address *,!203.0.113.0/24
+       DenyUsers deploy
+   ```
+
+   Replace `203.0.113.0/24`. It is an address range for documentation, and as
+   written the rule refuses everyone. Put a `!` before each address or range, with
+   commas and no spaces. If you use IPv6, list that too:
+   `*,!198.51.100.7,!2001:db8::/32`. These are examples as well.
+   A host name pattern, such as `from="*.example.com"`, cannot be written as an
+   `Address` rule. Use the addresses instead.
+2. Run `sudo sshd -t`. It finds mistakes in the form, but not a wrong address.
+3. Test the effect, before the reload:
+
+   ```sh
+   sudo sshd -T -C user=deploy,host=x,addr=YOUR.IP | grep -i denyusers
+   ```
+
+   For each address that you allow, it must print nothing. For one that you do not
+   allow, it must print `denyusers deploy`.
+4. Keep the session you have open, and run `sudo systemctl reload ssh`.
+5. Sign in as deploy from a second terminal before you close the first. If that
+   fails, the supervisor user can still sign in: the rule names only deploy.
+   Correct or remove the file, and reload again.
+
+Then remove the option from the key line and repeat the upgrade.
 
 ## Fetch edited plugin layouts over SSH
 

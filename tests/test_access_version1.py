@@ -147,13 +147,18 @@ def test_a_line_that_would_stop_working_is_refused_with_its_number(keys_file, li
         version1.read_keys(keys_file)
 
 
-def test_a_line_limited_to_an_address_says_how_sshd_can_keep_the_limit(keys_file):
+def test_a_line_limited_to_an_address_says_where_to_read_how_sshd_can_keep_the_limit(keys_file):
+    from pathlib import Path
     keys_file.write_text(f'from="203.0.113.0/24" {make_key(1).line}\n')
     with pytest.raises(ValueError) as refused:
         version1.read_keys(keys_file)
-    for part in ("Match User deploy Address *,!203.0.113.0/24", "DenyUsers deploy", version1.SSHD_ADDRESS_FILE,
-                 "every key of deploy", "sudo sshd -t"):
-        assert part in str(refused.value)
+    assert "line 1 has key options" in str(refused.value) and "OPERATIONS.md" in str(refused.value)
+    assert version1.ADDRESS_SECTION in str(refused.value) and "DenyUsers" not in str(refused.value)
+    guide = (Path(__file__).parents[1] / "docs/on-server/OPERATIONS.md").read_text()
+    section = guide.split(f"\n#### {version1.ADDRESS_SECTION}\n")[1].split("\n#")[0]
+    for part in ("Match User deploy Address *,!203.0.113.0/24", "DenyUsers deploy", "!2001:db8::/32", "sudo sshd -t",
+                 "sudo sshd -T -C user=deploy,host=x,addr=YOUR.IP | grep -i denyusers", "supervisor", "second terminal"):
+        assert part in section
 
 
 def test_a_line_that_is_no_key_and_a_missing_file_are_said(keys_file):
