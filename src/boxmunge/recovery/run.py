@@ -33,8 +33,8 @@ from boxmunge.log import log_operation, log_warning
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import BoxPaths
 from boxmunge.recovery import (
-    COULD_NOT_RUN, FAILED, PASSED, SKIPPED, SUFFIX, Ended, alerts, budget, cleanup, could_not_run,
-    evidence, isolate, private,
+    COULD_NOT_RUN, FAILED, PASSED, SKIPPED, SUFFIX, Crashed, Ended, alerts, budget, cleanup,
+    could_not_run, evidence, isolate, private,
 )
 from boxmunge.recovery.alerts import COMPONENT
 from boxmunge.recovery.fetch import fetch
@@ -67,7 +67,7 @@ def rehearse(paths: BoxPaths, project: str, trigger: str, *, snapshot: str | Non
              echo: Callable[[str], None] = print) -> dict[str, Any]:
     """Run one rehearsal and return the project's record, its result under
     `last`. Raises AlreadyRunning; StateError or OSError when the record
-    cannot be kept."""
+    cannot be kept; Crashed for anything unexpected, once it is recorded."""
     with evidence.run_lock(paths):
         evidence.close_interrupted(paths)
         before = evidence.load(paths, project).get("failure")
@@ -79,8 +79,9 @@ def rehearse(paths: BoxPaths, project: str, trigger: str, *, snapshot: str | Non
         try:
             result = run.result()
         except Exception as e:   # recorded, and still a crash
-            result = {"outcome": COULD_NOT_RUN, "cause": "unexpected", "reason": repr(e)}
-            raise
+            said = run.private.scrub(f"{type(e).__name__}: {e}")
+            result = {"outcome": COULD_NOT_RUN, "cause": "unexpected", "reason": said}
+            raise Crashed(said).with_traceback(e.__traceback__) from None
         finally:
             record = evidence.finish(paths, project, {
                 **run.kept(result), "trigger": trigger,

@@ -27,5 +27,11 @@ class Ended(Exception):
         self.outcome, self.cause, self.reason = outcome, cause, reason
 
 
+class Crashed(Exception):
+    """A run ended by an error nothing here expects. It names that error's
+    type, carries its traceback and holds its text without the values the
+    copy was given; it is raised `from None`, so the first is not shown."""
+
+
 def could_not_run(cause: str, reason: object) -> Ended:
     return Ended(COULD_NOT_RUN, cause, str(reason))

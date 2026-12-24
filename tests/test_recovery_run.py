@@ -9,16 +9,18 @@ import shutil
 import signal
 import subprocess
 import time
+import traceback
 from datetime import timedelta
 
 import pytest
 
+from boxmunge.commands import rehearse_cmd
 from boxmunge.commands.smoke_result import SmokeResult, cannot_run
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.recovery import (
-    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, budget, cleanup, evidence, isolate,
-    run, select,
+    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, Crashed, budget, cleanup, evidence,
+    isolate, run, select,
 )
 from boxmunge.restore_safety import RestoreError
 from boxmunge.staging_isolation import StagingIsolationError
@@ -501,9 +503,35 @@ def test_sigterm_waits_for_the_clean_up(world: World) -> None:  # noqa: F811
 def test_a_crash_is_recorded_and_still_a_crash(world: World) -> None:  # noqa: F811
     world.add()
     world.on["smoke"] = fails(KeyError("oops"))
-    with pytest.raises(KeyError):
+    with pytest.raises(Crashed, match="KeyError: 'oops'"):
         world.run()
     assert (world.last()["outcome"], world.last()["cause"]) == (COULD_NOT_RUN, "unexpected")
+
+
+@pytest.mark.parametrize("trigger", [evidence.MANUAL, evidence.SCHEDULED])
+def test_a_crash_shows_its_type_and_place_and_not_the_values(
+        world: World, monkeypatch, trigger) -> None:  # noqa: F811
+    """What Python prints of it goes to the terminal, or to the journal."""
+    world.add()
+    value = "pa55\\word's"
+    given = model("shop")
+    given["services"]["web"]["environment"] = {"DB_PASSWORD": value}
+    monkeypatch.setattr(run, "production_model", lambda _paths, _project: given)
+
+    def the_place() -> None:
+        try:
+            raise ValueError(f"first: {value}")
+        except ValueError as e:   # an OSError: the command catches those of the record
+            raise OSError(5, f"said {value}", value) from e
+    world.on["smoke"] = the_place
+    main = {evidence.MANUAL: lambda: rehearse_cmd.run_rehearse("shop", world.paths),
+            evidence.SCHEDULED: lambda: rehearse_cmd._scheduled(world.paths)}[trigger]
+    with pytest.raises(Crashed) as crash:
+        main()
+    shown = "".join(traceback.format_exception(crash.value))
+    assert "Crashed: OSError: " in shown and "in the_place" in shown
+    assert "pa55" not in shown + json.dumps(world.last())
+    assert world.last()["cause"] == "unexpected"
 
 
 def test_a_failed_clean_up_keeps_the_result_and_the_directory(world: World) -> None:  # noqa: F811
