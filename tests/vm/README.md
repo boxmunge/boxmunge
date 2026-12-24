@@ -150,6 +150,30 @@ call `crowdsec_offline.check_guest(ssh_run, port, cache_dir)` after boot and
 
 Both take `teardown`, and leave the VM running on failure.
 
+## Project keys, 0.14.1
+
+`vm-access-0141.py` rehearses project keys, access requests, the weekly
+self-test, restore rehearsals and the gate's repair on one VM of its own
+(`p8vm0141`, host ports 47141-47144, everything under `.cache/vm-0141`).
+It needs a local build of each release in `.cache/vm-0141/rel/<version>`
+(tarball, wheel, SHA256SUMS), Node and Google Chrome for the virtual passkey.
+
+    vm-access-0141.py boot                      # raw Debian, snapshot "raw"
+    vm-access-0141.py prepare s132 s140         # 0.13.2, then 0.14.0
+    vm-access-0141.py restore s140
+    vm-access-0141.py rows U.1 U.2 U.3 U.4      # up to and including the upgrade
+    vm-access-0141.py snapshot s141p            # 0.14.1 in probation
+    vm-access-0141.py rows U.5 ... U.13         # the last one closes probation
+    vm-access-0141.py snapshot s141
+    vm-access-0141.py rows S R Q                # in this order, then snapshot s141q
+    vm-access-0141.py list                      # every row and its base
+    vm-access-0141.py report                    # results.md
+
+A row runs on the VM as it is; `list` names the snapshot it starts from. Each
+step's command, exit code and output go to `transcript.md` in the directory
+`VM_0141_EVIDENCE`. The releases are unsigned local builds, so the VM has its own
+curl and cosign wrappers, a version service on loopback and an alert receiver.
+
 ## First run
 
 The first run downloads the Debian 13 cloud image (~700MB) and caches it

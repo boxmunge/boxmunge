@@ -1,0 +1,245 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A rows: AIDE's database after an install and an upgrade, a name another project
+holds, and `ui enroll --wait`.
+
+A.1 starts from fresh141a and A.2-A.6 from plain140: boxes without this test's own
+systemd units, which would be changes the rebuild refuses for."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import threading
+import time
+
+import yaml
+
+import access0141_box as box
+import access0141_guest as inside
+import access0141_steps as steps
+from access0141_rows_rollback import SICK, wrap_when_installed
+
+row = box.row
+MARKER = "/opt/boxmunge/upgrade-root/aide-rules-written"
+RECORD = "/opt/boxmunge/upgrade-root/aide-rebaseline.json"
+JOB = "boxmunge-aide-rebaseline.service"
+OURS = ("/etc/boxmunge", "/var/lib/boxmunge")
+JOB_ENDED = f"while [ \"$(systemctl show -P LoadState {JOB})\" = loaded ]; do sleep 3; done"
+# One line whenever something changes: the job, aide itself, the marker, and who holds the upgrade
+# lock (the kernel's own line). Ends a little after the job has run. It writes nothing on the box.
+WATCH = f"""lock={steps.UPGRADE_LOCK}; was=; seen=; left=20
+for n in $(seq 5000); do
+  held=$(grep ":$(stat -c %i $lock) " /proc/locks | tr '\\n' ';')
+  pid=$(echo "$held" | awk '{{print $5}}'); by=$(cat /proc/${{pid:-none}}/comm 2>/dev/null || echo -)
+  job=$(systemctl show -P ActiveState {JOB}); aide=$(pgrep -xc aide)
+  now="job=$job aide=$aide marker=$(cat {MARKER} 2>/dev/null || echo none) slot=$(readlink /opt/boxmunge/env-active) by=$by lock=[$held]"
+  [ "$now" = "$was" ] || echo "$(date -u +%T.%3N) $now"
+  was=$now; [ "$job" != active ] || seen=1
+  if [ -n "$seen" ] && [ "$job" != active ]; then left=$((left - 1)); [ $left -gt 0 ] || break; fi
+  sleep 0.5
+done"""
+
+
+def listed(r, name: str) -> list[str]:
+    """`aide --check` as root; the whole report is kept in the results folder."""
+    report = r.root("aide --config=/etc/aide/aide.conf --check 2>&1; true", say="AIDE found", timeout=2400)
+    done = box.ssh("supervisor", "true")
+    r.check(done.returncode == 0, "the box still answers")
+    paths = re.findall(r"^[a-zA-Z][^/\s][^/]*: (/.*)$", report.split("Detailed information")[0], re.M)
+    counted = sum(int(n) for n in re.findall(r"^\s*(?:Added|Removed|Changed) entries:\s+(\d+)\s*$", report, re.M))
+    (box.EVIDENCE / f"aide-check-{name}.txt").write_text(report)
+    r.check(len(paths) == counted, f"every one of the {counted} entries was read")
+    r.note(f"whole report: aide-check-{name}.txt")
+    return paths
+
+
+def ours(paths: list[str]) -> list[str]:
+    return [p for p in paths if p.startswith(OURS)]
+
+
+def serve_offers() -> None:
+    """The version service without a unit: a process of this boot only."""
+    inside.wrap_tools()
+    box.root("setsid nohup python3 -I /usr/local/lib/vm-staging/version_service.py >/dev/null 2>&1 </dev/null & "
+             f"sleep 2; curl -fsS {inside.VERSION_URL}/ >/dev/null")
+
+
+def watched_upgrade(r, command: str, **options) -> str:
+    """Run the upgrade beside WATCH; returns what WATCH saw."""
+    seen: list[str] = []
+    watcher = threading.Thread(target=lambda: seen.append(
+        box.ssh("supervisor", box.root_command(WATCH), timeout=3600).stdout))
+    watcher.start()
+    r.root(command, timeout=3000, **options)
+    watcher.join(3600)
+    if not seen:
+        r.fail("the watcher returned nothing")
+    r.step("root (beside the upgrade)", "watch of the job, aide, the marker and /proc/locks", 0, seen[0], 0)
+    return seen[0]
+
+
+def rebuilt_after_release(r, seen: str) -> None:
+    lines = seen.splitlines()
+    waiting = [i for i, line in enumerate(lines) if "job=active aide=0" in line and "lock=[]" not in line]
+    started = [i for i, line in enumerate(lines) if "job=active" in line and "aide=0" not in line]
+    r.check(bool(waiting), "the job was there while the upgrade held the lock, without aide")
+    r.check(bool(started), "aide ran")
+    r.check(max(i for i in waiting if i < started[0]) < started[0] and "lock=[]" in lines[started[0]],
+            "aide started only once /proc/locks no longer showed the lock")
+
+
+@row("A.1", "a fresh install: what AIDE's first check lists", base="fresh141a", source="after the VM findings")
+def fresh_list(r):
+    paths = listed(r, "fresh-install")
+    r.root(f"cat {MARKER}; ls -la {RECORD} 2>&1; ls -la --time-style=full-iso /var/lib/aide", say="3")
+    r.note("listed, by directory:\n" + "\n".join(sorted(paths)))
+    box.push(b"import sys\nfrom pathlib import Path\nfrom boxmunge.aide_rebaseline import outside\n"
+             b"print(*outside(sys.stdin.read().split('\\n'), Path('/opt/boxmunge')), sep='\\n')\nprint('end')\n",
+             "/tmp/vm-outside.py")
+    names = box.shlex.quote("\n".join(paths))
+    r.root(f"printf %s {names} | {steps.PYTHON} -I /tmp/vm-outside.py", say="end")
+    r.check(not ours(paths), "nothing below /etc/boxmunge or /var/lib/boxmunge is listed")
+
+
+@row("A.2", "0.14.0 to 0.14.1: AIDE's database is rebuilt once, after the upgrade has let go of its lock", base="plain140",
+     source="after the VM findings")
+def upgraded(r):
+    serve_offers()
+    r.root(f"cat {MARKER}", say="2")
+    seen = watched_upgrade(r, inside.upgrade(inside.NEW), say="Upgrade to 0.14.1 complete")
+    rebuilt_after_release(r, seen)
+    r.root(f"{JOB_ENDED}; journalctl -u {JOB} --no-pager -o short-iso; cat {MARKER} {RECORD}",
+           say=('"status": "rebuilt"', "AIDE rebaseline: the AIDE database was rebuilt"), timeout=2400)
+    r.root(f"cat {MARKER}", say="3")
+    r.root("find /etc /usr/local /var/lib/boxmunge -xdev -newer /var/lib/aide/aide.db | head; echo end", say="end")
+
+
+@row("A.3", "Debian's rule groups exist and the configuration passes its own check", base="after A.2",
+     source="after the VM findings")
+def groups(r):
+    r.root(r"grep -nE '^(VarDir|VarFile|Full)\b' /etc/aide/aide.conf", say=("VarDir", "VarFile", "Full"))
+    r.root("aide --config=/etc/aide/aide.conf --config-check && echo passes; cat /etc/aide/aide.conf.d/90_boxmunge",
+           say=("passes", "VarFile+ANF"))
+
+
+@row("A.4", "the next check is quiet about access; requests and revocations stay out of it, other changes do not",
+     base="after A.3", source="after the VM findings")
+def quiet(r):
+    r.check(not ours(listed(r, "after-upgrade")), "nothing below /etc/boxmunge or /var/lib/boxmunge is listed")
+    r.root(inside.END_PROBATION)
+    steps.issue(r, "alpha", "aidekey")
+    ident = steps.request_key(r, "aidekey", "alpha", "aidesecond")
+    r.note(f"asked: {ident}")
+    r.deploy(f"access revoke {steps.kept('aidekey')} --yes", quiet=True)
+    r.root(f"ls -la /var/lib/boxmunge/access; wc -l {steps.LEDGER} {steps.REQUESTS}", say="requests.jsonl")
+    paths = listed(r, "after-revocation")
+    r.check(steps.LEDGER not in paths and steps.REQUESTS not in paths, "neither .jsonl file is listed")
+    r.check(steps.ACCESS in paths, "access.yml is listed")
+    mode = box.root(f"stat -c %a {steps.REQUESTS}").strip()
+    box.root(f"chmod 666 {steps.REQUESTS}; touch /var/lib/boxmunge/access/vm-unknown")
+    try:
+        paths = listed(r, "after-tampering")
+    finally:
+        box.root(f"chmod {mode} {steps.REQUESTS}; rm /var/lib/boxmunge/access/vm-unknown")
+    r.check(steps.REQUESTS in paths, "the file whose mode changed is listed")
+    r.check("/var/lib/boxmunge/access/vm-unknown" in paths, "the unknown file is listed")
+
+
+@row("A.5", "the installer run again starts no rebuild; a return to 0.14.0 and a new upgrade starts one more",
+     base="after A.4", source="after the VM findings; commit 4eab43bf")
+def again(r):
+    before = box.root(f"cat {RECORD}").strip()
+    r.root("rm -rf /root/vm-again; mkdir /root/vm-again; cd /root/vm-again; "
+           f"tar xzf /root/vm-release/{inside.NEW}/boxmunge-{inside.NEW}.tar.gz; bash boxmunge/install.sh </dev/null; "
+           "echo installer ended $?", timeout=3000, say="installer ended 0", not_say="rebuilding its database")
+    r.root(f"systemctl show -P LoadState {JOB}; cat {MARKER} {RECORD}", say=("not-found", before))
+    steps.settled_lock(r)
+    inside.wrap_tools()
+    r.root(f"BOXMUNGE_VERSION_CHECK_URL={inside.VERSION_URL} {inside.SHIM} force-target {inside.BASE}", timeout=3000)
+    r.root(f"ls -la {MARKER} 2>&1; {inside.END_PROBATION}")
+    inside.wrap_tools()
+    steps.settled_lock(r)
+    seen = watched_upgrade(r, f"{inside.SHIM} clear-blocklist {inside.NEW}; {inside.upgrade(inside.NEW)}",
+                           say="Upgrade to 0.14.1 complete")
+    rebuilt_after_release(r, seen)
+    r.root(f"{JOB_ENDED}; cat {MARKER} {RECORD}", timeout=2400, say='"status": ')
+
+
+@row("A.6", "an upgrade that rolls back while the rebuild waits: no rebuild and no marker", base="plain140",
+     source="after the VM findings")
+def rolled_back(r):
+    serve_offers()
+    wrap_when_installed('[ "$1" = health ] && [ "$(readlink -f /opt/boxmunge/env-active)" = '
+                        '"$(dirname $(dirname $(readlink -f "$0")))" ]', SICK)
+    seen = watched_upgrade(r, inside.upgrade(inside.NEW), expect=None,
+                           say=f"Rollback complete: reverted to {inside.BASE}")
+    box.root("systemctl stop vm-wrap")
+    r.check("job=active" in seen and "aide=1" not in seen, "the job waited and aide never ran")
+    r.root(f"{JOB_ENDED}; journalctl -u {JOB} --no-pager -o short-iso; echo; echo marker: $(cat {MARKER} 2>&1); "
+           f"ls -la {RECORD} 2>&1", say="AIDE rebaseline skipped: the release that started it is not the live one",
+           not_say="marker: 3")
+    inside.wrap_tools()
+    steps.settled_lock(r)
+    seen = watched_upgrade(r, f"{inside.SHIM} clear-blocklist {inside.NEW}; {inside.upgrade(inside.NEW)}",
+                           say="Upgrade to 0.14.1 complete")
+    rebuilt_after_release(r, seen)
+    r.root(f"{JOB_ENDED}; cat {MARKER} {RECORD}", timeout=2400, say='"status": ')
+
+
+def _clashing(number: int) -> str:
+    """alpha with a second routed service, slow-web: the name a project `slow` reaches its web by."""
+    files = inside.project_files("alpha", f"v{number}")
+    manifest, compose = yaml.safe_load(files["manifest.yml"]), yaml.safe_load(files["compose.yml"])
+    manifest["services"]["slow-web"] = {**manifest["services"]["web"], "routes": [{"path": "/two"}]}
+    compose["services"]["slow-web"] = {k: v for k, v in compose["services"]["web"].items() if k != "volumes"}
+    files.update({"manifest.yml": yaml.safe_dump(manifest, sort_keys=False), "compose.yml": yaml.safe_dump(compose)})
+    name = f"/opt/boxmunge/inbox/alpha-{inside.ref(number)}.tar.gz"
+    box.push(inside.bundle(files, "alpha"), name, mode="0640")
+    box.root(f"chown deploy:deploy {name}")
+    return inside.ref(number)
+
+
+@row("A.7", "a name another project holds: the key reads no project's name, the owner's alert has it", base="s141",
+     source="after the VM findings; S.8")
+def clash(r):
+    steps.issue(r, "alpha", "clasher")
+    general, others = "another project on this box", ("project bravo", "project slow")
+    plain = inside.put_bundle("alpha", 201)
+    r.deploy(f"stage alpha --ref {plain}", identity="clasher", say=general, not_say=others)
+    r.deploy("unstage alpha", identity="clasher")
+    r.deploy(f"stage alpha --ref {plain}", say="project bravo")
+    r.deploy("unstage alpha")
+    taking = _clashing(202)
+    r.deploy(f"prod-deploy alpha --ref {taking}", timeout=1800)
+    r.root("boxmunge-server project-add slow")
+    r.deploy(f"prod-deploy slow --ref {inside.put_bundle('slow', 203)}", timeout=1800, say="project alpha")
+    r.deploy(f"stage alpha --ref {_clashing(204)}", identity="clasher", expect=(1, 2), say=general, not_say=others)
+    since = len(steps.alerts())
+    r.deploy("pause alpha --yes", identity="clasher", not_say=others)
+    r.deploy("resume alpha --yes", identity="clasher", not_say=others, timeout=1200)
+    told = json.dumps([a for a in steps.alerts_since(r, since)])
+    r.check("project slow" in told, "the owner's alert names the other project")
+    r.deploy("log --project alpha --tail 200", identity="clasher", say=general, not_say=others)
+    r.deploy("log --project alpha --tail 200", say=general)
+
+
+@row("A.8", "`ui enroll --wait` without a terminal shows its link at once and ends when the passkey is there", base="s141",
+     source="after the VM findings; U.2")
+def enroll_wait(r):
+    began = time.time()
+    waiting = subprocess.Popen(box.ssh_argv("deploy", "ui enroll --label waiting --wait"), text=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    said = ""
+    for line in waiting.stdout:
+        said += line
+        if link := re.search(r"https://\S+/enroll/\S+", line):
+            break
+    else:
+        r.fail(f"no link: {said[-500:]}")
+    shown = time.time() - began
+    r.check(waiting.poll() is None, "the command still waits when the link is there")
+    steps.browse(r, "waiting", f"enroll={link[0]}", say="Passkey enrolled")
+    said += waiting.communicate(timeout=180)[0]
+    r.step("deploy with key owner", "ui enroll --label waiting --wait", waiting.returncode,
+           f"(link after {shown:.1f} s)\n" + re.sub(r"token=\S+", "token=[left out]", said), time.time() - began)
+    r.judge(said, waiting.returncode, 0, "Passkey enrolled", (), False)
