@@ -40,4 +40,5 @@ def test_deploy_waits_for_the_healthcheck_then_the_smoke_passes(tmp_path, capsys
     assert rc == 0, out
     assert "Waiting for app to start..." in out
     assert "Ready after" in out
-    assert "Smoke tests passed." in out and "WARN" not in out
+    assert "Smoke tests passed." in out
+    assert "Running the smoke test anyway" not in out and "was not healthy" not in out

@@ -3,6 +3,7 @@
 the wait, the retries, the early stop, and that nothing really sleeps."""
 from __future__ import annotations
 
+import subprocess
 from dataclasses import replace
 
 import pytest
@@ -273,6 +274,18 @@ def test_two_failed_looks_in_a_row_give_up_with_a_warning():
     assert smoke_when_ready("proj", lambda: OK, containers=broken, clock=lambda: 0.0,
                             sleep=lambda s: None, echo=lines.append).status == "ok"
     assert "WARN" in lines[0]
+
+
+def test_a_look_that_timed_out_is_not_asked_again():
+    calls: list[str] = []
+
+    def hung(project):
+        calls.append(project)
+        raise DockerError("timed out") from subprocess.TimeoutExpired(["docker", "ps"], 120)
+    lines: list[str] = []
+    assert smoke_when_ready("proj", lambda: OK, containers=hung, clock=lambda: 0.0,
+                            sleep=lambda s: None, echo=lines.append).status == "ok"
+    assert calls == ["proj"] and "WARN" in lines[0]
 
 
 def test_finish_is_applied_once_to_the_returned_result_only():

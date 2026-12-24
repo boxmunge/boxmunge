@@ -193,7 +193,8 @@ def finish_smoke(result: SmokeResult, project_dir: Path, manifest: dict[str, Any
     message = smoke_failure_message(result.message, project_dir, manifest, result.service,
                                     _logs_through(logs_target))
     extra = hint(result.service) if hint is not None else None
-    return dataclasses.replace(result, message=f"{message}\n{extra}" if extra else message)
+    return dataclasses.replace(result, service=None,
+                               message=f"{message}\n{extra}" if extra else message)
 
 
 def smoke_after_start(

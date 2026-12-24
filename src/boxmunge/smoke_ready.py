@@ -26,11 +26,13 @@ smoke exactly once, as before.
    starting or restarting.
 
 Docker is asked once more, after a pause, when a look at the containers
-fails, before the wait or the retries are given up.
+fails (but not when it timed out), before the wait or the retries are given
+up.
 """
 from __future__ import annotations
 
 import dataclasses
+import subprocess
 import time
 from collections import defaultdict
 from collections.abc import Callable
@@ -101,7 +103,9 @@ class _Looker:
     def look(self) -> _Look:
         try:
             listed = self._containers(self._project)
-        except DockerError:
+        except DockerError as e:
+            if isinstance(e.__cause__, subprocess.TimeoutExpired):
+                raise   # Docker hangs: asking again would only double the wait
             self._sleep(POLL_SEC)   # one transient failure is not the end of the wait
             listed = self._containers(self._project)
         now = self._clock()
