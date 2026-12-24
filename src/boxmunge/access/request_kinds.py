@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping
+from typing import Any, Container, Mapping
 
 from boxmunge.access import edit, plugin_grants
 from boxmunge.access.ids import IdKind, PublicKey, format_time, mint, parse_public_key, parse_time
@@ -172,8 +172,9 @@ def _until(end: str | None) -> str:
     return f"It ends at {end}." if end else "It has no end date."
 
 
-def describe(view: AccessView, request: Request) -> list[tuple[str, str | Quoted]]:
-    """The request as named lines. A `Quoted` value holds text the caller chose."""
+def describe(view: AccessView, request: Request, installed: Container[str]) -> list[tuple[str, str | Quoted]]:
+    """The request as named lines. A `Quoted` value holds text the caller chose.
+    *installed* holds the names of the plugins on the box."""
     params, access = request.params, view.access
     who, key = access.principals.get(request.principal), access.credentials.get(request.credential)
     owner = request.principal == access.owner
@@ -199,13 +200,19 @@ def describe(view: AccessView, request: Request) -> list[tuple[str, str | Quoted
             ("Before", f"{held.preset}. {_until(held.expires_at)}" if held else "no access to this project"),
             ("End", _until(params["expires_at"]))]
     else:
-        level = params["level"]
+        level, held = params["level"], plugin_grants.find(access, params["project"], params["plugin"])
         lines += [
             ("Change", f"plugin {params['plugin']} " + (
                 "loses the level the owner gave it on" if level == NO_LEVEL else f"may {_LEVEL_WORDS[level]}, on")
              + f" {params['project']}."),
             ("Before", f"level {_tier(view, params) or NO_LEVEL}"),
             ("Note", "The project's own manifest can give a plugin a level too. That stays as it is.")]
+        if held and held.reads:
+            lines.append(("Sensitive reads", f"{', '.join(held.reads)}. These stay as they are."))
+        if params["plugin"] not in installed:
+            lines.append(("Not installed", f"There is no plugin {params['plugin']} on this box now. "
+                          "One installed later under this name gets this level."
+                          if level != NO_LEVEL else f"There is no plugin {params['plugin']} on this box now."))
     return lines
 
 

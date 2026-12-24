@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Iterator
 
-from boxmunge import plugin_policy
+from boxmunge import plugin_policy, plugin_store
 from boxmunge.access import request_kinds, requests, store
 from boxmunge.access.granting import KEYS_NOT_WRITTEN, notice, render_keys
 from boxmunge.access.ids import AccessFileError, IdKind, format_time, mint, service_id
@@ -87,11 +87,12 @@ def waiting(paths, now: datetime | None = None) -> list[Shown]:
 
 
 def _shown(paths, rows: list[Request], now: datetime) -> list[Shown]:
+    plugins = plugin_store.installed(paths) if any(row.kind == request_kinds.PLUGIN for row in rows) else {}
     for _ in range(3):                         # one revision for what is read and what is bound
         before = revision(paths)
         view = store.load_view(paths)
         if revision(paths) == before:
-            return [Shown(row, row.hash, before, request_kinds.describe(view, row),
+            return [Shown(row, row.hash, before, request_kinds.describe(view, row, plugins),
                           request_kinds.refusal(view, row, now)) for row in rows]
     raise AccessFileError("The access file keeps changing. Try again in a moment.")
 

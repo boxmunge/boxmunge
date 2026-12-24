@@ -118,6 +118,20 @@ def test_a_plugin_level_is_set_and_taken_away_by_request(box):
     assert box.keys == []
 
 
+def test_the_owner_sees_the_sensitive_reads_that_stay_and_a_plugin_that_is_not_there(box, monkeypatch):
+    from boxmunge.access import plugin_grants
+    store.change(box, lambda work: plugin_grants.set_tier(work, box, "shop", "starter", "manage", "test"))
+    store.change(box, lambda work: plugin_grants.set_read(work, box, "shop", "starter", "project.logs", True))
+    id = asking.ask(box, agent(box), "plugin", {"plugin": "starter", "project": "shop", "level": "none"})["id"]
+    lines = dict(approving.show(box, id).lines)
+    assert lines["Sensitive reads"] == "logs. These stay as they are."
+    assert lines["Not installed"] == "There is no plugin starter on this box now."
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda paths: {"starter": object()})
+    assert "Not installed" not in dict(approving.show(box, id).lines)
+    other = asking.ask(box, agent(box), "plugin", {"plugin": "later", "project": "shop", "level": "observe"})["id"]
+    assert "installed later under this name gets this level" in dict(approving.show(box, other).lines)["Not installed"]
+
+
 def test_the_store_is_private_and_only_root_writes_it(box):
     ask_blog(box)
     st = box.access_requests.stat()
