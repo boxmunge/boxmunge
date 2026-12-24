@@ -182,7 +182,7 @@ RAW_READS: dict[str, int] = {
     "identity/service.py": 2,
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
-    "aide_rebaseline.py": 3,  # /etc/aide/aide.conf, its included files and drop-in are root's: deploy cannot write them
+    "aide_rebaseline.py": 4,  # /proc/stat is the kernel's; /etc/aide/aide.conf, its included files and drop-in are root's: deploy cannot write them
     "aide_packages.py": 2,  # /var/lib/dpkg/info/<pkg>.md5sums and .conffiles are dpkg's (root's): deploy cannot write them
     "crowdsec_acquis.py": 1,  # /etc/crowdsec/acquis.yaml and acquis.d/ are root's: deploy cannot write them
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
