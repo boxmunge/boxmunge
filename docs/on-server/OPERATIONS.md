@@ -2594,7 +2594,8 @@ and staging containers and the images boxmunge built for them, the Caddy site co
 Caddy), every piece of per-project state (health, deploy, pause and quarantine markers, CVE scan
 state, staging state, container-update state, alert records, and the supply-chain ledger, decisions
 and in-progress update record), and the project directory
-(including its local backups). It then removes the name from the allowlist. A project later created
+(including its local backups). It then removes the name from the allowlist. It also ends the access
+that project keys and plugins had to the project. A project later created
 with the same name starts clean of that state, not paused or quarantined. Off-site copies made by
 `backup-sync` are kept; `project-delete` records the deletion, so with `backup_remote_max_age` set
 the nightly sync expires each of them, newest included, once it is older than the limit (see
@@ -2873,7 +2874,8 @@ A platform upgrade and jobs never overlap:
   for running jobs to finish`; if they are still running then, it installs nothing and stops (see
   UPGRADING.md).
 - A job queued just as an upgrade started stays queued and runs after the upgrade, once, on the new
-  code: the runner restarts on the installed release before starting it.
+  code: the runner restarts on the installed release before starting it. The upgrade to 0.14.1 is an
+  exception: a job you had queued over SSH fails without running anything. Run it again.
 
 ---
 
@@ -5063,8 +5065,11 @@ the upgrade stays resumed. Nor are the users records: a service you gave to a ne
 `data chown` after the upgrade keeps running as that user. If either the restore or the re-apply fails, you get a "ROLLBACK
 PARTIAL" alert and the shim exits 2; inspect the box as `supervisor`.
 
-Probation ends early, promoting the upgrade, when you deploy, roll back, restore, or run
-`backup` yourself. Timer-driven work (the nightly `backup-all`, container-update's
+Probation ends early, promoting the upgrade, when you deploy, promote, roll back, restore, or run
+`backup` yourself. A project key's `prod-deploy`, `promote` or `rollback` ends it too; its `backup`
+does not. A `prod-deploy` ends it as it starts, before its last checks of the bundle and images, so
+one that is refused there has already ended it. A release refused earlier, for needing your review,
+and a `--dry-run` do not. Timer-driven work (the nightly `backup-all`, container-update's
 pre-update backup, self-test) does not end it, so container-update keeps waiting until
 probation is over. If the deploy user cannot read `probation.json`, the command warns and
 carries on; the probation then ends when it expires, or when the supervisor user removes the
@@ -5356,9 +5361,161 @@ step incident playbook see `agent-help cve-incident`.
 
 ---
 
+## Delegating a project
+
+You can give an agent, or anyone else, a key for one project. Your own keys (owner keys) cover
+the whole box; a project key covers the projects you name.
+
+A project key is scoped for every request the key makes: the restricted shell, MCP and the action
+API each check its project on the server. It cannot run a host hook, change the project's governed
+policy, or act on another project, even if it names one.
+
+That is a rule about requests. Code that already runs as the deploy account is not limited by it,
+and a key with `maintain` can run its own code in its project's containers, because deploying code
+is what it is for. [What a project key's scope covers](TRUST_MODEL.md#what-a-project-keys-scope-covers)
+has the detail.
+
+### Give someone a key
+
+Deploy the project once yourself first. Its first release sets the project's policy, so a project
+key cannot make it.
+
+The simplest way is from your own machine, with the `boxmunge` client. It makes the key pair there
+and sends only the public key:
+
+```bash
+boxmunge access add myapp --label "myapp agent" --new --expires 90d
+```
+
+It prints where the private key is. That file has no passphrase: hand it over by a private channel.
+If the other side already has a key pair, use the public key it gives you, here or in the deploy
+shell:
+
+```
+access add myapp --label "myapp agent" --public-key "ssh-ed25519 AAAA..."
+```
+
+- `--observe` makes the key read-only. Without it, the key gets `maintain`.
+- `--expires` takes days or hours (`30d`, `12h`) or a date (`2027-03-31`, to the end of that day,
+  UTC). Without it, the key lasts until you end it.
+
+The key signs in like yours, as `deploy` on the same port, over SSH, `scp` or MCP. For MCP, add
+`"-i", "/path/to/key"` to the `args` shown in [Agent Access via MCP](#agent-access-via-mcp);
+`mcp-serve` then offers only the tools that key may use.
+
+### What the key may do
+
+| | `observe` | `maintain` |
+|---|---|---|
+| Read status, logs, domains, jobs, the backup list, and image and scan results | yes | yes |
+| Upload, stage, promote, deploy, and undo the last deploy | no | yes |
+| Pause, resume, back up | no | yes |
+| Hold, release and approve images; run a scan | no | yes |
+| Read and set the project's secrets; move a service's data | no | yes |
+| Test and rehearse a backup | no | yes |
+
+`access whoami`, run with the key, says what each of these covers. Three effects are easy to miss:
+`check` runs the project's smoke tests in its containers, for `observe` too; a scan can take the
+project offline, as the nightly one can; and undoing a deploy also puts the project's data back to
+just before it.
+
+These stay with you: `restore`, `recover`, `diff`, `doctor`, `health`, adding or deleting a project,
+upgrades, plugins, trusting an image signer, and the flags that set a check aside, such as
+`--allow-security-regression` and `prod-deploy --no-snapshot`.
+
+A key sees jobs and `log` entries only from the time its project was enrolled in the access file. For
+a project that was on the box before 0.14.1, that is the time of the upgrade. The backup list and
+`logs` (what the containers print) are not cut off this way.
+
+### Releases that need you
+
+Before a project key's `stage`, `promote`, `prod-deploy` or `rollback` runs, boxmunge compares the
+release with the one you installed. The key can change code, images, environment and the other
+settings that belong to the app. It is refused, with "needs an SSH review", when the release:
+
+- changes any manifest field except `ref`;
+- changes a Compose setting outside the app's own, for example ports, volumes, networks or resource
+  limits, or adds or removes a service;
+- changes `caddy.override.conf`;
+- has a `pre_deploy` hook that runs on the host, or replaces a release that has one;
+- is the project's first; or
+- is a rollback of a git project.
+
+The refusal names the settings that differ, never their values, and changes nothing. Review the
+release, then run the same command with an owner key.
+
+- **A release that fails part-way.** It leaves the install open, and the key can start no other
+  release until you close it: run `prod-deploy myapp` again to finish it, or
+  `prod-deploy myapp --abandon` (see
+  [An interrupted or failed install](#an-interrupted-or-failed-install)).
+- **A large bundle.** The check unpacks the bundle and holds the project's lock while it does. Until
+  it is done, other commands on that project answer "Another operation is in progress".
+- **`--redeploy`.** `prod-deploy myapp --redeploy` works for a `maintain` key in the shell and over
+  MCP. The same thing as a job (`job run project.deploy` with `redeploy`) is refused.
+- **After a platform upgrade.** A project key's deploy, promote or rollback ends the 6-hour
+  probation, as yours does; its backup does not (see
+  [Upgrading the Platform](#upgrading-the-platform)). If you want the whole six hours, ask whoever
+  holds the key to wait.
+
+### Requests and approval
+
+Any key can ask you for more. Nothing changes until you approve it:
+
+```
+access request project otherapp --observe
+access request key myapp --label "CI" --public-key "ssh-ed25519 AAAA..."
+access request plugin my-dashboard --project myapp --level observe
+access requests
+```
+
+boxmunge sends you a notice, at most one an hour for each key holder, and the dashboard says how
+many requests are waiting. Approve or turn down in one of two places:
+
+- **In the browser.** Open `/approvals` on your sign-in host and use a passkey that may approve
+  access (see [UI passkeys](#ui-passkeys)).
+- **In the terminal**, as the supervisor user. This works without the dashboard. It shows the
+  request in full and asks you to type a word:
+
+  ```bash
+  sudo boxmunge-server access approve ID
+  sudo boxmunge-server access approve ID --deny
+  ```
+
+No key can approve a request, yours included, because an agent may be holding it. An owner key can
+still use `access add` and `access revoke` directly. If anyone's access changes while you are
+looking at a request, the approval is refused: read the request again.
+
+A request lasts 7 days. At most 64 wait on the box, and 16 for one project key. Requests are not
+part of any backup, and no restore or rollback changes them.
+
+### End a key
+
+```
+access whoami
+access revoke cr_... --reason "contract ended"
+```
+
+With an owner key, `access whoami` lists every key and its id. `cr_` ends one key, `pr_` a holder
+with all its keys, and `gr_` a holder's access to one project. Plugins on the box can read the
+reason, so put nothing private in it.
+
+The key is revoked at the next request. An SSH connection that is open stays open but can do nothing
+new. A command or job that is already running finishes; a queued job is refused when it starts. The
+end date works the same way. `access add ... --reinstate` brings back a key you revoked.
+
+Revoking a key does not undo what it did. If you no longer trust whoever held a `maintain` key,
+change the project's secrets too, since the key could read them, and deploy a release you know.
+
+### When the project is deleted
+
+`project-delete` ends all access to the project: that of every project key and of every plugin. A key
+that had no other project can then do nothing. A new project with the same name starts with no
+access, so give it again.
+
 ## Agent Access via MCP
 
-Configure your AI agent (Claude Code, Cursor, etc.) to use boxmunge via MCP:
+Configure your AI agent (Claude Code, Cursor, etc.) to use boxmunge via MCP. To give it one project
+only, use a project key (see [Delegating a project](#delegating-a-project)):
 
 ```json
 {
@@ -5375,8 +5532,8 @@ The agent discovers the tools automatically: `prod_deploy`, `stage`, `promote`, 
 `rollback`, `check`, `backup`, `restore`, `validate`, `secrets`, `upgrade`, `self_test`, `health`,
 `log`, `status`, `inbox`, `agent_help`, `project_add`, `project_delete`, `project_list`,
 `handshake`, `domains`, `domain`, `tls_log`, `certs` (`certs retry`), `supply_chain` (the
-view), `supply_chain_pin`, `supply_chain_unpin`, `supply_chain_approve`, `supply_chain_trust`
-and `supply_chain_untrust`. The deploy shell's other commands (`prod-deploy --abandon`, `data`,
+view), `supply_chain_pin`, `supply_chain_unpin`, `supply_chain_approve`, `supply_chain_trust`,
+`supply_chain_untrust`, `access_whoami`, `access_request` and `access_requests`. The deploy shell's other commands (`prod-deploy --abandon`, `data`,
 `pause`, `resume`, `recover`, `security`, `logs`, ...) are not MCP tools, nor are `supply-chain
 skip-cooldown`, `accept-drift` and the `--host` forms of `trust` and `untrust`.
 
@@ -5422,8 +5579,9 @@ New jobs submitted by a non-operator carry immutable admission evidence beside t
 `state/jobs/<id>.admission.json`. It is synced before the job can run. A worker that cannot read or
 match it fails the job without executing its handler. Inspect the failure with `job show <id>`,
 then submit the action again over SSH; do not edit or reconstruct the evidence by hand. Old queued
-agent jobs without evidence fail closed after upgrade and need resubmission. Operator jobs keep
-their existing behavior. Job retention also removes old orphan evidence. On downgrade to 0.12,
+agent jobs without evidence fail closed after upgrade and need resubmission. Jobs from an owner key
+carry no evidence. One that was still queued under an `operator:` id when the box was upgraded to
+0.14.1 fails with "Run it again. Nothing was run.": start it again. Job retention also removes old orphan evidence. On downgrade to 0.12,
 plugin job records keep their readable format but are refused by the old worker.
 
 ## Enable the optional UI
@@ -5580,6 +5738,30 @@ starter installation can complete.
 To change the passkey host, remove every key first, run
 `sudo boxmunge-server ui auth-host set auth.example.com`, and enroll again.
 The new host needs valid DNS and HTTPS before browser enrollment can work.
+
+### A passkey that approves access
+
+Every enrolled passkey signs in and approves dashboard actions. Approving a
+request for access on the sign-in host's `/approvals` page (see
+[Requests and approval](#requests-and-approval)) takes a passkey that you have
+chosen for it as the supervisor user. Do this once per box:
+
+```bash
+boxmunge ui passkeys list
+sudo boxmunge-server ui passkeys approver ID
+```
+
+A passkey enrolled with `sudo boxmunge-server ui enroll` may approve access from
+the start. Without such a passkey, approve in the terminal with
+`sudo boxmunge-server access approve ID`.
+
+### Passkey changes once a project key exists
+
+While a project key is in force on the box, `ui enroll`, `ui enrollment` and
+`ui passkeys remove` through the deploy account are refused, with owner keys too.
+The refusal prints the command to use, for example
+`sudo boxmunge-server ui enroll`. `ui passkeys list` still works. When the last project key is revoked or expires, the deploy shell takes
+these commands again.
 
 ## Plugin installation
 
@@ -5845,14 +6027,26 @@ file as the owner's. To add a key of yours later, add its line to that file and 
 `sudo boxmunge-server access import-keys`. Taking a line out does not end a key that is enrolled;
 `sudo boxmunge-server access revoke ID` does, and `health` names the ID.
 
+The upgrade stops, with sshd's settings as they were and your current release still live, when it
+cannot carry every key over:
+
+- A key line has options, such as `from=` (see the next heading).
+- deploy has no SSH key. Put your public key in `~deploy/.ssh/authorized_keys`.
+- sshd reads keys for deploy from another file or from a command. Move the keys you still use to
+  `~deploy/.ssh/authorized_keys`, and remove the other source for deploy.
+
+Then start the upgrade again. After it:
+
 - The owner's keys are in `/etc/boxmunge/ssh/deploy.keys`.
 - Project keys are in `project.keys` inside the live release's own directory. A release before
   0.14.1 has no such file, so after a rollback to one, only the owner's keys can sign in.
 
 A connection that was open during the upgrade cannot say which key opened it. Close it and
 connect again if boxmunge asks for that. A deploy session needs a key, so
-`su` or `sudo` to deploy from another account opens none: connect over SSH with a deploy key, or
-run the command as root with `sudo boxmunge-server …`. The `deploy-keys` line of `health` warns when sshd's
+`su` or `sudo` to deploy from another account opens none. `sudo -u deploy boxmunge-server …` is
+refused for the same reason by the commands that ask who is calling, such as `access`, `job`, `ui`
+and `identity`. Connect over SSH as deploy, or run the command as root with
+`sudo boxmunge-server …`. The `deploy-keys` line of `health` warns when sshd's
 settings, these files or `~deploy/.ssh/authorized_keys` no longer match the access file.
 `sudo boxmunge-server access render` writes the files again.
 
