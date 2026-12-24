@@ -120,6 +120,7 @@ def test_whoami_says_what_a_project_keys_access_covers_and_no_ones_notices(box, 
     box.key = AGENT_KEY
     said = run(capsys, "whoami")
     assert f"maintain may {request_kinds.PRESET_WORDS['maintain']}." in said and "observe may" not in said
+    assert "rehearse it" in said and "schedule" not in said and "rehearse" not in request_kinds.PRESET_WORDS["observe"]
     assert "It cannot run a host hook" in said and "the box's audit log records who" in said
     assert "is kept but not in force\\x1b[2J" in said and "\x1b" not in said and "cr_other" not in said
     assert len(json.loads(run(capsys, "whoami", "--json"))["notices"]) == 1

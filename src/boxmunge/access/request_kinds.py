@@ -39,7 +39,8 @@ _FIELDS = {"key": {"project", "preset", "label", "public_key", "expires_at"},
            "plugin": {"plugin", "project", "level"}}
 PRESET_WORDS = {
     "observe": "read its status, logs, jobs and backup list. It changes nothing",
-    "maintain": "deploy, promote, roll back, pause, back up and test-restore it, and read and set its secrets",
+    "maintain": "deploy, promote, roll back, pause, back up, test-restore and rehearse it, "
+                "and read and set its secrets",
 }
 _LEVEL_WORDS = {"observe": "read the app's data", "operate": "read the app's data and run its actions",
                 "manage": "read the app's data, run its actions, and run boxmunge's own actions on the project"}
