@@ -337,6 +337,7 @@ def test_a_release_by_a_key_needs_a_pinned_plan(fixture_paths, name):
     api = invoker(fixture_paths, source(), registry=_releases(name, None), jobs=True)
     error = refused(api.invoke, name, {"project": "shop"}, agent())
     assert error.code is ErrorCode.UNAVAILABLE and "pinned" in error.message
+    assert error.message.endswith("Ask the box's owner to run it.") and "SSH" not in error.message
     assert not list(fixture_paths.jobs_queue.glob("*.json"))
 
 

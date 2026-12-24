@@ -319,7 +319,7 @@ class Invoker:
             if principal.kind is not PrincipalKind.OPERATOR:
                 step = "resolving and durably writing admission evidence"
                 if principal.kind is PrincipalKind.PROJECT_AGENT and name in CLASSES["release"].actions:
-                    require_plan(name, resolver=action.resolve, caller="project key's")
+                    require_plan(name, resolver=action.resolve, project_key=True)
                 if authorized:
                     plan = seal(record, authorized, self._authorization.key)
                 elif "project" in action.locks:

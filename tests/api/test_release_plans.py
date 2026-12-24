@@ -307,3 +307,12 @@ def test_a_project_key_may_not_change_the_projects_policy(staged, paths):
         invoker.invoke("project.promote", {"project": "myapp"}, key)
     assert exc.value.code is ErrorCode.GOVERNED_CHANGE
     assert not list(paths.jobs_queue.glob("*.json"))
+
+
+def test_a_plugins_refusal_without_a_plan_names_the_command_over_ssh():
+    from boxmunge.api.plans import require_plugin_plan
+    with pytest.raises(ActionError) as caught:
+        require_plugin_plan("project.nosuch")
+    assert caught.value.message == (
+        "project.nosuch has no complete pinned execution plan yet. Run its command over SSH; "
+        "this API will not execute an unpinned plugin call.")

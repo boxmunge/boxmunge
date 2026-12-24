@@ -119,16 +119,19 @@ def resolve(name: str, params: dict[str, Any], paths: BoxPaths) -> dict[str, Any
         raise ActionError(ErrorCode.UNAVAILABLE, f"Cannot pin this action safely: {exc}. Inspect the project and run its command over SSH.") from exc
 
 
-def require_plan(name: str, *, resolver, caller: str) -> None:
-    """Refuse an action whose exact targets cannot be pinned before it runs."""
+def require_plan(name: str, *, resolver, project_key: bool = False) -> None:
+    """Refuse an action whose exact targets cannot be pinned before it runs.
+    A project key may already be on SSH, so it is sent to the box's owner."""
     if name not in PLUGIN_READY or resolver is None:
-        raise ActionError(ErrorCode.UNAVAILABLE,
-                          f"{name} has no complete pinned execution plan yet. Run its command "
-                          f"over SSH; this API will not execute an unpinned {caller} call.")
+        reason = f"{name} has no complete pinned execution plan yet."
+        raise ActionError(ErrorCode.UNAVAILABLE, (
+            f"{reason} This API will not execute an unpinned project key's call. "
+            f"Ask the box's owner to run it." if project_key else
+            f"{reason} Run its command over SSH; this API will not execute an unpinned plugin call."))
 
 
 def require_plugin_plan(name: str) -> None:
-    require_plan(name, resolver=resolve, caller="plugin")
+    require_plan(name, resolver=resolve)
 
 
 def revalidate(name: str, params: dict[str, Any], paths: BoxPaths,

@@ -6,7 +6,8 @@ action's tier and kinds (preset_refusal). authorize() then checks the live
 access file for every request the key makes: the credential, its principal,
 the grants in force, and that `project` is one the key holds. read() narrows
 the answer of a filtered action to those projects; another project's job or
-domain answers as one that does not exist.
+domain answers as one that does not exist. So does a job, or a log entry, from
+before the project was enrolled: its name may have been another project's.
 
 The access file is reached through one seam, an AccessSource: a function that
 returns a fresh AccessView. Any fault while checking is a refusal.
@@ -17,11 +18,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
+from boxmunge.access.ids import parse_time
 from boxmunge.access.presets import CLASSES, PRESETS, SCOPE_BOX, SCOPE_FILTERED
 from boxmunge.access.schema import PresetGrant
 from boxmunge.access.view import AccessView
 from boxmunge.api.principal import SUPERVISOR_VIA, Principal, PrincipalKind
 from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.timefmt import utc_timestamp
 from boxmunge.log import log_error
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -40,15 +43,25 @@ _STALE = "The box's live state could not be refreshed, so this answer may be out
 @dataclass(frozen=True)
 class Access:
     """The projects this call may touch. *names* is None for the owner: every
-    project. *ids* maps the project names in the access file to their ids."""
+    project. *ids* maps the project names in the access file to their ids, and
+    *enrolled* a project agent's to when each was enrolled."""
 
     names: frozenset[str] | None = None
     ids: Mapping[str, str] = field(default_factory=dict)
+    enrolled: Mapping[str, datetime] = field(default_factory=dict)
 
     def project_ref(self, params: dict[str, Any]) -> dict[str, str] | None:
         """The call's project for its audit line, or None."""
         name = params.get("project")
         return {"id": self.ids[name], "name": name} if name in self.ids else None
+
+    def covers(self, project: str | None, at: str) -> bool:
+        """Whether a row of *project* from the time *at* is this project
+        agent's: one of its projects, and not from before its enrolment."""
+        if project not in self.enrolled:
+            return False
+        when = utc_timestamp(at, f"the time of a job or log entry of {project}")
+        return datetime.fromisoformat(when) >= self.enrolled[project]
 
 
 def preset_refusal(principal: Principal, action: Action) -> str | None:
@@ -144,7 +157,8 @@ def _authorize(view: AccessView, principal: Principal, action: Action,
                          f"See its projects with: boxmunge access whoami")
     if not ids and action.name not in CLASSES["session"].actions:
         raise _forbidden(f"{_NOTHING_RUN}; your key has no access in force that covers {action.name}.")
-    return Access(frozenset(ids), ids)
+    return Access(frozenset(ids), ids, {name: parse_time(view.access.projects[name].enrolled_at)
+                                        for name in ids})
 
 
 # --- narrowing the answer of a filtered action ------------------------------
@@ -160,7 +174,7 @@ def read(access: Access, action: Action, params: dict[str, Any], ctx: ActionCont
         return call(params)
     from boxmunge.fleet import PROJECT_INPUT_ERRORS
     try:
-        data = READERS[action.name](call, params, ctx, access.names)
+        data = READERS[action.name](call, params, ctx, access)
     except PROJECT_INPUT_ERRORS as exc:     # the text may quote another project's files
         log_error("access", f"{action.name} for a project key: {type(exc).__name__}: {exc}", ctx.paths)
         raise ActionError(ErrorCode.FAILED, f"{action.name} could not read the box's state. "
@@ -170,10 +184,10 @@ def read(access: Access, action: Action, params: dict[str, Any], ctx: ActionCont
 
 def _rows(key: str) -> Callable[..., dict[str, Any]]:
     """An answer whose list *key* has one row per project, or row["project"]."""
-    def reader(call: _Call, params, ctx, names) -> dict[str, Any]:
+    def reader(call: _Call, params, ctx, access) -> dict[str, Any]:
         data = call(params)
         return {**data, key: [row for row in data[key]
-                              if (row["project"] if isinstance(row, dict) else row) in names]}
+                              if (row["project"] if isinstance(row, dict) else row) in access.names]}
     return reader
 
 
@@ -184,42 +198,46 @@ def _by_project(call: _Call, params: dict[str, Any], names: frozenset[str],
     return [call({**params, **changed, "project": name}) for name in wanted]
 
 
-def _jobs_list(call: _Call, params, ctx, names) -> dict[str, Any]:
+def _jobs_list(call: _Call, params, ctx, access) -> dict[str, Any]:
     from boxmunge.api.actions.jobs import JOBS_LIMIT_DEFAULT, JOBS_LIMIT_MAX
-    answers = _by_project(call, params, names, limit=JOBS_LIMIT_MAX)
-    jobs = sorted((job for answer in answers for job in answer["jobs"] if _job_shown(job, names)),
+    # Each answer is newest first, so jobs from before the enrolment never use up the limit.
+    answers = _by_project(call, params, access.names, limit=JOBS_LIMIT_MAX)
+    jobs = sorted((job for answer in answers for job in answer["jobs"] if _job_shown(job, access)),
                   key=lambda job: (job["created_at"], job["id"]), reverse=True)
     live = {key: value for key, value in answers[0].items() if key in ("collected_at", "stale")}
     return {"jobs": jobs[:params.get("limit", JOBS_LIMIT_DEFAULT)], **live}
 
 
-def _oplog(call: _Call, params, ctx, names) -> dict[str, Any]:
+def _oplog(call: _Call, params, ctx, access) -> dict[str, Any]:
     from boxmunge.api.actions.logs import OPLOG_TAIL_DEFAULT
-    entries = sorted((entry for answer in _by_project(call, params, names) for entry in answer["entries"]),
+    # Each answer is the newest entries, so those from before the enrolment never use up the tail.
+    entries = sorted((entry for answer in _by_project(call, params, access.names)
+                      for entry in answer["entries"] if access.covers(entry["project"], entry["ts"])),
                      key=lambda entry: entry["ts"])
     return {"entries": entries[-params.get("tail", OPLOG_TAIL_DEFAULT):]}
 
 
-def _job_shown(job: dict[str, Any], names: frozenset[str]) -> bool:
+def _job_shown(job: dict[str, Any], access: Access) -> bool:
     # An app.action job's result is app data, which only the owner reads.
-    return job["project"] in names and not job["action"].startswith("app.")
+    return not job["action"].startswith("app.") and access.covers(job["project"], job["created_at"])
 
 
-def _job(call: _Call, params, ctx, names) -> dict[str, Any]:
+def _job(call: _Call, params, ctx, access) -> dict[str, Any]:
     from boxmunge.api.actions.jobs import find_job, no_such_job
     try:
-        job = find_job(ctx, params["id"])
-    except StateError as exc:   # whose job it is cannot be told
+        shown = _job_shown(find_job(ctx, params["id"]), access)
+    except StateError as exc:   # whose job it is, or from when, cannot be told
         log_error("access", f"a project key asked for job {params['id']}: {exc}", ctx.paths)
         raise no_such_job(params["id"]) from exc
-    if not _job_shown(job, names):
+    if not shown:
         raise no_such_job(params["id"])
     return call(params)
 
 
-def _domain_lookup(call: _Call, params, ctx, names) -> dict[str, Any]:
+def _domain_lookup(call: _Call, params, ctx, access) -> dict[str, Any]:
     from boxmunge.api.actions.domains import no_such_domain
     from boxmunge.domain_index import collect, lookup, normalise
+    names = access.names
     domain = normalise(params["domain"])
     try:
         data = call(params)
@@ -243,8 +261,9 @@ def _narrow_unreadable(rows: list[dict[str, Any]], key: str, names: frozenset[st
     return kept + ([{key: None, "error": _BOX_FILE}] if any(row[key] is None for row in rows) else [])
 
 
-def _supply_chain_summary(call: _Call, params, ctx, names) -> dict[str, Any]:
+def _supply_chain_summary(call: _Call, params, ctx, access) -> dict[str, Any]:
     from boxmunge.supply_chain.views import tier_counts
+    names = access.names
     data = call(params)
     targets = [target for target in data["targets"] if target["target"] in names]
     return {**data, "targets": targets,
@@ -252,8 +271,9 @@ def _supply_chain_summary(call: _Call, params, ctx, names) -> dict[str, Any]:
             "unreadable": _narrow_unreadable(data["unreadable"], "target", names)}
 
 
-def _security_summary(call: _Call, params, ctx, names) -> dict[str, Any]:
+def _security_summary(call: _Call, params, ctx, access) -> dict[str, Any]:
     from boxmunge.api.actions.security import project_totals
+    names = access.names
     data = call(params)
     held = data["held_by_breaker"]
     unreadable = _narrow_unreadable(data["unreadable"], "project", names)
@@ -275,7 +295,7 @@ def _security_summary(call: _Call, params, ctx, names) -> dict[str, Any]:
 # Every filtered action a preset allows has its reader here; without one the
 # call fails (a guard test lists them).
 READERS: Mapping[str, Callable[..., dict[str, Any]]] = {
-    "platform.info": lambda call, params, ctx, names: call(params),
+    "platform.info": lambda call, params, ctx, access: call(params),
     "status.get": _rows("projects"), "projects.list": _rows("projects"),
     "domains.list": _rows("projects"), "inbox.list": _rows("bundles"),
     "domain.lookup": _domain_lookup, "oplog.query": _oplog,
