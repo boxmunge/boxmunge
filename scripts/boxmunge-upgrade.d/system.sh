@@ -27,6 +27,8 @@
 # again (root reads a package only as files the caller owns). clear-blocklist
 # takes one version, which the shim checks is exactly one semver. The Docker
 # patch entry (bootstrap/docker-patch.sh) takes exactly `now`, no other word.
+# The access entries (bootstrap/access-helper.sh) take the caller's credential
+# id and one JSON object; none of them approves a request for access.
 # The rule carries its own env_reset, !setenv and secure_path for exactly
 # these commands, so it does not depend on the host's sudoers defaults:
 # env_reset and secure_path give them a reset environment and a fixed PATH,
@@ -38,7 +40,7 @@
 sudoers_rule() {
     cat <<EOF
 # Managed by boxmunge-upgrade install-sudoers; rewritten on every install and upgrade.
-Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *, $BIN_DIR/boxmunge-upgrade clear-blocklist *, $BIN_DIR/boxmunge-backup-sign check, $BIN_DIR/boxmunge-backup-sign sign *, $BIN_DIR/boxmunge-consent-snapshot publish *, $BIN_DIR/boxmunge-consent-snapshot remove *, $BIN_DIR/boxmunge-app-keys ensure *, $BIN_DIR/boxmunge-identity *, $BIN_DIR/boxmunge-ui enable *, $BIN_DIR/boxmunge-ui theme install *, $BIN_DIR/boxmunge-ui theme remove *, $BIN_DIR/boxmunge-docker-patch now
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *, $BIN_DIR/boxmunge-upgrade clear-blocklist *, $BIN_DIR/boxmunge-backup-sign check, $BIN_DIR/boxmunge-backup-sign sign *, $BIN_DIR/boxmunge-consent-snapshot publish *, $BIN_DIR/boxmunge-consent-snapshot remove *, $BIN_DIR/boxmunge-app-keys ensure *, $BIN_DIR/boxmunge-identity *, $BIN_DIR/boxmunge-ui enable *, $BIN_DIR/boxmunge-ui theme install *, $BIN_DIR/boxmunge-ui theme remove *, $BIN_DIR/boxmunge-docker-patch now, $BIN_DIR/boxmunge-access request *, $BIN_DIR/boxmunge-access issue *, $BIN_DIR/boxmunge-access revoke *
 Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 EOF
@@ -265,6 +267,13 @@ system_upgrade() {
                 restore_previous_shim "$previous_shim"
                 preflight_fail "$version" "$from_version" "app_keys_helper_failed" \
                     "ERROR: app key helper refresh failed; aborting upgrade before slot swap" system_upgrade
+            fi
+        fi
+        if [[ -f "$bundle/bootstrap/access-helper.sh" ]]; then
+            if ! BOXMUNGE_ROOT="$BOXMUNGE_ROOT" bash "$bundle/bootstrap/access-helper.sh"; then
+                restore_previous_shim "$previous_shim"
+                preflight_fail "$version" "$from_version" "access_helper_failed" \
+                    "ERROR: access helper refresh failed; aborting upgrade before slot swap" system_upgrade
             fi
         fi
         if [[ -f "$bundle/bootstrap/identity-ensure.sh" ]]; then

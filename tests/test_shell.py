@@ -190,6 +190,8 @@ class TestAllowedCommands:
         INTENTIONALLY_RESTRICTED = {
             "plugin-consent",    # Internal: deploy steps use the narrow sudo helper.
             "app-keys",          # Internal: deploy steps use the narrow sudo helper.
+            "access",            # Added with the shell's lookup of the calling key.
+            "access-helper",     # Internal: the access commands use the narrow sudo helper.
             "init-host",         # Bootstrap-only, runs as root before deploy user exists.
             "_discover-update",  # Internal JSON dispatcher used by the upgrade shim.
             "_audit-seal",  # Sets the audit log's append-only attribute: root only.

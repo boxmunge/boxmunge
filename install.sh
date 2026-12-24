@@ -653,6 +653,8 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/consent-snapshot.
     || note_incomplete "the consent snapshot helper is not ready (see above); plugin consent needs publication after install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/app-keys.sh" \
     || note_incomplete "the app key helper is not ready (see above); admin deploys fail until install.sh runs again"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/access-helper.sh" \
+    || note_incomplete "the access helper is not ready (see above); access request, add and revoke fail until install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/identity-ensure.sh" \
     || note_incomplete "the identity helper is not ready (see above); identity deploys fail until install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/ui-enable.sh" \

@@ -8,17 +8,17 @@ keys to be written, here and for an approved request.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from boxmunge.access import edit, request_kinds, requests, store
-from boxmunge.access.authority import Actor, require_owner, still_valid
+from boxmunge.access.authority import Actor, require_owner, still_valid, supervisor
 from boxmunge.access.ids import AccessFileError, IdKind, is_id, text
 from boxmunge.access.schema import AgentPrincipal, PresetGrant
 from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import record_outcome
 
 RENDER_COMMAND = "sudo boxmunge-server access render"
-ISSUE_ACTION, REVOKE_ACTION = "access.issue", "access.revoke"
+ISSUE_ACTION, REVOKE_ACTION, IMPORT_ACTION = "access.issue", "access.revoke", "access.import_keys"
 
 
 @dataclass(frozen=True)
@@ -146,3 +146,21 @@ def _void_requests(paths, ended: set[str]) -> None:
         for row in list(held.rows):
             if row.state == requests.PENDING and ended & {row.principal, row.credential}:
                 held.end(row, requests.VOIDED, "the key that asked was revoked")
+
+
+def recorded_import(paths, run: Callable[[Any], list[str]]) -> list[str]:
+    """Run *run(paths)*, which takes over the owner's keys from the SSH key file, as the
+    supervisor's change: in the audit log like the ones above, with one notice if a key was added."""
+    before = store.load_view(paths)
+    entry = Entry(paths, supervisor(before), IMPORT_ACTION, {})
+    entry.accepted({})
+    try:
+        lines = run(paths)
+    except Exception as exc:
+        entry.ended("failed", {}, str(exc))
+        raise
+    ids = sorted(store.load_view(paths).access.credentials.keys() - before.access.credentials.keys())
+    entry.ended("succeeded", {"ids": ids})
+    if ids:
+        notice(paths, "owner keys added", f"Taken from the SSH key file by the supervisor account: {', '.join(ids)}")
+    return lines

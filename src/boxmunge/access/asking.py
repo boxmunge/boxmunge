@@ -84,7 +84,7 @@ def whoami(view: AccessView, actor: Actor, now: datetime) -> dict[str, Any]:
     def holder(principal: str) -> dict[str, Any]:
         owner = principal == access.owner
         return {"principal": principal, "label": access.principals[principal].label,
-                "type": "owner" if owner else "project key",
+                "type": "owner" if owner else "project_key",
                 "projects": [] if owner else _grants(view, principal, now),
                 "keys": [_key(view, id, now) for id, row in access.credentials.items() if row.principal == principal]}
     me = holder(actor.principal)

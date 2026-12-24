@@ -7,6 +7,7 @@ must describe exactly the arguments the handler accepts; the handler rejects
 anything else. A test keeps the keys in step with `cli.COMMANDS`.
 """
 
+from boxmunge.commands.usage_access import ACCESS_USAGE
 from boxmunge.commands.usage_hold import HOLD_USAGE
 from boxmunge.commands.usage_identity import IDENTITY_USAGE
 from boxmunge.commands.usage_plugins import PLUGIN_USAGE
@@ -18,6 +19,7 @@ USAGE: dict[str, str] = {
     **PLUGIN_USAGE,
     **PROJECT_USAGE,
     **IDENTITY_USAGE,
+    **ACCESS_USAGE,
     "security": """\
 Usage: boxmunge security [--json]
        boxmunge security <project> [--json]

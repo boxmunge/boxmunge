@@ -66,6 +66,8 @@ from boxmunge.commands.kev_prime_cmd import cmd_kev_prime
 from boxmunge.commands.hold_cmd import cmd_hold
 from boxmunge.commands.retention_apply_cmd import cmd_retention_apply
 from boxmunge.commands.unban_cmd import cmd_unban
+from boxmunge.commands.access_cmd import cmd_access
+from boxmunge.commands.access_helper_cmd import cmd_access_helper
 from boxmunge.commands.retention_cmd import cmd_retention
 from boxmunge.commands.grandfather_cmd import cmd_supply_chain_grandfather
 from boxmunge.commands.supply_chain_cmd import cmd_supply_chain
@@ -96,6 +98,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "plugin": cmd_plugin,
     "plugin-consent": cmd_plugin_consent,
     "app-keys": cmd_app_keys,
+    "access-helper": cmd_access_helper,
     "help": cmd_help,
     "agent-help": cmd_agent_help,
     "init-host": cmd_init_host,  # explains that init-host is the shell bootstrap
@@ -162,6 +165,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "retention-apply": cmd_retention_apply,
     "hold": cmd_hold,
     "unban": cmd_unban,
+    "access": cmd_access,
     "retention": cmd_retention,
     "_run-job": cmd_run_job,
     "job": cmd_job,

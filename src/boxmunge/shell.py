@@ -106,7 +106,7 @@ ALLOWED_COMMANDS: set[str] = {
 # their fixed sudo helpers), and the userns migration (the shim's userns-*
 # subcommands).
 NOT_OPERATOR_COMMANDS: frozenset[str] = frozenset({
-    "init-host", "userns", "staging-teardown-all", "app-keys", "plugin-consent",
+    "init-host", "userns", "staging-teardown-all", "app-keys", "access-helper", "plugin-consent",
     "_discover-update", "_audit-rotate", "_run-job", "_job-runner",
     "_plugin-runner", "_supply-chain-caddy-seed", "_supply-chain-grandfather",
     "_caddy-trust-apply", "_caddy-metrics-apply", "_caddy-sites-check", "_caddy-ingress-restore", "_crowdsec-apply",
