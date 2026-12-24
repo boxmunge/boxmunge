@@ -18,6 +18,7 @@ from boxmunge.access.command_scope import FILTERED, Call, ScopeRefused
 from boxmunge.access.presets import PRESETS, UPLOAD
 from boxmunge.access.session import SessionRefused
 from boxmunge.commands.release_seam import RELEASE_FORMS, ReleaseRefused, release_environment
+from boxmunge.name_clash import full_error
 from boxmunge.release_pin import SESSION_VAR
 
 if TYPE_CHECKING:
@@ -46,7 +47,7 @@ def open_session(paths: BoxPaths, command: str, args: list[str]) -> SessionIdent
     except SessionRefused as exc:
         _refuse(str(exc))
     except Exception as exc:  # noqa: BLE001 - no identity, so no session
-        caller.log_for_owner(paths, f"the session could not be resolved: {type(exc).__name__}: {exc}")
+        caller.log_for_owner(paths, f"the session could not be resolved: {type(exc).__name__}: {full_error(exc)}")
         _refuse(NOT_CHECKED)
     if command == secret_audit.COMMAND:
         secret_audit.record_no_session(paths, args, via="ssh")
@@ -71,7 +72,7 @@ def checked(session: SessionIdentity, command: str, args: list[str], paths: BoxP
             raise
         except Exception as exc:
             caller.log_for_owner(paths, f"the check of {command} for {session.principal} failed: "
-                                 f"{type(exc).__name__}: {exc}")
+                                 f"{type(exc).__name__}: {full_error(exc)}")
             raise ScopeRefused(NOT_CHECKED) from exc
     except ScopeRefused:
         if command == secret_audit.COMMAND:

@@ -16,6 +16,7 @@ from boxmunge.access.command_scope import Call, ScopeRefused
 from boxmunge.access.session import SessionRefused
 from boxmunge.commands.capture import capture_tool_call
 from boxmunge.commands.release_seam import RELEASE_FORMS, ReleaseRefused, release_environment
+from boxmunge.name_clash import full_error
 from boxmunge.shell_scope import NOT_CHECKED
 
 if TYPE_CHECKING:
@@ -37,7 +38,7 @@ def session_for(paths: BoxPaths, client: str | None) -> SessionIdentity:
     except SessionRefused:
         raise
     except Exception as exc:
-        caller.log_for_owner(paths, f"the session could not be resolved: {type(exc).__name__}: {exc}")
+        caller.log_for_owner(paths, f"the session could not be resolved: {type(exc).__name__}: {full_error(exc)}")
         raise SessionRefused(NOT_CHECKED) from exc
 
 
@@ -80,7 +81,7 @@ def _checked(session: SessionIdentity, tool: str, arguments: Mapping[str, Any],
             raise
         except Exception as exc:
             caller.log_for_owner(paths, f"the check of {tool} for {session.principal} failed: "
-                                 f"{type(exc).__name__}: {exc}")
+                                 f"{type(exc).__name__}: {full_error(exc)}")
             raise ScopeRefused(NOT_CHECKED) from exc
     except ScopeRefused:
         if tool == secret_audit.COMMAND:
@@ -162,5 +163,6 @@ def _view(session: SessionIdentity, call: Call, tool: str, arguments: Mapping[st
     try:
         return _VIEWS[tool](session, call, arguments, paths)
     except Exception as exc:  # noqa: BLE001 - the text may quote another project's files
-        caller.log_for_owner(paths, f"{tool} for {session.principal} failed: {type(exc).__name__}: {exc}")
+        caller.log_for_owner(paths, f"{tool} for {session.principal} failed: "
+                             f"{type(exc).__name__}: {full_error(exc)}")
         return refused(f"{tool}: {UNREADABLE}")

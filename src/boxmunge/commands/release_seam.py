@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
 from boxmunge.access import caller
+from boxmunge.name_clash import full_error
 from boxmunge.release_pin import SESSION_VAR
 
 if TYPE_CHECKING:
@@ -42,8 +43,10 @@ def release_environment(paths: BoxPaths, form: str, project: str, args: list[str
                                     and all(isinstance(item, str) for pair in extra.items() for item in pair)):
             raise TypeError("it neither refused the release nor pinned it")
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - a release that was not checked does not run
-        caller.log_for_owner(paths, f"the release check of {form} for {session.principal} failed: "
-                             f"{type(exc).__name__}: {exc}", project=project)
+        failed = f"the release check of {form} for {session.principal} failed: {type(exc).__name__}: "
+        caller.log_for_owner(paths, f"{failed}{exc}", project=project)   # the project's keys read this line
+        if full_error(exc) != str(exc):
+            caller.log_for_owner(paths, f"{failed}{full_error(exc)}")
         raise ReleaseRefused(f"ERROR: {form} {project} refused: the release could not be checked. Nothing was "
                              "changed. Ask the box's owner to look at the box's log.") from exc
     if refusal is not None:

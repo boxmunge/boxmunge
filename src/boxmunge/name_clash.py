@@ -10,6 +10,7 @@ only by asking for it:
 
 - told: what is printed or put in a result, for whoever asked for this run.
 - log_told: the box's log, where a project's own entries are its keys'.
+- full_error: a log line for the owner alone, about an exception.
 - full: an alert, and the key that decides whether it was sent already
   (two clashes with different projects can read the same in general).
 
@@ -36,6 +37,9 @@ class Clash(str):
         clash.full = full
         return clash
 
+    def __getnewargs__(self) -> tuple[str, str]:
+        return self.full, str(self)
+
 
 class ToldError(Exception):
     """An exception raised with one message, which may be a Clash: `problem`
@@ -50,6 +54,12 @@ class ToldError(Exception):
 def full(text: str) -> str:
     """*text* as the box's owner may read it."""
     return text.full if isinstance(text, Clash) else text
+
+
+def full_error(error: BaseException) -> str:
+    """An exception's text as the box's owner may read it: for a log line
+    without a project."""
+    return full(error.problem) if isinstance(error, ToldError) else str(error)
 
 
 def told(said: str | Exception) -> str:
