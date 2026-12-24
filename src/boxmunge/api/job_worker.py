@@ -528,20 +528,17 @@ def _emit(events: EventLog, event: dict[str, Any]) -> None:
 
 
 def _principal(principal_id: str) -> Principal:
-    """The principal a job was published by. Only operators and agents can
-    publish operate jobs in this release, and their ids name them fully; a
-    grant is not recorded, so no other principal can be rebuilt."""
-    kind, _, name = principal_id.partition(":")
+    """The principal of a job no session with an identity published: an MCP
+    agent, whose id names it fully. A grant is not recorded, so no other
+    principal can be rebuilt."""
     agent = _AGENT_ID.fullmatch(principal_id)
     try:
-        if kind == "operator":
-            return Principal.operator(name)
         if agent is not None:
             return Principal.agent(agent[1])
     except ValueError as e:
         raise StateError(f"The job's principal {principal_id} is not valid: {e}.") from e
     raise StateError(f"The job was published by {principal_id}, and this worker runs only "
-                     f"jobs published by an operator or an agent.")
+                     f"jobs published by a session with an identity or an MCP agent. Run it again.")
 
 
 def _duration(seconds: float) -> str:

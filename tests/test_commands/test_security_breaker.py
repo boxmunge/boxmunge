@@ -14,6 +14,8 @@ from boxmunge.cve.quarantine import is_quarantined
 from boxmunge.shell import run_command
 from tests.test_commands.cve_helpers import Docker, Pushover, finding, make_box, scan_result
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 _SHARED = "CVE-2026-13221"
 
 

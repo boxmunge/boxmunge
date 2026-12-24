@@ -226,7 +226,7 @@ def test_an_older_release_serves_the_owners_connections_only(tmp_path) -> None:
 def test_a_connection_that_cannot_say_is_asked_to_reconnect(tmp_path) -> None:
     admitted, said = _session(tmp_path, None)
     assert not admitted and "connect again" in said
-    assert "with su, use this instead: sudo -iu deploy" in said
+    assert "with su, connect over SSH with a deploy key, or run the command as root: sudo boxmunge-server" in said
 
 
 def test_a_last_line_without_a_newline_counts(tmp_path) -> None:

@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timezone
+from functools import partial
 
 import pytest
 
 from boxmunge import fileutil
+from boxmunge.access import store
 from boxmunge.api import actions as api_actions
 from boxmunge.api import job_writer
 from boxmunge.api import jobs as api_jobs
@@ -20,7 +22,10 @@ from boxmunge.api.schema import INTEGER, obj
 from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.commands import job_cmd
 from boxmunge.paths import BoxPaths
+from tests.access_helpers import OWNER, put_access
 from tests.api.fakes import StubHost, read_audit
+
+pytestmark = pytest.mark.usefixtures("owner_session")
 
 PROJECT = {"type": "string", "pattern": "[a-z0-9][a-z0-9-]{0,62}"}
 NOW = datetime(2026, 11, 15, 12, 0, tzinfo=timezone.utc)
@@ -65,7 +70,7 @@ def box(paths, tmp_path, monkeypatch):
     (proc / str(os.getpid())).mkdir()
     (proc / str(os.getpid()) / "stat").write_text(_stat(777))
     monkeypatch.setattr(fileutil, "LOCK_POLL_SECONDS", 0.05)
-    monkeypatch.setattr(job_cmd, "running_as_root", lambda: False)
+    put_access(paths)
     paths.proc = proc
     return paths
 
@@ -96,7 +101,7 @@ class _Runner:
         self.clock += seconds
         if self.sleeps == self.idle + 1:
             assert run_job(self.paths, _queued_id(self.paths), self.registry, StubHost(),
-                           proc=self.paths.proc) == 0
+                           proc=self.paths.proc, access=partial(store.load_view, self.paths)) == 0
         assert self.sleeps < 1000, "the follower never saw the job finish"
 
 
@@ -120,7 +125,7 @@ def test_job_run_follows_to_success_and_exits_0(box, monkeypatch, capsys):
     assert "backing up" in lines
     assert lines[-2:] == [f"job {job_id} succeeded", 'result: {"n": 3}']
     accepted = [r for r in read_audit(box) if r["outcome"] == "accepted"]
-    assert [(r["principal"], r["job"]) for r in accepted] == [("operator:ssh", job_id)]
+    assert [(r["principal"], r["job"]) for r in accepted] == [(OWNER, job_id)]
 
 
 def test_job_run_failure_prints_code_and_message_exit_1(box, monkeypatch, capsys):
@@ -175,14 +180,14 @@ def test_usage_errors_exit_2(box, monkeypatch, capsys, argv, says):
     assert read_audit(box) == []
 
 
-def test_job_run_as_root_is_the_supervisor_principal(box, monkeypatch, capsys):
+def test_job_run_as_root_is_the_owner_by_the_supervisor_route(box, root_session, monkeypatch, capsys):
     _use(monkeypatch, _registry())
-    monkeypatch.setattr(job_cmd, "running_as_root", lambda: True)
     assert _exit_code(lambda: job_cmd.cmd_job(
         ["run", "project.backup", '{"project":"myapp"}', "--detach"])) == 0
     job_id = _queued_id(box)
     record = json.loads((box.jobs_queue / f"{job_id}.json").read_text())
-    assert record["principal"] == "operator:supervisor"
+    assert (record["principal"], record["via"]) == (OWNER, "supervisor")
+    assert "credential" not in record
     assert capsys.readouterr().out.splitlines() == [
         f"job {job_id} queued", f"follow it with: boxmunge job show {job_id} --events"]
 
@@ -220,7 +225,7 @@ def _jobs_in_every_state(paths) -> dict[str, str]:
            "succeeded": "01J" + "C" * 23}
     for n, job_id in enumerate(ids.values()):
         record = job_writer.new_record(job_id, "project.backup", {"project": "myapp"},
-                                       "operator:ssh", "myapp", NOW.replace(minute=n))
+                                       OWNER, "myapp", NOW.replace(minute=n))
         assert job_writer.publish(paths, record)
     worker = WorkerIdentity("boot-1", os.getpid(), 777)
     for job_id in (ids["running"], ids["succeeded"]):
@@ -297,7 +302,7 @@ def test_detach_prints_the_follow_command_and_returns(box, monkeypatch, capsys):
     assert capsys.readouterr().out.splitlines() == [
         f"job {job_id} queued", f"follow it with: boxmunge job show {job_id} --events"]
     record = json.loads((box.jobs_queue / f"{job_id}.json").read_text())
-    assert (record["state"], record["principal"]) == ("queued", "operator:ssh")
+    assert (record["state"], record["principal"]) == ("queued", OWNER)
 
 
 def test_ctrl_c_before_the_job_is_queued_points_at_jobs_running(box, monkeypatch, capsys):
@@ -318,7 +323,7 @@ def test_worker_lost_ends_the_follow_with_exit_1(box, monkeypatch, capsys):
     monkeypatch.setattr(api_jobs, "is_alive", lambda _worker, _proc: False)
     job_id = "01J" + "F" * 23
     record = job_writer.new_record(job_id, "project.backup", {"project": "myapp"},
-                                   "operator:ssh", "myapp", NOW)
+                                   OWNER, "myapp", NOW)
     assert job_writer.publish(box, record)
     assert job_writer.claim(box, job_id, WorkerIdentity("boot-0", 1, 1), NOW) is not None
     monkeypatch.setattr(job_cmd, "_sleep", lambda _s: pytest.fail("a lost job is terminal"))
@@ -328,7 +333,7 @@ def test_worker_lost_ends_the_follow_with_exit_1(box, monkeypatch, capsys):
 
 def _running(paths, job_id: str, project: str, minute: int) -> None:
     record = job_writer.new_record(job_id, "project.restore", {"project": project},
-                                   "operator:ssh", project, NOW.replace(minute=minute))
+                                   OWNER, project, NOW.replace(minute=minute))
     assert job_writer.publish(paths, record)
     assert job_writer.claim(paths, job_id, WorkerIdentity("boot-1", os.getpid(), 777),
                             NOW) is not None
@@ -377,7 +382,7 @@ def test_jobs_project_filters(box, monkeypatch, capsys):
     add_project("blog", box)
     for job_id, project in (("01J" + "N" * 23, "myapp"), ("01J" + "P" * 23, "blog")):
         record = job_writer.new_record(job_id, "project.backup", {"project": project},
-                                       "operator:ssh", project, NOW)
+                                       OWNER, project, NOW)
         assert job_writer.publish(box, record)
     job_cmd.cmd_jobs(["--project", "blog", "--json"])
     assert [j["id"] for j in json.loads(capsys.readouterr().out)["jobs"]] == ["01J" + "P" * 23]

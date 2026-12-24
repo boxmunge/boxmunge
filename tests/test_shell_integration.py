@@ -6,6 +6,8 @@ from unittest.mock import patch, MagicMock
 
 from boxmunge.shell import main, run_command, ALLOWED_COMMANDS
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 
 @patch.dict(os.environ)  # main() narrows the process environment
 class TestShellMain:

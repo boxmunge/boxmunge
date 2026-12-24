@@ -78,7 +78,9 @@ skip_while_upgrade_waits_for_jobs() {
 # (a readiness check), it returns 1 and counts no skip; with "wait" (the
 # auto-update timer's run, whose discovery waited the same), it waits up to
 # LOCK_WAIT_SECS, as a readiness check holds the lock for up to ten minutes,
-# then dies, logged; otherwise it dies at once. Only "try" leaves
+# then dies, logged; otherwise (a run the owner started) it stops the weekly
+# self-test if that is the holder (selftest.sh), and dies at once for any
+# other. Only "try" leaves
 # check-probation's skip count (lock-skips) alone when it takes the lock: a
 # readiness check is not a check-probation run.
 #
@@ -138,7 +140,7 @@ for fd, path in ((9, sys.argv[1]), (8, sys.argv[2])):
         [[ "${1:-}" != skip* ]] || skip_while_upgrade_waits_for_jobs
         [[ "${1:-}" != skip* ]] || lock_busy_skip "upgrade.lock is held"
         [[ "${1:-}" != "try" ]] || return 1
-        die "Another upgrade is in progress"
+        stop_self_test_for_upgrade || die "Another upgrade is in progress"
     fi
     ! gate_mode "${1:-}" || take_jobs_gate "${1:-}"
     [[ "${1:-}" == "try" ]] || rm -f "$LOCK_SKIPS_FILE"
@@ -151,7 +153,7 @@ gate_mode() { [[ "$1" != try && "$1" != nogate && "$1" != skip-nogate ]]; }
 # lock_busy_skip <why>: check-probation could not take upgrade.lock (<why>),
 # and retries on the next health-timer fire (every five minutes). One skip is routine;
 # LOCK_SKIPS_ALERT in a row (an hour) is not: no upgrade holds the lock that
-# long, so something else does, and no
+# long, nor does a self-test, so something else does, and no
 # probation is promoted or rolled back meanwhile. The count is kept in
 # root-only upgrade-root/ (only the health timer skips, one run at a time),
 # and an error goes to the operational log at every LOCK_SKIPS_ALERT.
@@ -163,7 +165,7 @@ lock_busy_skip() {
     [[ "$count" =~ ^[0-9]+$ ]] || count=0
     count=$((count + 1))
     write_root_file "$LOCK_SKIPS_FILE" "$count"
-    log "Another upgrade is in progress; skipping ($count in a row: $1)"
+    log "$1 (an upgrade or a self-test is running); the probation check waits for its next turn ($count in a row)"
     [[ $((count % LOCK_SKIPS_ALERT)) -ne 0 ]] || bm_log error upgrade \
         "check-probation could not take upgrade.lock $count times in a row (last: $1), so no probation is promoted or rolled back. Find the holder as supervisor: sudo lslocks | grep upgrade.lock"
     exit 0

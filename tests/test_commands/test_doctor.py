@@ -169,10 +169,11 @@ class TestDoctorDeploySessions:
         assert line["status"] == "WARN"
         assert "boxmunge-health.timer" in line["detail"] and "sudo" not in line["detail"]
 
-    @pytest.mark.parametrize("exc", [
-        __import__("subprocess").TimeoutExpired(["sshd", "-T"], 30), FileNotFoundError("sshd")])
+    @pytest.mark.parametrize("exc, said", [
+        (__import__("subprocess").TimeoutExpired(["sshd", "-T"], 30), "did not answer for deploy within 30s"),
+        (FileNotFoundError("sshd"), "could not be run for deploy (sshd)")])
     def test_a_probe_that_cannot_run_warns_and_doctor_finishes(
-            self, paths: BoxPaths, monkeypatch, capsys, exc) -> None:
+            self, paths: BoxPaths, monkeypatch, capsys, exc, said) -> None:
         from boxmunge.commands.doctor import run_doctor
         from boxmunge.health_checks import sshd
 
@@ -184,4 +185,4 @@ class TestDoctorDeploySessions:
         run_doctor(paths, as_json=True)
         results = {r["name"]: r for r in json.loads(capsys.readouterr().out)}
         line = results["deploy sessions confined to the restricted shell"]
-        assert line["status"] == "WARN" and type(exc).__name__ in line["detail"]
+        assert line["status"] == "WARN" and said in line["detail"]

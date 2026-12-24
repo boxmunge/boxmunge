@@ -161,6 +161,7 @@ STARTED_UNITS=(
     boxmunge-log-retention.timer
     boxmunge-maintenance.timer
     boxmunge-plugin-runner.path
+    boxmunge-self-test.timer
     boxmunge-userns-commit.timer
 )
 # Enabled only while the identity service is (the same test install.sh's

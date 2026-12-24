@@ -2011,7 +2011,7 @@ names the fix. What a snapshot that cannot be signed does to the operation that 
 | `restore` (its safety snapshot), `data chown`, `pause` | stops before it starts or stops anything, as any failure of that snapshot does |
 | `container-update` and autofix (the pre-update snapshot) | that project's update is aborted, as for any failed pre-update backup: fix the signer, then the next run updates it |
 | `prod-deploy` (the pre-deploy snapshot) | the deploy continues without a data snapshot, as for any failed pre-deploy backup, but loudly: `WARN: Pre-deploy backup NOT taken: the backup signer is not available (...). Fix: ...`. It is recorded as a failed backup (`backup-freshness` reports it until a good backup) and alerted at once. A rollback of that deploy cannot restore data |
-| a full `boxmunge upgrade` | the self-test, whose canary backup needs the signer, is skipped with a warning naming the fix; the upgrade goes on. A signing problem never fails or rolls back an upgrade |
+| a platform upgrade | goes on. `boxmunge upgrade` run directly, not through the upgrade shim, skips its self-test, whose canary backup needs the signer, with a warning naming the fix. A signing problem never fails or rolls back an upgrade |
 
 A snapshot and its signature are one unit: retention prunes them together, `backup-sync` copies
 both, and `project-delete` removes both.
@@ -2091,7 +2091,7 @@ file the same lifecycle rule.
 | The signer cannot sign when a backup starts | the backup fails before it dumps anything; `backup-all` alerts. The pre-deploy snapshot of `prod-deploy` is skipped with a loud warning, and the deploy goes on (table above) |
 | Signing fails after the dump | nothing is published; the temp files are removed; the backup fails with the cause |
 | `restore`, `test-restore` or `rollback` finds no signature, an untrusted key, or altered contents | refused before anything is stopped or changed, with exit code 3 (the cause and fix in "Restore refusals") |
-| A full `upgrade` and the signer | the self-test is skipped with a warning; a signing problem never fails or rolls back an upgrade |
+| A platform upgrade and the signer | it goes on (`boxmunge upgrade` run directly, not through the upgrade shim, skips its self-test with a warning); a signing problem never fails or rolls back an upgrade |
 | Adoption cannot sign a project's snapshots at the upgrade | they are recorded and retried by `check-all`; the upgrade goes on |
 | `backup-signing` health check finds a problem | a warning (never an error): no rollback of a release on probation |
 
@@ -3450,11 +3450,11 @@ without a new error clears it.
 | `platform-files` | something root runs is no longer root's alone: `/opt/boxmunge` itself, `bin/` or anything under it, or anything in the venv slots `env-a` and `env-b` (walked without following links) is owned by another user or writable by group or other; `env-active` is not root's link to `env-a` or `env-b`; or deploy's sudo rule, `/etc/sudoers.d/boxmunge-deploy`, is missing, a link, not root's mode 0440, or lacks its `Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path=...` line (warning, never an error, so it cannot roll an upgrade back; deploy's own `health` skips it, since only root can read the sudo rule) | boxmunge never makes these writable to anyone but root, so first find out what did. Then the supervisor user puts it back as the detail says: `sudo chown -R root:root <path>` and `sudo chmod -R go-w <path>` (for a single file, without `-R`), `sudo chmod 0440` for the sudo rule, or `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` to rewrite the rule |
 | `backup-signing` | the backup signer cannot sign, deploy's sudo rule lacks its entry, snapshots still wait to be adopted after an upgrade, or a project's newest snapshot has no signature file (a warning only, never an upgrade rollback; skipped in the deploy shell) | the detail names the fix; see "Health check: `backup-signing`" under [Signed backups](#signed-backups) |
 | `docker-userns` | During the soak, ok with its deadline and automatic commit if healthy; past 48 hours, warns with the reason automatic commit is blocked. Docker does not remap user namespaces yet, remaps them with another identity, or a source cannot be read on a box boxmunge has not remapped (warning; deploys go on); or the record or `daemon.json` claims boxmunge's remap and a source disagrees, or a remapped box's `caddy/Caddyfile` is not a world-readable regular file (error, alerted once a day) | see [User-namespace remapping](#user-namespace-remapping) |
-| `self-test` | a self-test left its directory and marker (`projects/boxmunge-selftest/.self-test-canary`) more than 30 minutes ago, because it was interrupted (warning only, never an error) | run `boxmunge self-test` as root: it clears the leftover directory, containers and state, then runs as usual |
+| `self-test` | shows when the self-test last passed. Warns (never an error) when the last backup or restore of the built-in test project went wrong and no run has passed since; when it could not run three times in a row; when none has passed for 21 days while the weekly run is on; when its stored result, `state/self-test.json`, cannot be read; or when an interrupted run left its marker (`projects/boxmunge-selftest/.self-test-canary`) more than 30 minutes ago. A box that has not reached its first weekly run is ok | run `boxmunge self-test`: it clears what an interrupted run left, then runs as usual and stores a new result. For a result that cannot be read, remove the file the detail names. See [Proving Backup/Restore Works](#proving-backuprestore-works) |
 | `security-profiles` | a service runs with `profile: off` | review the reason in its manifest |
 | `service-users` | a deployed project's services have no recorded user yet (its next deploy decides them, and refuses an undeclared root registry image) | `doctor` lists the lines to add; see [Service Users After an Upgrade](#service-users-after-an-upgrade) |
 | `registry` | a registered project's directory is gone but its deploy, scan or health state is not (a removal that did not finish); a name never deployed is ok | the supervisor user runs `sudo boxmunge-server project-forget <project>` |
-| `sshd-hardening`, `sshd-deploy-env` | `00-boxmunge.conf` is missing, or `sshd -T` shows a setting the installer proves not in force, a later setting widening what deploy accepts, or deploy's sessions not forced through the restricted shell (error; `sshd-deploy-env` needs root); the file differs but sshd enforces everything, or sshd reads deploy's keys from another file (warning); `sshd -T` itself fails or times out (warning) | the supervisor user re-runs the installer, or removes the widening setting; `sudo sshd -t` names a config error |
+| `sshd-hardening`, `sshd-deploy-env` | `00-boxmunge.conf` is missing, or `sshd -T` shows a setting the installer proves not in force, a later setting widening what deploy accepts, or deploy's sessions not forced through the restricted shell (error; `sshd-deploy-env` needs root); the file differs but sshd enforces everything, or sshd reads deploy's keys from another file (warning); `sshd -T` itself fails: an error in `sshd-hardening` when the file differs, a warning otherwise; `sshd -T` does not answer in time or cannot be started (warning) | the supervisor user re-runs the installer, or removes the widening setting; `sudo sshd -t` names a config error |
 | `operational-log` | the active log file's first line is not a log entry, which stops all logging | move the file aside (see [Reading Logs](#reading-logs)) |
 | `audit-log` | `logs/audit.jsonl` is missing, a link or not a plain file, or has lost its append-only attribute on a host that supports it, (error: every audited call is refused, or the log can be rewritten); `logs/` left closed by a rotation or seal that was stopped, which it gives back (warning); on a host recorded as unable to set the attribute, a warning naming the reason; while the monthly rotation switches to a new log, a warning (`rotation in progress`) | the supervisor user runs `sudo boxmunge-server _audit-seal`; see [The action audit log](#the-action-audit-log) |
 | `jobs-runner` | the job runner's path unit, `boxmunge-jobs.path`, is not active, so no queued job starts (error: install enables it). The detail gives its result; `unit-start-limit-hit` means the runner failed to start 20 times in 10 minutes and systemd stopped starting it. A warning when a job has been queued for more than 10 minutes without starting, or a record in `state/jobs/queue/` cannot be read | the supervisor user runs `sudo systemctl reset-failed boxmunge-jobs.path boxmunge-jobs.service && sudo systemctl start boxmunge-jobs.path`, then `journalctl -u boxmunge-jobs.service` says why the runner failed |
@@ -4543,11 +4543,57 @@ signature does not check out (see "Restore refusals").
 
 ## Proving Backup/Restore Works
 
-Run the self-test (deploys a canary, exercises backup/restore, tears down):
+The self-test deploys a small project built into boxmunge (`boxmunge-selftest`, a web app and a
+PostgreSQL database), backs it up, wipes its database, restores it, checks the rows came back,
+and removes it again. It proves that this box's backup and restore work. It does not read or
+restore your own projects' backups: `test-restore <project>` checks that one of those decrypts.
+
+It runs by itself every week, on Tuesday between 13:30 and 14:30 (server time), at the end of a
+user-namespace migration, and whenever you ask:
 
 ```
 self-test
 ```
+
+A platform upgrade (`upgrade`, or auto-update) does not run it: to check a new release at once, run
+it yourself. You can do that during probation, and it does not end it. Only `boxmunge upgrade`
+called directly, not through the upgrade shim, runs one of its own. One run goes at a time; a second
+says one is already running. Each run ends in one of three ways:
+
+| Result | Meaning | What you get |
+|---|---|---|
+| passed | the rows came back | `health` shows the date |
+| the backup or restore went wrong (`restore_failed`) | the backup or the restore step failed, or rows were missing | `health` warns until a run passes; a weekly run alerts at once |
+| the test could not run (`could_not_run`) | something before or around them failed: the backup signer, disk space (1 GB is needed), port 19876, pulling or building the images, starting the project, a disk that filled up during the backup, another self-test still running, the clean-up | a weekly run tries three times, ten minutes apart, then alerts; `health` warns after three in a row |
+
+An alert for the same failure a week later says it is still failing, and the next pass sends one
+notice. `self-test --json` has the result as `outcome`; the last one is kept in
+`state/self-test.json`.
+
+The weekly run is skipped, with the reason kept for `health`, while an upgrade is running or in
+probation, while a user-namespace migration is open, or when a reboot is due within 90 minutes. A
+`boxmunge upgrade` or rollback you start does not wait for it: it stops the weekly run, says so, and
+goes on, and that week's run counts as skipped. Stopping it usually takes seconds; a run that has
+not stopped after 90 seconds is killed, so the wait is about two minutes at most, and the next
+health tick or self-test removes what it left. `repair-deps` and the user-namespace commands of
+`boxmunge-upgrade` do the same. The auto-update timer waits instead. A week missed because the box
+was off is not made up at boot. A run that was killed is cleared up by the next health tick, within
+about five minutes. A weekly attempt is stopped after 10 minutes and counts as one that could not
+run. A weekly run still going after 80 minutes, or one the box ran out of memory for, is stopped,
+and that tick alerts that the self-test could not run, or that backup or restore failed if the run
+had already found that (again at each tick until a channel takes it, for 24 hours). A run that had
+already passed sends no alert, and neither does one stopped with `systemctl stop` or by a shutdown.
+
+To turn the weekly run off, the supervisor user adds this to `/opt/boxmunge/config/boxmunge.yml`:
+
+```yaml
+self_test:
+  weekly: false
+```
+
+The timer stays on and does nothing. Use the setting rather than `systemctl disable`: an upgrade
+turns every boxmunge timer back on, and `health` warns about one that is off. The weekly run's
+output is in `journalctl -u boxmunge-self-test`.
 
 ## Upgrading the Platform
 
@@ -5695,8 +5741,9 @@ file as the owner's. To add a key of yours later, add its line to that file and 
   0.14.1 has no such file, so after a rollback to one, only the owner's keys can sign in.
 
 A connection that was open during the upgrade cannot say which key opened it. Close it and
-connect again if boxmunge asks for that. If you reached deploy with `su` from another account, use
-`sudo -iu deploy` instead. The `deploy-keys` line of `health` warns when sshd's
+connect again if boxmunge asks for that. A deploy session needs a key, so
+`su` or `sudo` to deploy from another account opens none: connect over SSH with a deploy key, or
+run the command as root with `sudo boxmunge-server …`. The `deploy-keys` line of `health` warns when sshd's
 settings, these files or `~deploy/.ssh/authorized_keys` no longer match the access file.
 `sudo boxmunge-server access render` writes the files again.
 

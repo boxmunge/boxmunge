@@ -282,7 +282,9 @@ expect 1 "Invalid version" "clear-blocklist requires semver"
 mock_server a 'echo "$*" >> "$BOXMUNGE_ROOT/calls"; echo "{\"action\": \"up_to_date\"}"'
 PATH="$BUSYLOCK:$PATH" run_shim auto
 expect 1 "Another upgrade is in progress" "auto refuses while upgrade.lock is held"
-[[ ! -e "$BOXMUNGE_ROOT/calls" ]] && pass "auto takes upgrade.lock before discovery" \
+# The one call allowed asks systemd whether the weekly self-test is the holder.
+! grep -qv '^systemctl show boxmunge-self-test.service ' "$BOXMUNGE_ROOT/calls" \
+    && pass "auto takes upgrade.lock before discovery" \
     || fail "auto ran discovery without the lock"
 drop_root
 

@@ -9,6 +9,8 @@ import pytest
 from boxmunge.as_deploy import SHELL_PATH
 from boxmunge.shell import main, restrict_environment
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 CLIENT = {
     "BASH_ENV": "$(touch /tmp/pwned)", "ENV": "/tmp/x", "LD_PRELOAD": "/tmp/x.so",
     "PYTHONPATH": "/tmp", "PATH": "/tmp/evil:/usr/bin", "HOME": "/tmp/evil",

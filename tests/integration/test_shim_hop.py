@@ -260,7 +260,7 @@ def test_old_shim_hop_leaves_a_working_shim(
         assert facts["during_target_rc"] == "1", log
         assert "Another upgrade is in progress" in facts["during_target_out"], log
         assert facts["during_check-probation_rc"] == "0", log
-        assert "Another upgrade is in progress; skipping" in facts["during_check-probation_out"], log
+        assert "the probation check waits for its next turn" in facts["during_check-probation_out"], log
         assert facts["LIVE"] == "/opt/boxmunge/env-b" and facts["PROBATION"] == "yes", log
         # The version is recorded only by the new release's apply.
         assert facts["VERSION_BEFORE_APPLY"] == f"{installed}+abc1234", log

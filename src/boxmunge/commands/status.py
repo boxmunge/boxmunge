@@ -253,14 +253,14 @@ def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return shown
 
 
-def run_status(paths: BoxPaths, as_json: bool = False) -> int:
-    """Show status dashboard for all projects.
+def run_status(paths: BoxPaths, as_json: bool = False, projects: tuple[str, ...] | None = None) -> int:
+    """Show status dashboard for all projects, or for *projects* only.
 
     A project whose state files cannot be read gets an ERROR row (and an
     ERROR line on stderr); the rest of the dashboard still renders. Returns
     1 if any project failed, else 0.
     """
-    snapshot = collect_status(paths)
+    snapshot = collect_status(paths, projects=projects)
     if not snapshot.projects_dir_exists:
         print("No projects directory found.")
         return 0

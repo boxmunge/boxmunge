@@ -96,9 +96,13 @@ MCP still keep their own tables, so adding a command means touching several plac
 2. Register it in `COMMANDS` in `src/boxmunge/cli.py`.
 3. Decide whether the deploy user may run it. Either add it to `ALLOWED_COMMANDS` in
    `src/boxmunge/shell.py`, or add it to `INTENTIONALLY_RESTRICTED` in `tests/test_shell.py` with
-   a comment saying why. A test fails until you choose.
-4. If agents should call it over MCP, add a tool to `_TOOL_DEFS` in `src/boxmunge/mcp_server.py`
-   and a handler in `src/boxmunge/mcp_tools.py`.
+   a comment saying why. A test fails until you choose. A command in `ALLOWED_COMMANDS` also needs
+   its form in `src/boxmunge/access/command_scope.py`, and its flags in
+   `src/boxmunge/access/presets.py` if a project's key may run it. A form no preset lists is the
+   owner's.
+4. If agents should call it over MCP, add a tool to `src/boxmunge/mcp_tool_defs.py`, a handler in
+   `src/boxmunge/mcp_tools.py`, and the shell form it stands for in
+   `src/boxmunge/access/tool_scope.py`.
 5. Add it to `HELP_TEXT` in `src/boxmunge/commands/help.py` (in the operator section if the
    deploy shell does not allow it), give it a usage entry in `USAGE` in
    `src/boxmunge/commands/usage.py` (what `help <command>` prints), and document it in
@@ -367,6 +371,8 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `health_checks/upgrade_slot.py` | `check_upgrade_slot` | `active-slot` | `upgrade-state/` |
 | `log_bounds/files.py` | `read_config` | the configuration files `retention-apply` manages (journald's drop-in, CrowdSec's `config.yaml` and `.local`, `auditd.conf`; root's, read the same way all the same) | `/etc/` |
 | `crowdsec_online_run.py` | `capi_deferred` | `online_api_credentials.yaml`, compared with crowdsec.sh's placeholder (root's, not deploy-writable; read the same way all the same). Cap: 4 KiB | `/etc/crowdsec/` |
+| `self_test_schedule.py` | `_shutdown_due` | `scheduled`, systemd's record of a scheduled shutdown (root's, not deploy-writable; read the same way all the same) | `/run/systemd/shutdown/` |
+| `self_test_stop.py` | `stopped_for_upgrade` | `upgrade-root/self-test-stopped`, the start of the weekly self-test the shim last stopped (root's run and tick) | root-only `upgrade-root/` |
 | `health_checks/platform_files.py` | `_sudoers` | `boxmunge-deploy`, deploy's sudo rule, checked for its `Defaults` line (root's, not deploy-writable; read the same way all the same) | `/etc/sudoers.d/` |
 | `health_checks/backup_signing.py` | `_sudo_entry` | `boxmunge-deploy`, deploy's sudo rule, checked for its backup signer entry (read the same way as `platform_files._sudoers`) | `/etc/sudoers.d/` |
 | `project_yaml.py` | `read_project_bytes` | a project's YAML file (`manifest.yml`, `compose.yml` and the files it includes; the staging base and a release tree's): see below. Cap: 1 MiB | `projects/<p>/` |
@@ -482,6 +488,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `stash.py` | `_open_archive`, `_add` |
 | `commands/log_cmd.py` | `parse_log_file` |
 | `commands/stage_cmd.py` | `_sha256` |
+| `release_pin.py` | `private_copy` (an inbox bundle, hashed as it is copied into a private directory), `tree_fingerprint` (every file of the staged or previous release, hashed in chunks) |
 | `commands/upgrade_offline.py` | `_read` |
 | `commands/userns_cmd.py` | `_held_on` |
 | `health_checks/userns.py` | `_alert_state` |
@@ -580,7 +587,7 @@ There are two kinds, and every new lock is one of them:
 | `state/supply-chain/locks/.host.lock` | the same, for the host's decisions: `supply_chain.trust.trust_host` and `untrust_host` (supervisor-only, inline as root) hold it for the decision only, never with a project or ledger lock held inside it; they then update each project's ledger under its project lock, and Caddy's under its ledger lock alone (not container-update's lock: a nightly Caddy plan that overlaps fails loudly, "changed while container-update planned caddy; run it again") | read, change and save of `decisions/.host.json` | kept for good |
 | `state/supply-chain/locks/<target>.ledger.lock` | `supply_chain.ledger.update_ledger` through `supply_chain.locks.write_lock`, exclusive (blocks; re-entry raises), innermost: nothing else is taken while it is held | read, change and save of `ledger/<target>.json` (a project, or `caddy`) | kept for good, as for the project lock |
 | `logs/.<log name>.lock` | `log_rotation` (doesn't wait) | rotating that log | kept for good |
-| `upgrade-root/upgrade.lock` | the upgrade shim, `upgrade_state.upgrade_lock` (doesn't wait: `UpgradeInProgress`) | one platform upgrade at a time | kept for good |
+| `upgrade-root/upgrade.lock` | the upgrade shim, `upgrade_state.upgrade_lock` (doesn't wait: `UpgradeInProgress`) | one platform upgrade at a time; the weekly self-test holds it too, and an upgrade or rollback the owner starts stops that run, and kills it after 90 seconds (`stop_self_test_for_upgrade` in `scripts/boxmunge-upgrade.d/selftest.sh`, which leaves the run's id in `upgrade-root/self-test-stopped` for `self_test_stop`) | kept for good |
 | `state/jobs/gate.lock` | shared by every running job, from before its claim to after its finish (`api/job_gate.job_gate`, through `lock_file.LockFile`); exclusively by the upgrade shim, after `upgrade-root/upgrade.lock`, for an upgrade's whole run (`acquire_lock` and `take_jobs_gate` in `scripts/boxmunge-upgrade.d/locks.sh`: it waits up to 60 minutes for running jobs; `check-probation` takes it, `take_jobs_gate skip`, only right before a step that changes a slot or the units, never across its health run; the readiness check doesn't take it). The shim opens it read-only for the `flock` alone and never reads it: `state/` and `jobs/` without following a link, the gate no-follow and non-blocking, a regular file only. A missing `jobs/` (deploy:deploy 0750) or gate (deploy:deploy 0660) is made as install makes them. `check-probation` skips while jobs run, or while an upgrade waits for them, without feeding the `lock-skips` count behind the held-lock alert | running jobs against a platform upgrade: no job runs while an upgrade does, and an upgrade waits for running jobs | kept for good |
 | `upgrade-state/upgrade.lock` | nothing since 0.12: shims up to 0.11.11 took it with the one above | (upgrades started by a shim from 0.10.1 or earlier) | left on a box where an older shim made it |
 | `state/.cve-grace.lock` | nothing: retired | (the v0.6 grace window) | deleted by the CVE scan where an old release left it |

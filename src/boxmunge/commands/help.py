@@ -18,6 +18,7 @@ Host operations:
   health                  Run platform-wide health checks
   self-test               Run canary self-test to verify platform integrity
   handshake               Print server version and compatibility info
+  access whoami           The key you are using and what it may do
   test-alert              Send a test Pushover notification
 
 Project lifecycle:

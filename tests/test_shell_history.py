@@ -18,10 +18,18 @@ from pathlib import Path
 
 import pytest
 
+from tests.access_helpers import OWNER, OWNER_KEY
+
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 PROMPT = b"boxmunge> "
 UP, DOWN, CTRL_R, CTRL_D = b"\x1b[A", b"\x1b[B", b"\x12", b"\x04"
 
 _CHILD = (
+    "import boxmunge.access.caller as caller\n"
+    "from boxmunge.access.session import SessionIdentity\n"
+    f"owner = SessionIdentity({OWNER!r}, 'owner', {OWNER_KEY!r}, 'ssh', 'laptop', None, (), {{}}, None)\n"
+    "caller.resolve_session = lambda *a, **k: owner\n"
     "import boxmunge.shell as s\n"
     "s._shell_banner = lambda: 'banner'\n"
     "s.interactive_loop()\n"

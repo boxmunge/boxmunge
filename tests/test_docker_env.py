@@ -94,6 +94,7 @@ NOT_DOCKER = {
     ("supply_chain/verify.py", "verify_image", "?"): "cosign verify, not docker; its env is the deliberate allowlist built by _child_env",
     ("shell.py", "handle_scp_upload", "/usr/bin/scp"): "receives an upload into the inbox",
     ("shell.py", "run_command", "boxmunge-server"): "boxmunge-server scrubs its own docker calls",
+    ("shell_scope.py", "run_scoped", "boxmunge-server"): "the same boxmunge-server commands for a project key; boxmunge-server scrubs its own docker calls",
     ("shell.py", "_run_upgrade", "?"): "runs the upgrade shim or boxmunge-server upgrade",
     ("userns/daemon_ctl.py", "_systemctl", "systemctl"): "stops and starts docker.service and the boxmunge timers",
     ("userns/switch.py", "_checked", "?"): "useradd/usermod: creates the remap identity",
@@ -105,6 +106,7 @@ NOT_DOCKER = {
     ("identity/service.py", "systemctl", "systemctl"): "starts, stops and asks the fixed identity service and timer units; its Docker calls pass docker_env()",
     ("health_checks/identity.py", "_unit_state", "systemctl"): "systemctl is-active of the fixed identity service unit; never talks to Docker",
     ("health_checks/identity.py", "_unit_enabled", "systemctl"): "systemctl is-enabled of the fixed identity service unit; never talks to Docker",
+    ("self_test_schedule.py", "_service_state", "?"): "systemctl show of the fixed weekly self-test service unit; never talks to Docker",
 }
 
 PARENT_ENVS = [

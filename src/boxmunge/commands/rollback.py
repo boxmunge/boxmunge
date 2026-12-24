@@ -19,6 +19,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from boxmunge import release_pin
 from boxmunge.consent_snapshot_client import update as update_consent_snapshot
 from boxmunge.deploy_meta import build as release_meta, owner
 from boxmunge.commands import identity_deploy
@@ -276,6 +277,8 @@ def rollback_locked(project_name: str, paths: BoxPaths,
     ``expected`` is the plan the operator confirmed: if the deploy state
     changed since, nothing is done.
     """
+    if not release_pin.holds(paths, project_name, "rollback"):
+        return 1
     if refuse_if_blocked(project_name, paths, rollback=True):
         return 1
     ok, txn = _open_install(project_name, paths)
@@ -634,5 +637,6 @@ def cmd_rollback(args: list[str]) -> None:
     yes = parsed.has("--yes")
 
     paths = BoxPaths()
-    with owner(), regression_override(paths, project, override_reason("rollback", parsed)):
+    with (release_pin.from_environment("rollback", project), owner(),
+          regression_override(paths, project, override_reason("rollback", parsed))):
         sys.exit(run_rollback(project, paths, yes=yes, leave_realm=parsed.has("--leave-realm")))

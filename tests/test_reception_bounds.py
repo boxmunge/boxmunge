@@ -16,6 +16,8 @@ from boxmunge import bundle, reception
 from boxmunge.bundle import BundleError, extract_bundle
 from boxmunge.reception import peek_manifest_from_bundle, receive_bundle
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 MANIFEST = b"project: demo\n"
 
 

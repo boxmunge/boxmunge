@@ -195,7 +195,7 @@ def test_backup_result_names_the_snapshot(paths, monkeypatch) -> None:
     snap = Path("/backups") / f"{NAME}-2026-11-15T020000.tar.gz.age"
     monkeypatch.setattr(operate_runtime, "snapshot_locked",
                         lambda p, pa: backup_cmd.BackupResult(0, snapshot=snap))
-    with patch.object(backup_cmd, "clear_probation_if_active") as probation:
+    with patch.object(backup_cmd, "end_probation_for_backup") as probation:
         assert _run(paths, "project.backup") == {"snapshot": snap.name}
     probation.assert_not_called()
 

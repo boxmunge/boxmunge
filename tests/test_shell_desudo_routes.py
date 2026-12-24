@@ -16,6 +16,8 @@ from boxmunge.commands import docker_patch_cmd
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.shell import ALLOWED_COMMANDS, operator_only_reason, run_command
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 REPO = Path(__file__).resolve().parents[1]
 SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
 

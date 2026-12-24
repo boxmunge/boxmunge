@@ -329,6 +329,11 @@ API_FRONTENDS = frozenset({
     "commands/access_cmd.py", "commands/access_helper_cmd.py",  # AuditError as a message, not a trace
     "access/session.py",  # who a session is, as the principal its audit entries and jobs name
     "access/repair.py",  # a repair of the tombstone file is recorded in the action audit log
+    "access/caller.py",  # who is calling, for every command and MCP call (Principal only)
+    "access/secret_audit.py",  # secret reads of a project key are recorded in the action audit log
+    "commands/scoped_views.py",  # a project key's own jobs, inbox and log (JobStore, read only)
+    "release_pin.py",  # a pinned release is compared with the plans' state token
+    "commands/release_check.py",  # a project key's release check: the release plans' policy comparison
     "access/downgrade.py",  # force-target: finished job records made readable for the older release
     "commands/staging_teardown_cmd.py",  # the same, in every other rollback
     "userns/offsite_ack.py",  # migrating without an off-site backup: recorded in the audit log
