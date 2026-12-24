@@ -20,6 +20,7 @@ import os
 import sys
 from typing import TYPE_CHECKING, Any
 
+from boxmunge import release_pin
 from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.commands.unstage_cmd import teardown_staging_locked
 from boxmunge.data_dirs import ReleaseStateError
@@ -151,14 +152,15 @@ def _intake_bundle(project: str, paths: BoxPaths, ref: str | None,
     staging apart from production, then build the slot from it. Returns
     (manifest, bundle path) or an exit code."""
     try:
-        bundle_path = resolve_bundle_source(project, paths, ref=ref)
+        bundle_path = resolve_bundle_source(project, paths, ref=release_pin.bundle_name(ref))
     except SourceError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     project_dir = paths.project_dir(project)
     try:
-        with incoming_workspace(paths, project) as workspace:
-            tree = extract_candidate(bundle_path, workspace)
+        with (release_pin.checked_bundle(bundle_path) as checked,
+              incoming_workspace(paths, project) as workspace):
+            tree = extract_candidate(checked, workspace)
             manifest = validate_release_tree(tree, project, paths, "stage", staging=True)
             check_installable(tree, project_dir)
             if not _precheck(project, paths, manifest, tree, workspace):
@@ -167,7 +169,7 @@ def _intake_bundle(project: str, paths: BoxPaths, ref: str | None,
                 print(f"[DRY RUN] Would stage '{project}'")
                 return 0
             # The copies the slot being replaced made stay staging's.
-            meta = new_meta("bundle", bundle_ref(bundle_path), _sha256(bundle_path),
+            meta = new_meta("bundle", bundle_ref(bundle_path), _sha256(checked),
                             made=slot_made(paths, project))
             if not _build_slot(project, paths, tree, manifest, meta):
                 return 1
@@ -190,6 +192,7 @@ def _intake_git(project: str, paths: BoxPaths, ref: str | None,
         print(f"  Fetching {wanted}...")
         fetch(project_dir / "repo")
         sha = resolve_ref(project_dir / "repo", wanted)
+        release_pin.check_commit(sha, wanted)
         require_target_files(project_dir / "repo", sha, target, wanted)
         print_commit_notices(project_dir, sha, target)
         with incoming_workspace(paths, project) as workspace:
@@ -261,7 +264,7 @@ def stage_locked(project: str, paths: BoxPaths, ref: str | None = None,
     run changes nothing, so it leaves crash debris and a stopped production
     for the real stage (or the health tick) to clear. `pull`: build with
     --pull, so the stage tests the base images' current digests."""
-    if not _eligible(project, paths):
+    if not release_pin.holds(paths, project, "stage") or not _eligible(project, paths):
         return 1
     access = _decide_access(project, paths, public_staging)
     if access is None:
@@ -372,7 +375,8 @@ def cmd_stage(args: list[str]) -> None:
     )
     project = require_project_name("stage", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
-    with (dns_pending(parsed.has(DNS_PENDING)),
+    with (release_pin.from_environment("stage", project),
+          dns_pending(parsed.has(DNS_PENDING)),
           regression_override(paths, project, override_reason("stage", parsed))):
         sys.exit(run_stage(project, paths, ref=parsed.get("--ref"),
                            dry_run=parsed.has("--dry-run"), pull=not parsed.has("--no-pull"),
