@@ -484,6 +484,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `stash.py` | `_open_archive`, `_add` |
 | `commands/log_cmd.py` | `parse_log_file` |
 | `commands/stage_cmd.py` | `_sha256` |
+| `release_pin.py` | `private_copy` (an inbox bundle, hashed as it is copied into a private directory), `tree_fingerprint` (every file of the staged or previous release, hashed in chunks) |
 | `commands/upgrade_offline.py` | `_read` |
 | `commands/userns_cmd.py` | `_held_on` |
 | `health_checks/userns.py` | `_alert_state` |

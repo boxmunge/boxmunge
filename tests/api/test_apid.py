@@ -326,6 +326,8 @@ API_FRONTENDS = frozenset({
     "shell.py",  # refuses `job run` of a supervisor_only action (registry lookup only)
     "access/session.py",  # who a session is, as the principal its audit entries and jobs name
     "access/repair.py",  # a repair of the tombstone file is recorded in the action audit log
+    "release_pin.py",  # a pinned release is compared with the plans' state token
+    "commands/release_check.py",  # a project key's release check: the release plans' policy comparison
     "access/downgrade.py",  # force-target: finished job records made readable for the older release
     "commands/staging_teardown_cmd.py",  # the same, in every other rollback
     "userns/offsite_ack.py",  # migrating without an off-site backup: recorded in the audit log
