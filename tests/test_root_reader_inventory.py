@@ -78,6 +78,8 @@ ELSEWHERE: dict[Site, str] = {
     ("access/migration.py", "_file_v1"): "test_access_version1.py (root's version 1 files, read and checked just before; a link or special file refused)",
     ("access/migration.py", "_earlier"): "test_access_migration.py (root's last access file)",
     ("access/downgrade.py", "_put_aside"): "test_access_downgrade.py (root's access file, checked when it was loaded just before)",
+    ("access/keys_file.py", "_held"): "test_access_keys_file.py (root's rendered key files, compared by health)",
+    ("access/keys_install.py", "_require_no_other_source"): "test_access_keys_install.py (key files sshd read before; only whether they hold a key)",
     ("access/version1.py", "read_keys"): "test_access_version1.py (deploy's authorized_keys; a link refused)",
     ("root_record.py", "read_json"): "test_host_patching.py, test_regen_pending.py",
     ("host_patching.py", "reboot_time"): "test_host_patching.py",

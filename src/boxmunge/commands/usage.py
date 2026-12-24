@@ -245,6 +245,15 @@ the address has no active decision, or if a range ban contains it (a range is
 never lifted implicitly; the error gives the command to lift it knowingly). To
 keep an address from being banned for what CrowdSec detects here, add it to
 the `crowdsec` allowlist in boxmunge.yml.""",
+    "access": """\
+Usage: boxmunge access import-keys
+       boxmunge access render
+
+deploy's SSH keys, as root: sudo boxmunge-server access <verb>. sshd reads them
+from files rendered from the access file, not from ~deploy/.ssh/authorized_keys.
+import-keys enrols each key in ~deploy/.ssh/authorized_keys that is not enrolled
+yet as the owner's, then renders. render writes sshd's files again, for when
+health says they are out of date.""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

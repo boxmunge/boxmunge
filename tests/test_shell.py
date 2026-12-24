@@ -206,6 +206,7 @@ class TestAllowedCommands:
             "_aide-rebaseline",  # root install step: replaces AIDE's root-only database
             "retention-apply",  # Operator-only (root): writes journald/CrowdSec/auditd config.
             "hold",  # Operator-only (root): preservation holds; deploy must not see them.
+            "access",            # Operator-only (root): writes deploy's key files.
             "unban",             # Operator-only (root): cscli needs root.
             "retention",         # Operator-only (root): reads docker's and the journal's files.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.

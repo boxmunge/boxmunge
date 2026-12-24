@@ -407,6 +407,9 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `access/migration.py` | `_earlier`, `_file_v1` | the older grant files, copied as a record; the last access file, for keys reinstated on it and to say when it held more (root's, not deploy-writable) | `config/plugin-access.yml`, `config/plugin-root-flags.yml`, `config/access.yml`, `/var/lib/boxmunge/access/downgraded.yml` |
 | `access/downgrade.py` | `_put_aside` | the access file, copied as a record before an older release takes over (root's, not deploy-writable) | `config/access.yml` |
 | `access/version1.py` | `read_keys` | the owner's keys, for the migration; a link, FIFO or oversize file is refused | deploy's `~/.ssh/authorized_keys` |
+| `access/keys_file.py` | `_held` | the rendered SSH keys, for health; a link or a line render cannot have written is a warning (root's, not deploy-writable) | `/etc/boxmunge/ssh/deploy.keys`, `project.keys` in the release's slot |
+| `access/keys_install.py` | `_require_no_other_source` | whether another file sshd reads for deploy holds keys, before sshd stops reading it; a link is refused | the files `AuthorizedKeysFile` names |
+| `access/session.py` | `_session_key` | the key sshd says opened the session: one regular file of the caller's, 16 KiB at most, exactly one public key | the file `SSH_USER_AUTH` names |
 | `access/repair.py` | `_audited` | the revocations the audit log records, to mark them in what a repair shows; an unreadable log is said, not fatal | `logs/audit.jsonl` |
 | `plugin_access_notices.py` | `recorded_notices` | what the 0.13.1 grant migration left to do; root's, bounded | `state/plugin-access-migrated` |
 | `plugin_policy.py` | `_read_document` | bounded root-owned 0644 policy, and the older release's grant files for the migration, checked through no-follow descriptors | `config/plugin-policy.yml`, `config/plugin-access.yml`, `config/plugin-root-flags.yml` |

@@ -61,9 +61,9 @@ _READ_LIMIT = 256 * 1024
 ROOT_CHECKS = frozenset({
     "age-key", "aide", "app-admin", "appearance", "audit-log", "backup-signing",
     "caddy-ingress", "crowdsec-bouncer", "crowdsec-firewall", "crowdsec-online", "dashboard-version",
-    "disk-space", "docker-patching", "docker-userns", "fail2ban", "identity", "offsite-retention",
+    "deploy-keys", "disk-space", "docker-patching", "docker-userns", "fail2ban", "identity", "offsite-retention",
     "overlay-regen", "platform-files", "plugin-runner", "retention-bounds",
-    "retention-holds", "sshd-deploy-env", "ufw", "ui-walls",
+    "retention-holds", "sshd-deploy-env", "sshd-hardening", "ufw", "ui-walls",
 })
 
 _SEVERITY = {"skip": -1, "ok": 0, "warn": 1, "error": 2}
