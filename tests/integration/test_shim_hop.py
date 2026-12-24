@@ -78,11 +78,13 @@ CONSENT = "/opt/boxmunge/bin/boxmunge-consent-snapshot"
 APP_KEYS = "/opt/boxmunge/bin/boxmunge-app-keys"
 IDENTITY = "/opt/boxmunge/bin/boxmunge-identity"
 UI = "/opt/boxmunge/bin/boxmunge-ui"
+ACCESS = "/opt/boxmunge/bin/boxmunge-access"
 RULE = [f"Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = {SHIM} auto, {SHIM} target *, {SHIM} repair-deps, "
         f"{SHIM} check *, {SHIM} guide *, {SHIM} clear-blocklist *, {SIGNER} check, {SIGNER} sign *, "
         f"{CONSENT} publish *, {CONSENT} remove *, {APP_KEYS} ensure *, {IDENTITY} *, "
         f"{UI} enable *, {UI} theme install *, {UI} theme remove *, "
-        f"/opt/boxmunge/bin/boxmunge-docker-patch now",
+        f"/opt/boxmunge/bin/boxmunge-docker-patch now, "
+        f"{ACCESS} request *, {ACCESS} issue *, {ACCESS} revoke *",
         'Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, '
         'secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
         "deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"]
