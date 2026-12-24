@@ -25,10 +25,11 @@ from typing import Any, Iterator, Mapping
 
 from boxmunge.access.ids import ACCESS_FILE, AccessFileError
 from boxmunge.access.schema import (
-    AccessFile, AccessView, Credential, Flags, Grant, InertRow, PluginPrincipal, Principal, Project, plain,
+    AccessFile, Credential, Flags, Grant, InertRow, PluginPrincipal, Principal, Project, plain,
     render_access,
 )
 from boxmunge.access.tombstones import Ledger, Tombstone, next_tombstone
+from boxmunge.access.view import AccessView
 
 _KEYED = ("projects", "principals", "credentials", "flags")
 _LISTED = ("grants", "pairings")

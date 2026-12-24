@@ -9,10 +9,11 @@ import pytest
 from boxmunge.access import edit, tombstones
 from boxmunge.access.ids import AccessFileError
 from boxmunge.access.schema import (
-    AccessView, AgentPrincipal, Credential, Flags, OwnerPrincipal, PluginPrincipal, PresetGrant, Project,
+    AgentPrincipal, Credential, Flags, OwnerPrincipal, PluginPrincipal, PresetGrant, Project,
     parse_access, render_access, replace,
 )
 from boxmunge.access.tombstones import GENESIS, Ledger, read_ledger
+from boxmunge.access.view import AccessView
 from tests.access_helpers import (
     AGENT, AGENT_GRANT, AGENT_KEY, BLOG, BOX_GRANT, NOW, OWNER, OWNER_KEY, PAIRING, PLUGIN, PLUGIN_GRANT, SHOP, T,
     WORKLOAD, changed, credential_row, make_chain, make_document, make_id, make_key, parse_document,

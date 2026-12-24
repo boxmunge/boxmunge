@@ -10,8 +10,9 @@ from datetime import datetime, timezone
 import yaml
 
 from boxmunge.access.ids import parse_public_key
-from boxmunge.access.schema import AccessView, parse_access
+from boxmunge.access.schema import parse_access
 from boxmunge.access.tombstones import GENESIS, next_tombstone, read_ledger
+from boxmunge.access.view import AccessView
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=timezone.utc)
 T = "2026-01-31T09:00:00Z"

@@ -8,8 +8,9 @@ import pytest
 import yaml
 
 from boxmunge.access.ids import AccessFileError
-from boxmunge.access.schema import AccessView, parse_access, render_access, replace
+from boxmunge.access.schema import parse_access, render_access, replace
 from boxmunge.access.tombstones import GENESIS, next_tombstone, read_ledger
+from boxmunge.access.view import AccessView
 from tests.access_helpers import (
     AGENT, AGENT_GRANT, AGENT_KEY, BLOG, BOX_GRANT, NOW, OWNER, OWNER_KEY, PAIRING, PLUGIN, PLUGIN_GRANT, SHOP,
     WORKLOAD, changed, credential_row, document_bytes, later_chain, make_document, make_id, make_key, make_view,
