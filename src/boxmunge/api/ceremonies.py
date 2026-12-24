@@ -22,7 +22,7 @@ from boxmunge.api.param_tiers import param_tier_refusal
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.passkeys import PasskeyStore, _label, _operator
 from boxmunge.api.plans import resolution_lock, require_plugin_plan
-from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
+from boxmunge.api.principal import SUPERVISOR_VIA, Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
 from boxmunge.api.security_ceremony import SECURITY_READS, SETTINGS_OPERATIONS, WALL_OPERATIONS, approval_schema, plan as security_plan
@@ -235,7 +235,7 @@ class Ceremonies:
                     principal = record["payload"]["principal"]
                     operator = Principal.operator(principal.partition(":")[2])
                     self.keys.add(operator, key, record["payload"]["label"])
-                    if principal == access_approvers.SUPERVISOR:
+                    if operator.name == SUPERVISOR_VIA:
                         access_approvers.allow(self.paths, key.credential_id)
                 else:
                     key = self.keys.verify(response, challenge, self.rp_id)
