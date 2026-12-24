@@ -707,6 +707,13 @@ Two behaviour changes in 0.11.0:
 - `stage` refuses a service that mounts the whole project directory (`.:/app`), which staging and
   production cannot each have a copy of. Mount the subdirectories the service needs instead.
 
+After `prod-deploy`, `promote`, `rollback`, `stage`, `resume` and `recover`, boxmunge waits for the app
+before it judges the smoke test: about 90 s at most for containers that declare a `healthcheck`, then, while the
+smoke test fails and some service has none, retries for about 60 s. A container that has exited for good or
+reports unhealthy ends the wait at once, and one that keeps restarting for 30 s does too; the smoke test then runs once, and a passing
+result still passes, with a warning that names the service (PROJECT_CONVENTIONS.md, "When the smoke test
+runs after a start").
+
 Each environment mounts its own release's `boxmunge-scripts/`: production's smoke checks run the
 project directory's, staging's the staged release's, so a smoke check that only the staged release
 passes does not fail production. Production switches to the new scripts when `promote` installs
