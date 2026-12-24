@@ -109,9 +109,11 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             _pre_pass(paths, "the rehearsal tidy-up", lambda: tidy_rehearsals(paths))
             from boxmunge.app_admin_heal import heal as heal_app_admin
             from boxmunge.caddy_ingress_heal import heal as heal_ingress
+            from boxmunge.gate_heal import heal as heal_gate
             from boxmunge.gate_socket_heal import heal as heal_gate_socket
             _pre_pass(paths, "the app admin heal", lambda: heal_app_admin(paths))
             _pre_pass(paths, "the gate socket heal", lambda: heal_gate_socket(paths))
+            _pre_pass(paths, "the gate heal", lambda: heal_gate(paths))
             _pre_pass(paths, "the Caddy ingress heal", lambda: heal_ingress(paths))
             from boxmunge.access import approving
             _pre_pass(paths, "the access approval tidy-up", lambda: approving.tick(paths))

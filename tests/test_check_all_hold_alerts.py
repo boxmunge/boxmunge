@@ -25,7 +25,7 @@ def test_root_s_own_steps_run_only_in_its_tick(paths, monkeypatch, root):
     for step in ("tick", "alert_time_limit"):
         monkeypatch.setattr(f"boxmunge.self_test_schedule.{step}",
                             lambda paths, step=step: calls.append(step))
-    for heal in ("worker_heal", "app_admin_heal", "caddy_ingress_heal", "gate_socket_heal"):
+    for heal in ("worker_heal", "app_admin_heal", "caddy_ingress_heal", "gate_socket_heal", "gate_heal"):
         monkeypatch.setattr(f"boxmunge.{heal}.heal", lambda paths: None)
     monkeypatch.setattr("boxmunge.identity.idp_heal.heal", lambda paths: None)
     monkeypatch.setattr("boxmunge.access.approving.tick", lambda paths: calls.append("approvals") or 1 / 0)
