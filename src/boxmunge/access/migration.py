@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from boxmunge.access import edit, plugin_grants, store, version1
 from boxmunge.access.ids import AccessFileError, IdKind, format_time, mint
-from boxmunge.access.schema import ALL_PROJECTS, AccessFile, Credential
+from boxmunge.access.schema import ACCESS_MAX_BYTES, ALL_PROJECTS, AccessFile, Credential, Project, render_access
 from boxmunge.crashpoint import crash_point
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import read_bytes_nofollow
@@ -25,6 +25,7 @@ RELEASE = "0.14.1"
 PROJECT_ORIGIN = f"upgrade {RELEASE}"
 UNREGISTERED_ORIGIN = "v1 grant for an unregistered project"
 KEY_ORIGIN = "imported from ~deploy/.ssh/authorized_keys"
+_PROJECT_ROW = 115                             # an enrolment takes no more than this and its name
 
 
 @dataclass
@@ -99,14 +100,26 @@ def _registered(paths) -> set[str]:
         return set(read_registry(paths).names) - set(plugin_store.installed(paths))
 
 
-def _enrol_projects(work, projects) -> None:
-    for project in sorted(projects):
-        plugin_grants.project_id(work, project, PROJECT_ORIGIN)
+def _enrol_projects(work, projects) -> list[str]:
+    """Enrol those that are not and that the file has room for, whatever the limit
+    for new projects says. Returns a line about the others: a box with more
+    projects than fit must still upgrade."""
+    room, rows, left = ACCESS_MAX_BYTES - len(render_access(work.access)), {}, []
+    for project in sorted(projects - set(work.access.projects)):
+        room -= _PROJECT_ROW + len(project)
+        if room < 0:
+            left.append(project)
+        else:
+            rows[project] = Project(mint(IdKind.PROJECT), format_time(work.now), PROJECT_ORIGIN)
+    work.access = edit.add_projects(work.access, rows)
+    return [f"WARNING: {len(left)} projects not enrolled, from {left[0]} to {left[-1]}: the access file is full. They "
+            "work as before, but no project key can be given access to them. Remove projects no longer needed with: "
+            "project-delete PROJECT"] if left else []
 
 
-def _carry_over(work, paths, box: BoxConsent, flags: RootFlags) -> None:
+def _carry_over(work, paths, box: BoxConsent, flags: RootFlags, registered: set[str]) -> None:
     for project in sorted({*box.entries, *flags.sensitive} - {ALL_PROJECTS}):
-        plugin_grants.project_id(work, project, UNREGISTERED_ORIGIN)
+        plugin_grants.project_id(work, project, PROJECT_ORIGIN if project in registered else UNREGISTERED_ORIGIN)
     for project, plugin in sorted({(project, plugin) for table in (box.entries, flags.sensitive)
                                    for project, plugins in table.items() for plugin in plugins}):
         entry = box.entries.get(project, {}).get(plugin)
@@ -134,6 +147,18 @@ def _file_v1(paths) -> None:
                            mode=store.PRIVATE_MODE, owner=store.file_owner())
 
 
+def _require_consent_file(paths, plugins) -> None:
+    """Every release that installs plugins makes the file, so a box with plugins and
+    without it has lost it. Going on would drop what it said without a word."""
+    if plugins:
+        raise AccessFileError(
+            f"{paths.config / version1.CONSENT_FILE} does not exist, but plugins are installed "
+            f"({', '.join(sorted(plugins))}), so their access cannot be carried over. Put the file back. If it is lost, "
+            "make it again with exactly two lines, `version: 1` and `entries: {}`, owner root:deploy, mode 0644. Then "
+            "give each plugin its access again with: sudo boxmunge-server plugin access add PLUGIN --project PROJECT "
+            "--level LEVEL. Then upgrade again.")
+
+
 def migrate(paths) -> list[str]:
     """Move this box to the access file, or finish moving it. Returns lines to print."""
     from boxmunge import plugin_store
@@ -142,13 +167,16 @@ def migrate(paths) -> list[str]:
         consent = version1.read_consent(paths)
         if store.migrated(paths) and consent is None:
             return _keep(paths, projects)
+        if consent is None:
+            _require_consent_file(paths, plugin_store.installed(paths))
         flags, keys = version1.read_flags(paths), _owner_keys()
         box, reinstated = consent or BoxConsent(), _reinstated(paths)
+        lines = list(keys.notices)
 
         def fill(work):
             _enrol_keys(work, keys, reinstated)
-            _enrol_projects(work, projects)
-            _carry_over(work, paths, box, flags)
+            _carry_over(work, paths, box, flags, projects)
+            lines.extend(_enrol_projects(work, projects))
             if not _same(work.view, box, flags):
                 raise AccessFileError("The plugin access could not be carried over exactly. Nothing was changed.")
 
@@ -160,12 +188,6 @@ def migrate(paths) -> list[str]:
         store.write_marker(paths, f"{RELEASE}\n")
         crash_point("access-migration-marked")
         store.drop_v1_files(paths)
-    lines = list(keys.notices)
-    plugins = plugin_store.installed(paths)
-    if consent is None and plugins:
-        lines.append(f"WARNING: {paths.config / version1.CONSENT_FILE} did not exist, so no plugin consent was "
-                     "carried over. See what each plugin has with: boxmunge-server plugin access show. Grant it again "
-                     "with: sudo boxmunge-server plugin access add PLUGIN --project PROJECT --level LEVEL")
     return [*lines, summary(view.access)]
 
 
@@ -173,16 +195,17 @@ def _keep(paths, projects: set[str]) -> list[str]:
     """The box is on the access file already: only enrol projects registered since."""
     access = store.read_access(paths)
     held = {*access.projects, *(row.key for row in access.inert_in("projects"))}
+    lines = []
     try:
         if projects - held:
-            store.apply(paths, access, lambda work: _enrol_projects(work, projects - held))
+            store.apply(paths, access, lambda work: lines.extend(_enrol_projects(work, projects - held)))
     except AccessFileError as exc:
         # The owner's keys and every project work without this. A damaged file must not
         # keep a box from an upgrade.
         return [f"WARNING: {', '.join(sorted(projects - held))} not enrolled: {exc}"]
     finally:
         store.drop_v1_files(paths)
-    return []
+    return lines
 
 
 def summary(access: AccessFile) -> str:

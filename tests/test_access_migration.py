@@ -97,12 +97,58 @@ def test_stopped_at_any_step_it_can_be_run_again(box, step):
     assert view.ledger.entries == ()
 
 
-def test_no_version_1_consent_file_is_said_when_plugins_are_installed(box, monkeypatch):
-    (box.config / CONSENT).unlink()
+def test_a_missing_consent_file_stops_the_upgrade_when_plugins_are_installed(box, monkeypatch):
+    file = box.config / CONSENT
+    file.unlink()
     monkeypatch.setattr("boxmunge.plugin_store.installed", lambda paths: {"dash": object()})
-    lines = migration.migrate(box)
-    assert "plugin access add" in lines[0]
-    assert BoxConsent.load(box).entries == {}
+    with pytest.raises(UpgradeGateError, match="not activated") as refusal:
+        migration.upgrade_access(box)
+    for part in (str(file), "dash", "`version: 1`", "`entries: {}`", "root:deploy", "0644", "plugin access add"):
+        assert part in str(refusal.value)
+    assert not box.access_file.exists() and not store.migrated(box) and (box.config / FLAGS).exists()
+    file.write_text("version: 1\nentries: {}\n")          # as the message says
+    file.chmod(0o644)
+    migration.upgrade_access(box)
+    assert store.migrated(box) and BoxConsent.load(box).entries == {}
+
+
+def test_a_box_without_plugins_needs_no_consent_file(paths, keys):
+    lines = migration.migrate(paths)
+    assert lines == ["Access: 1 owner key, 0 projects enrolled; plugin access unchanged."]
+    assert store.migrated(paths)
+
+
+def test_going_forward_after_a_rollback_that_wrote_nothing_needs_no_consent_file(box, monkeypatch):
+    from boxmunge.access import downgrade
+    migration.migrate(box)
+    before = access_of(box)
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda paths: {"optimus": object()})
+    with monkeypatch.context() as patch:
+        patch.setattr(version1, "write_plugin_access", lambda *args: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError, match="disk full"):
+            downgrade.write_version1(box)
+    assert not (box.config / CONSENT).exists()
+    assert migration.migrate(box) == [] and access_of(box) == before
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_more_projects_than_the_file_holds_do_not_stop_the_upgrade(box, moved):
+    """Every grant and key is moved; the projects without one that do not fit are named."""
+    if moved:
+        before = migration.migrate(box) and access_of(box)
+    else:
+        before = version1.read_consent(box), version1.read_flags(box)
+    names = [f"{n:04d}" for n in range(3000)]     # all digits: quoted, so the longest rows
+    (box.state / "projects.txt").write_text("".join(f"{name}\n" for name in [*names, "shop", "blog"]))
+    (line, *_) = migration.migrate(box)
+    view = store.load_view(box)
+    assert line.startswith("WARNING: ") and "not enrolled" in line and "2999" not in view.access.projects
+    assert access_of(box) == before and "shop" in view.access.projects
+    assert len(view.access.credentials) == 1 and store.migrated(box)
+    size = box.access_file.stat().st_size
+    assert 0.9 * store.ACCESS_MAX_BYTES < size <= store.ACCESS_MAX_BYTES
+    BoxConsent.remove(box, "shop", "optimus")
+    assert box.access_file.stat().st_size < size
 
 
 @pytest.mark.parametrize("damage", [
