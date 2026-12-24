@@ -363,3 +363,15 @@ def test_a_tree_fingerprint_sees_every_change(tmp_path):
     (tmp_path / "d" / "empty").mkdir()
     seen.add(tree_fingerprint(tmp_path))
     assert len(seen) == 5
+
+
+def test_links_and_special_files_are_never_followed(paths, prod, tmp_path):
+    bundle = place_bundle(paths, timestamp=V2)
+    bundle.rename(tmp_path / "elsewhere.tar.gz")
+    bundle.symlink_to(tmp_path / "elsewhere.tar.gz")
+    assert "Nothing was changed" in _refused(paths, "stage")
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    os.mkfifo(tree / "pipe")
+    with pytest.raises(OSError):
+        tree_fingerprint(tree)
