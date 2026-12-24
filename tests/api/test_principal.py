@@ -133,3 +133,10 @@ def test_malformed_principals_are_refused(make) -> None:
 
 def test_tier_ranks_are_ordered() -> None:
     assert [t.rank for t in (O, P, G, X)] == [0, 1, 2, 3]
+
+
+def test_session_fields_are_only_those_the_caller_has() -> None:
+    assert project_agent(client="ci").session == {
+        "via": "ssh", "credential": AGENT_KEY, "client": "ci"}
+    assert Principal.owner(OWNER, "supervisor", None).session == {"via": "supervisor"}
+    assert Principal.operator().session == {} == Principal.plugin("webui").session

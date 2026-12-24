@@ -10,7 +10,7 @@ from boxmunge.access.presets import SCOPE_FILTERED
 from boxmunge.api.actions._common import PROJECT_PARAM
 from boxmunge.api.context import ActionContext
 from boxmunge.api.live_state.reads import LIVE_FIELDS, LIVE_OPTIONAL, cached_read
-from boxmunge.api.jobs import EVENT_SCHEMA, JOB_ID_PATTERN, JOB_SCHEMA, JobStore
+from boxmunge.api.jobs import EVENT_SCHEMA, IDENTITY_FIELDS, JOB_ID_PATTERN, JOB_SCHEMA, JobStore
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
@@ -21,9 +21,13 @@ WIRE_JOB_SCHEMA = deepcopy(JOB_SCHEMA)
 WIRE_JOB_SCHEMA["properties"]["error"] = nullable(obj({
     "code": STRING, "message": STRING, "project": STRING, "endpoint": STRING},
     optional=("project", "endpoint")))
+# Which key queued a job is for the job worker and the audit log.
+for _field in IDENTITY_FIELDS:
+    del WIRE_JOB_SCHEMA["properties"][_field]
 
 
 def wire_job(record):
+    record = {key: value for key, value in record.items() if key not in IDENTITY_FIELDS}
     if (record["action"] == "app.action" and record["error"] is not None
             and record["error"]["code"].startswith("app_")):
         try:
@@ -37,6 +41,7 @@ def wire_job(record):
 
 
 JOBS_LIMIT_DEFAULT = 50
+JOBS_LIMIT_MAX = 200
 JOB_ID_PARAM: dict[str, Any] = {"type": "string", "pattern": JOB_ID_PATTERN,
                                 "description": "Job ID (a ULID)."}
 
@@ -63,22 +68,24 @@ def _store(ctx: ActionContext) -> JobStore:
 
 
 def _job_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    return wire_job(_require_job(_store(ctx), params["id"]))
+    return wire_job(find_job(ctx, params["id"]))
 
 
 def _job_events(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    store = _store(ctx)
     job_id = params["id"]
-    _require_job(store, job_id)
-    return {"id": job_id, "events": store.events(job_id, after=params.get("after", 0))}
+    find_job(ctx, job_id)
+    return {"id": job_id, "events": _store(ctx).events(job_id, after=params.get("after", 0))}
 
 
-def _require_job(store: JobStore, job_id: str) -> dict[str, Any]:
-    record = store.get(job_id)
+def find_job(ctx: ActionContext, job_id: str) -> dict[str, Any]:
+    record = _store(ctx).get(job_id)
     if record is None:
-        raise ActionError(ErrorCode.NOT_FOUND,
-                          f"No job {job_id}. jobs.list shows recent jobs.")
+        raise no_such_job(job_id)
     return record
+
+
+def no_such_job(job_id: str) -> ActionError:
+    return ActionError(ErrorCode.NOT_FOUND, f"No job {job_id}. jobs.list shows recent jobs.")
 
 
 ACTIONS = (
@@ -87,7 +94,7 @@ ACTIONS = (
         summary="Recent jobs, newest first, optionally for one project.",
         params=obj({
             "project": PROJECT_PARAM,
-            "limit": {"type": "integer", "minimum": 1, "maximum": 200,
+            "limit": {"type": "integer", "minimum": 1, "maximum": JOBS_LIMIT_MAX,
                       "description": f"At most this many jobs. Default {JOBS_LIMIT_DEFAULT}."},
         }, optional=("project", "limit")),
         result=obj({
