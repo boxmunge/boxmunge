@@ -198,8 +198,8 @@ def _not_this_upgrades(ctx: Ctx, doc: dict, start: str) -> Result | None:
 
 @BOX.check("AIDE-REBASELINE", profiles=("upgrade",))
 def check_aide_rebaseline(ctx: Ctx) -> Result:
-    """The upgrade's AIDE rebaseline record, written by this upgrade, says rebuilt or
-    current, or refused with examples."""
+    """The upgrade's AIDE rebaseline record, written by this upgrade, says rebuilt, current or
+    built (a first database the install did not get to), or refused with examples."""
     text = ctx.read(AIDE_REBASELINE)
     if text is None:
         if ctx.opts.expect_rebaseline:
@@ -220,7 +220,7 @@ def check_aide_rebaseline(ctx: Ctx) -> Result:
     if status == "refused" and doc.get("examples"):
         # A refusal leaves AIDE as it was; the examples say what it would not bless.
         return passed(f"{line} ({doc.get('count', 0)} change(s), e.g. {', '.join(doc['examples'][:3])})")
-    return passed(line) if status in ("rebuilt", "current") else failed(line)
+    return passed(line) if status in ("rebuilt", "current", "built") else failed(line)
 
 
 @BOX.check("AIDE-DB-KEPT", profiles=("upgrade",))

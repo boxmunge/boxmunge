@@ -13,7 +13,7 @@ set -euo pipefail
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
 DIR="${BOXMUNGE_AIDE_CONF_DIR:-/etc/aide/aide.conf.d}"
 MARKER="${BOXMUNGE_AIDE_MARKER:-${BOXMUNGE_ROOT}/upgrade-root/aide-rules-written}"
-# There while the database of a box whose install set AIDE up is still to be built (aide.sh).
+# There from the bootstrap (aide.sh) until the box's first database is built.
 FIRST_BUILD="$(dirname "${MARKER}")/aide-first-build"
 # The rebaseline generation (aide_rebaseline.GENERATION; a test keeps the two equal).
 # The marker holds the generation whose rebaseline reached a verdict (empty: 1, the

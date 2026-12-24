@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """A fresh install's first AIDE database: built after the installer's last step, once,
-and only where the install itself set AIDE up (bootstrap/aide.sh leaves the mark)."""
+and only on a box installed without a database (bootstrap/aide.sh leaves the mark)."""
 from __future__ import annotations
 
 import os
+import re
+from pathlib import Path
 
 import pytest
 
@@ -54,14 +56,33 @@ def test_an_install_cut_off_in_aide_sh_keeps_its_mark_when_run_again(host, tmp_p
     assert host().returncode == 0 and host.mark.exists()
 
 
-@pytest.mark.parametrize("there", ["etc/aide", "var/lib/aide", "usr/bin/aide", None])
-def test_no_mark_where_aide_or_our_marker_was_there_before(host, there) -> None:
-    if there:
+def test_an_image_that_ships_aide_without_a_database_gets_the_mark(host) -> None:
+    for there in ("etc/aide", "var/lib/aide", "usr/bin/aide"):
         (host.root / there).mkdir(parents=True)
-    else:
-        host.marker.parent.mkdir(parents=True)
-        host.marker.write_text(f"{GEN}\n")
+    assert host().returncode == 0 and host.mark.exists()
+
+
+@pytest.mark.parametrize("there", ["database", "marker"])
+def test_no_mark_where_a_database_or_our_marker_was_there_before(host, there) -> None:
+    """The marker without a database: a box that had one. Its loss is reported, not repaired."""
+    file = host.marker if there == "marker" else host.root / "var/lib/aide/aide.db"
+    file.parent.mkdir(parents=True)
+    file.write_text(f"{GEN}\n")
     assert host().returncode == 0 and not host.mark.exists()
+
+
+def test_only_the_first_time_bootstrap_runs_aide_sh() -> None:
+    """The mark allows a build without a check, so nothing an upgrade runs may make it."""
+    root = Path(__file__).resolve().parents[1]
+    shell = [*root.glob("bootstrap/*.sh"), root / "install.sh", *root.glob("scripts/boxmunge-upgrade*/*"),
+             root / "scripts" / "boxmunge-upgrade"]
+    calls = {f.name for f in shell if f.is_file()
+             if re.search(r"^\s*(source|bash|\.)\s.*/aide\.sh", f.read_text(), re.M)}
+    assert calls == {"init-host.sh"}
+    guard = 'if [[ ! -f "${BOXMUNGE_ROOT}/config/boxmunge.yml" ]]; then'
+    fresh_only = (root / "install.sh").read_text().split(guard, 1)[1].split("\nelse\n", 1)[0]
+    assert "bootstrap/init-host.sh" in fresh_only
+    assert (root / "install.sh").read_text().count("bootstrap/init-host.sh") == 1
 
 
 # --- bootstrap/aide-dropin.sh, at the end of install.sh ------------------------
@@ -127,6 +148,32 @@ def test_a_first_build_that_fails_stays_due_and_the_next_run_builds_it(fresh, pa
     assert status == "warn" and "exit 17" in detail and "no space left" in detail and fresh.leftover() == []
     monkeypatch.setattr(mod, "AIDE", working)
     assert fresh.job() == 0 and fresh.db.exists() and not paths.aide_first_build.exists()
+
+
+@pytest.mark.parametrize("gone", ["the aide program", "AIDE's config", "AIDE's database directory"])
+def test_a_missing_part_of_aide_is_a_failure_with_the_way_out_only_while_the_first_build_is_due(
+        fresh, paths, monkeypatch, capsys, gone) -> None:
+    if gone == "the aide program":
+        monkeypatch.setattr(mod, "AIDE", str(fresh.dir / "no-aide"))
+    elif gone == "AIDE's config":
+        fresh.conf.unlink()
+    else:
+        fresh.dir.rmdir()
+    assert fresh.job() == 1 and paths.aide_first_build.exists() and not paths.aide_rules_written.exists()
+    status, detail = mod.first_build_row(paths, running=False)
+    assert status == "warn" and f"{gone}" in detail and "is missing" in detail and mod.PUT_BACK in detail
+    assert detail.index(mod.PUT_BACK) < detail.index("_aide-rebaseline") and "cut off" not in detail
+    paths.aide_first_build.unlink()
+    paths.aide_rebaseline.unlink()
+    capsys.readouterr()
+    assert fresh.job() == 0 and "skipped" in capsys.readouterr().out and not paths.aide_rebaseline.exists()
+
+
+def test_a_release_that_is_not_live_leaves_no_record(fresh, paths, monkeypatch) -> None:
+    def not_live(paths):
+        raise mod.Skipped("not live")
+    monkeypatch.setattr(command, "_wait_until_live", not_live)
+    assert fresh.job() == 0 and not paths.aide_rebaseline.exists() and paths.aide_first_build.exists()
 
 
 def test_a_database_missing_later_is_reported_and_never_rebuilt(fresh, paths) -> None:

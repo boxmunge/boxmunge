@@ -456,6 +456,22 @@ def test_without_a_database_only_a_first_build_that_runs_is_ok(paths, monkeypatc
     assert ("sudo boxmunge-server _aide-rebaseline" in check.detail) == (due and status == "warn")
 
 
+@pytest.mark.parametrize("due, root, said", [(True, True, "the aide program is missing"),
+                                             (True, False, "AIDE not installed"), (False, True, "AIDE not installed")])
+def test_a_missing_aide_program_names_the_way_out_to_root_while_the_first_build_is_due(
+        paths, monkeypatch, due, root, said) -> None:
+    from boxmunge import root_record
+    from boxmunge.health_checks import hardening
+    paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
+    if due:
+        paths.aide_first_build.touch()
+        root_record.write_json(paths, paths.aide_rebaseline, {"status": "failed", "message": "the aide program is missing"}, "x")
+    monkeypatch.setattr(hardening, "running_as_root", lambda: root)
+    monkeypatch.setattr(hardening, "_run", lambda argv, **k: MagicMock(returncode=1 if argv[0] == "which" else 0, stdout="not-found\n"))
+    check = hardening.check_aide_status(paths)
+    assert check.status == "warn" and said in check.detail
+
+
 def test_a_half_made_first_database_does_not_count_as_one(paths, monkeypatch) -> None:
     """aideinit run by hand and cut off leaves aide.db.new alone."""
     from boxmunge.health_checks import hardening

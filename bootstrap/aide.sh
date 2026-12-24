@@ -18,12 +18,13 @@ banner() {
 
 banner "Hardening: AIDE (file integrity monitoring)"
 
-# This install sets AIDE up for the first time: recorded before the package goes in,
-# and only when nothing of AIDE is here, so that the first build (aide_rebaseline)
-# knows no database ever existed. Removed once the database is in place; a record
+# This box's first database is still to be built: recorded here, at the first-time
+# bootstrap (the only caller), when AIDE has no database (its package may be there, in
+# the host's image) and no rebaseline ever reached a verdict here. aide_rebaseline builds
+# one only with this record, and removes it once the database is in place. A record
 # already here (an install that was cut off) stays.
 HOST_ROOT="${BOXMUNGE_HOST_ROOT:-}"   # a test's stand-in for /
-if [[ ! -e "${HOST_ROOT}/etc/aide" && ! -e "${HOST_ROOT}/var/lib/aide" && ! -e "${HOST_ROOT}/usr/bin/aide" \
+if [[ ! -e "${HOST_ROOT}/var/lib/aide/aide.db" \
       && ! -e "${BOXMUNGE_ROOT}/upgrade-root/aide-rules-written" ]]; then
     install -d -m 700 "${BOXMUNGE_ROOT}/upgrade-root"
     (umask 077; : > "${BOXMUNGE_ROOT}/upgrade-root/aide-first-build")

@@ -4,6 +4,7 @@ import os
 import subprocess
 
 from boxmunge.commands.health_cmd import HealthCheck
+from boxmunge.fs_walk import running_as_root
 from boxmunge.paths import BoxPaths
 
 # System hardening tools (ufw, sysctl) live in sbin, which is absent from
@@ -156,7 +157,7 @@ def _aide_with_database(paths: BoxPaths | None) -> HealthCheck:
 
 
 def _aide_first_build(paths: BoxPaths | None) -> HealthCheck | None:
-    """No database yet on a box whose install set AIDE up; None on any other."""
+    """The first database is still to be built (bootstrap/aide.sh's mark); None on any other box."""
     if paths is None:
         return None
     from boxmunge import aide_rebaseline, root_record
@@ -184,7 +185,9 @@ def check_aide_status(paths: BoxPaths | None = None) -> HealthCheck:
     try:
         result = _run(["which", "aide"], timeout=5)
         if result.returncode != 0:
-            return HealthCheck("aide", "warn", "AIDE not installed")
+            # The mark is root's alone; deploy sees the plain row.
+            first = _aide_first_build(paths) if running_as_root() else None
+            return first or HealthCheck("aide", "warn", "AIDE not installed")
         from pathlib import Path
 
         try:
