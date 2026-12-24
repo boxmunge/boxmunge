@@ -27,7 +27,7 @@ BOX_WIDE_READS = {
     "identity.status": "The identity service, which serves every realm; asked for this project's realm only.",
     "project.backup": "None: the project's own data, and the box's backup key.",
     "project.certs_retry": "Every project's domains, and one box-wide wait between retries: its refusal "
-                           "names the project that retried last.",
+                           "says another project retried last, not which.",
     "project.deploy": _RELEASE,
     "project.get": "None: the project's own state files.",
     "project.health": "None: the project's own smoke checks.",
