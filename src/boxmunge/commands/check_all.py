@@ -52,7 +52,7 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     A project whose check fails (an unreadable manifest or state file, or
     any other error) is reported on stderr and in the log, and the loop
     carries on with the rest. A host config that cannot be loaded, and a
-    pre-pass (docker-userns, backup alerts, certificates, and as root the
+    pre-pass (docker-userns, disk space, backup alerts, certificates, and as root the
     retry of backup adoptions an upgrade deferred and the root health
     record) that fails, are reported the same way. As root the tick also
     records firewall drops, what they are and the scheduled jobs' states;
@@ -78,6 +78,10 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             worst = max(worst, 1)
         elif userns.status == "error":
             worst = 2
+        # Never the userns soak's: that commit frees disk space.
+        from boxmunge.health_checks.disk_space import alert_disk_space
+        if not _pre_pass(paths, "the disk space alert", lambda: alert_disk_space(paths))[0]:
+            worst = max(worst, 1)
         if not _pre_pass(paths, "the backup alerts", lambda: alert_backups(paths))[0]:
             worst = max(worst, 1)
             soak_bad.append("backup alerts failed")

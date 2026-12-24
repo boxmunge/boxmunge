@@ -211,3 +211,12 @@ def test_forget_clears_all_project_consent_directly_as_root(tmp_path, monkeypatc
     assert not (directory / 'gone.json').exists()
     assert 'gone' not in BoxConsent.load(paths).entries
     assert 'gone' not in RootFlags.load(paths).sensitive
+
+
+def test_a_forget_that_cannot_end_access_says_so_and_fails(tmp_path, monkeypatch, capsys):
+    from boxmunge.commands import project_forget_cmd
+    paths = _drifted(tmp_path)
+    monkeypatch.setattr(project_forget_cmd, 'end_project_access', lambda *a: (_ for _ in ()).throw(OSError('disk full')))
+    assert run_project_forget('gone', paths) == 1
+    err = capsys.readouterr().err
+    assert 'disk full' in err and "Access to 'gone' has not ended" in err and 'remove gone' in err

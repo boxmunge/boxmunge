@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from boxmunge import consent_snapshot_client
 from boxmunge.offsite_deleted import forget_deleted
 from boxmunge.fileutil import registry_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
@@ -289,10 +290,13 @@ def _require_new_name(name: str, paths: BoxPaths, names: set[str], *, plugin: bo
         )
 
 
-def add_project(name: str, paths: BoxPaths, *, plugin: bool = False) -> None:
-    """Register a project name. Raises ValueError for invalid names, and
-    for a new name that collides with a registered one (check_new_name).
+def add_project(name: str, paths: BoxPaths, *, plugin: bool = False) -> bool:
+    """Register a project name, then enrol it. Raises ValueError for invalid names,
+    and for a new name that collides with a registered one (check_new_name).
     Pairs registered before that rule keep working; doctor warns about them.
+
+    False when it is registered but root could not enrol it, which was printed
+    with the command that does. Registering it again tries that again.
 
     The load -> mutate -> save sequence is wrapped in a registry-wide flock
     so concurrent add/remove calls cannot lose each other's writes.
@@ -300,8 +304,29 @@ def add_project(name: str, paths: BoxPaths, *, plugin: bool = False) -> None:
     validate_storage_project_name(name)
     if not plugin:
         require_ordinary_project(name, paths)
+        _end_leftover_access(name, paths)
     with registry_lock(paths):
         register_project_locked(name, paths, plugin=plugin)
+    return plugin or consent_snapshot_client.enrol(paths, name)
+
+
+def _end_leftover_access(name: str, paths: BoxPaths) -> None:
+    """A deletion cut short can leave the deleted project's enrolment live, and a
+    new project of its name would get every grant on it: end it first, or raise.
+    A grant made by name before any project had it (UNREGISTERED_ORIGIN) stays."""
+    from boxmunge.access import enrolment
+    from boxmunge.access.migration import UNREGISTERED_ORIGIN
+    try:
+        # In this order: another command registers a name before it enrols it.
+        row = enrolment.live(paths, name)
+    except OSError as e:
+        raise ValueError(f"cannot tell whether '{name}' still has a deleted project's access: {e}") from e
+    if row is None or row.origin == UNREGISTERED_ORIGIN or is_registered(name, paths):
+        return
+    if not consent_snapshot_client.end(paths, name):
+        raise ValueError(f"a deleted project named '{name}' still has access that could not be ended, and the new "
+                         f"project would get it. '{name}' was not registered. End it with the command above, "
+                         f"then add the project again")
 
 
 def register_project_locked(name: str, paths: BoxPaths, *, plugin: bool = False,

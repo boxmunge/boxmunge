@@ -105,7 +105,7 @@ def test_compose_and_autofix_build_from_exact_local_images(tmp_path):
             f'    image: {output}\n')
         (tmp_path / 'Dockerfile').write_text(f'FROM {base}\nRUN echo compose > /proof\n')
         target = ReleaseTarget(project, ComposeTarget(cwd=tmp_path, project_name=project, files=['compose.yml']))
-        _compose_build(target, ['web'], pull=False)
+        _compose_build(None, target, ['web'], pull=False)
         assert docker('run', '--rm', '--network', 'none', output, 'cat', '/proof') == 'compose'
         # Autofix uses the same transport, with a registry digest as its base name.
         digest = json.loads(docker('image', 'inspect', _BASE))[0]['RepoDigests'][0]

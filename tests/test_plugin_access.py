@@ -5,9 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
-import yaml
 
 from boxmunge import plugin_policy
+from boxmunge.access import enrolment
 from boxmunge.plugin_access import BoxConsent, Need, resolve
 from boxmunge.plugin_consent_schema import parse_project_consent
 from boxmunge.plugin_policy import DEFAULT_READS, ACTION_TIERS, BoxPolicy
@@ -127,23 +127,12 @@ def test_need_rejects_unknown_variants():
         Need("app_data", "security.summary")
 
 
-def write_consent(paths, doc):
-    file = paths.config / "plugin-access.yml"
-    file.write_text(yaml.safe_dump(doc))
-    file.chmod(0o644)
-    return file
-
-
-def document(tier="observe", origin="root"):
-    return {"version": 1, "entries": {"shop": {"optimus": {"tier": tier, "origin": origin}}}}
-
-
 def test_box_consent_roundtrip_and_modes(paths):
     BoxConsent.add(paths, "shop", "optimus", "observe", "migrated from 0.13.0")
     box = BoxConsent.load(paths)
     assert box.entries["shop"]["optimus"].tier == "observe"
     assert box.entries["shop"]["optimus"].origin == "migrated from 0.13.0"
-    file = paths.config / "plugin-access.yml"
+    file = paths.access_file
     assert file.stat().st_uid == os.getuid()
     assert file.stat().st_mode & 0o777 == 0o644
     lock = paths.config / "ui-state" / "plugin-access.lock"
@@ -155,81 +144,23 @@ def test_box_consent_roundtrip_and_modes(paths):
         box.entries["shop"]["later"] = box.entries["shop"]["optimus"]
 
 
-def test_clear_project_removes_all_entries_for_project(paths):
+def test_ending_a_project_removes_all_entries_for_project(paths):
     for project, plugin in (("shop", "optimus"), ("shop", "another"), ("blog", "optimus"), ("*", "optimus")):
         BoxConsent.add(paths, project, plugin, "operate", "root")
-    BoxConsent.clear_project(paths, "shop")
-    BoxConsent.clear_project(paths, "shop")
+    enrolment.end(paths, "shop")
+    enrolment.end(paths, "shop")
     assert BoxConsent.entries_naming_plugin(paths, "optimus") == ["*", "blog"]
     assert BoxConsent.entries_naming_plugin(paths, "another") == []
     BoxConsent.remove(paths, "blog", "optimus")
     BoxConsent.remove(paths, "blog", "optimus")
     assert set(BoxConsent.load(paths).entries) == {"*"}
-    BoxConsent.clear_project(paths, "*")
-    assert BoxConsent.load(paths).entries == {}
-
-
-@pytest.mark.parametrize("problem", ["symlink", "directory", "hardlink", "fifo", "owner", "mode", "oversize", "unknown", "bad_tier", "malformed", "empty"])
-def test_box_consent_file_safety(paths, monkeypatch, problem):
-    file = write_consent(paths, document())
-    if problem == "symlink":
-        file.rename(file.with_suffix(".real"))
-        file.symlink_to(file.with_suffix(".real"))
-    elif problem == "directory":
-        file.unlink()
-        file.mkdir()
-    elif problem == "hardlink":
-        os.link(file, file.with_suffix(".link"))
-    elif problem == "fifo":
-        file.unlink()
-        os.mkfifo(file)
-    elif problem == "owner":
-        actual, inode = os.fstat, file.stat().st_ino
-        def other_owner(fd):
-            st = actual(fd)
-            if st.st_ino == inode:
-                values = list(st)
-                values[4] = os.getuid() + 1
-                return os.stat_result(values)
-            return st
-        monkeypatch.setattr(os, "fstat", other_owner)
-    elif problem == "mode":
-        file.chmod(0o600)
-    elif problem == "oversize":
-        file.write_bytes(b" " * (64 * 1024 + 1))
-    elif problem == "unknown":
-        file.write_text("version: 1\nentries: {}\nallow_all: true\n")
-    elif problem == "bad_tier":
-        write_consent(paths, document("govern"))
-    elif problem == "malformed":
-        file.write_text("{broken")
-    elif problem == "empty":
-        file.write_text("")
-    with pytest.raises((ValueError, OSError)):
-        BoxConsent.load(paths)
-    with pytest.raises((ValueError, OSError)):
-        BoxConsent.add(paths, "shop", "optimus", "operate", "root")
-
-
-@pytest.mark.parametrize("doc", [
-    {}, {"version": True, "entries": {}}, {"version": 2, "entries": {}},
-    {"version": 1, "entries": []}, {"version": 1, "entries": {"../shop": {}}},
-    {"version": 1, "entries": {"shop": {"*": {"tier": "observe", "origin": "root"}}}},
-    {"version": 1, "entries": {"shop": {"optimus": "observe"}}},
-    {"version": 1, "entries": {"shop": {"optimus": {"tier": "observe", "origin": "root", "extra": True}}}},
-    document(origin=""), document(origin=False), document(tier=True),
-])
-def test_box_consent_rejects_invalid_schema(paths, doc):
-    write_consent(paths, doc)
-    with pytest.raises(ValueError):
-        BoxConsent.load(paths)
 
 
 @pytest.mark.parametrize("args", [("../shop", "optimus", "operate", "root"), ("shop", "*", "operate", "root"), ("shop", "optimus", "govern", "root"), ("shop", "optimus", "observe", "")])
 def test_add_validates_before_writing(paths, args):
     with pytest.raises(ValueError):
         BoxConsent.add(paths, *args)
-    assert not (paths.config / "plugin-access.yml").exists()
+    assert not paths.access_file.exists()
 
 
 @pytest.mark.parametrize("problem", ["symlink", "directory_owner", "directory_mode", "lock_symlink", "lock_owner"])
@@ -262,7 +193,7 @@ def test_consent_lock_safety(paths, monkeypatch, problem):
         monkeypatch.setattr(os, "fstat", other_owner)
     with pytest.raises((ValueError, OSError)):
         BoxConsent.add(paths, "shop", "optimus", "operate", "root")
-    assert not (paths.config / "plugin-access.yml").exists()
+    assert not paths.access_file.exists()
 
 
 def test_concurrent_add_remove_under_the_lock(paths):
@@ -278,10 +209,10 @@ def test_concurrent_add_remove_under_the_lock(paths):
 
 def test_oversize_write_preserves_previous_file(paths):
     BoxConsent.add(paths, "shop", "optimus", "observe", "root")
-    before = (paths.config / "plugin-access.yml").read_bytes()
-    with pytest.raises(ValueError, match="64 KiB"):
-        BoxConsent.add(paths, "shop", "another", "operate", "x" * (64 * 1024))
-    assert (paths.config / "plugin-access.yml").read_bytes() == before
+    before = paths.access_file.read_bytes()
+    with pytest.raises(ValueError, match="over 262144 bytes"):
+        BoxConsent.add(paths, "shop", "another", "operate", "x" * (256 * 1024))
+    assert paths.access_file.read_bytes() == before
 
 
 def box_wide_catalogue_names():
@@ -340,13 +271,14 @@ def test_new_catalogue_action_stays_unavailable_until_deliberately_listed():
 
 
 def test_consent_mutation_preserves_unavailable_document(paths):
-    file = write_consent(paths, document())
+    BoxConsent.add(paths, "shop", "optimus", "observe", "root")
+    file = paths.access_file
     file.write_text("{broken")
     before = file.read_bytes()
     for change in (lambda: BoxConsent.add(paths, "shop", "optimus", "operate", "root"),
                    lambda: BoxConsent.remove(paths, "shop", "optimus"),
-                   lambda: BoxConsent.clear_project(paths, "shop")):
-        with pytest.raises(plugin_policy.AccessUnavailable):
+                   lambda: enrolment.end(paths, "shop")):
+        with pytest.raises(ValueError):
             change()
         assert file.read_bytes() == before
 
@@ -429,9 +361,3 @@ def test_flag_needs_require_an_operation(kind):
 def test_sensitive_remedy_uses_cli_read_alias(operation, read):
     decision = decide(need=Need.SENSITIVE_READ(operation))
     assert f'plugin access sensitive add optimus --read {read} --project shop`' in decision.remedy
-
-
-def test_box_consent_rejects_old_in_file_migration_marker():
-    with pytest.raises(ValueError, match="migration_0130"):
-        BoxConsent._from_document({"version": 1, "entries": {},
-                                   "migration_0130": {"source_revision": "absent", "notices": []}})

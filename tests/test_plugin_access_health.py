@@ -25,10 +25,10 @@ def test_absent_access_file_with_plugin_installed_health_gives_command(paths):
     check = health(paths)
     assert check.status == "error"
     assert "plugins have no access" in check.detail.lower()
-    assert "`ui enable AUTH_HOST` over SSH" in check.detail and "sudo" not in check.detail
+    assert "sudo boxmunge-server upgrade --apply" in check.detail
 
 
-@pytest.mark.parametrize("name", ["plugin-access.yml", "plugin-policy.yml"])
+@pytest.mark.parametrize("name", ["access.yml", "plugin-policy.yml"])
 def test_corrupt_access_or_policy_file_health_says_so(paths, name):
     BoxConsent.create_empty(paths)
     (paths.config / name).write_text("version: broken\n")
@@ -71,11 +71,37 @@ def test_dangling_plugin_and_project_consent_warns(paths):
         assert name in check.detail.lower()
 
 
-def test_corrupt_root_flags_are_error(paths):
+def test_an_unusable_access_file_is_reported_once(paths):
     BoxConsent.create_empty(paths)
-    (paths.config / 'plugin-root-flags.yml').write_text('version: broken\n')
+    paths.access_file.write_text('version: broken\n')
+    assert health(paths).detail.count('config/access.yml cannot be used') + \
+        health(paths).detail.count('no access') == 1
+
+
+def test_damaged_tombstones_are_an_error_that_names_the_repair(paths):
+    BoxConsent.add(paths, 'shop', 'dashboard', 'observe', 'root')
+    BoxConsent.remove(paths, 'shop', 'dashboard')
+    paths.access_tombstones.write_text('{')
     check = health(paths)
-    assert check.status == 'error' and 'plugin-root-flags.yml' in check.detail
+    assert check.status == 'error' and 'access verify --repair' in check.detail
+
+
+def test_rows_that_are_set_aside_are_shown(paths):
+    import yaml
+    BoxConsent.add(paths, 'shop', 'dashboard', 'observe', 'root')
+    doc = yaml.safe_load(paths.access_file.read_text())
+    doc['grants'][0]['colour'] = 'red'          # a field of some later release
+    paths.access_file.write_text(yaml.safe_dump(doc))
+    check = health(paths)
+    assert check.status == 'warn' and 'access.yml: ' in check.detail
+
+
+def test_a_version_1_file_left_beside_the_access_file_is_named(paths):
+    BoxConsent.create_empty(paths)
+    (paths.config / 'plugin-access.yml').write_text('version: 1\nentries: {}\n')
+    check = health(paths)
+    assert check.status == 'warn' and 'plugin-access.yml came from an earlier release' in check.detail
+    assert 'sudo boxmunge-server upgrade --apply' in check.detail
 
 
 def test_health_lists_sensitive_and_security_names_and_dangling_references(paths):

@@ -158,10 +158,12 @@ a fix instead. Operator-only: run it as root, as boxmunge-server.""",
     "staging-teardown-all": """\
 Usage: boxmunge staging-teardown-all --reason platform-rollback
 
-Tear down every project's staged release and alert to re-stage it. Run by
-the upgrade shim before a platform rollback swaps back (an older release
-does not know the staged slot); a failure is alerted with that project's
-manual commands and never blocks the rollback. Operator-only: run as root.""",
+Prepare the box for the release a platform rollback goes back to. Run by
+the upgrade shim before it swaps back. It writes the plugin access and the
+owner's keys in the form a release before 0.14.1 reads, then tears down
+every project's staged release and alerts to re-stage it (an older release
+does not know the staged slot). A failure is alerted, for a project with its
+manual commands, and never blocks the rollback. Operator-only: run as root.""",
     "rollback": """\
 Usage: boxmunge rollback <project> [--yes] [--leave-realm] [--allow-security-regression --reason TEXT]
 

@@ -318,8 +318,8 @@ def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:
     print(f"  Current: {current_version}")
     print(f"  New:     {new_version}\n")
     try:
-        from boxmunge.plugin_grant_migration import upgrade_access
-        upgrade_access(paths, new_version)
+        from boxmunge.access.migration import upgrade_access
+        upgrade_access(paths)
         migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 6)
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
@@ -351,8 +351,8 @@ def _run_full(
         return 1
 
     try:
-        from boxmunge.plugin_grant_migration import upgrade_access
-        upgrade_access(paths, new_version)
+        from boxmunge.access.migration import upgrade_access
+        upgrade_access(paths)
         migrated, regen, excluded = _migrate_regenerate_reload(paths, 2, 5)
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)

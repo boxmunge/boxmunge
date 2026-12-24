@@ -314,17 +314,19 @@ def smoke_ok(
     compose_files: list[str],
 ) -> bool:
     """The gate probe for gated routes, then per-service smoke tests inside the
-    containers. False on failure; a failed gate probe is never downgraded."""
+    containers, once the app has had time to come up (smoke_ready). False on
+    failure; a failed gate probe is never downgraded. The gate probe asks the
+    box's Caddy and identity service, not the app, so it needs no wait."""
     if not identity_deploy.gate_probe_ok(paths, project_name, manifest):
         return False
     has_smoke = any(svc.get("smoke") for svc in manifest.get("services", {}).values())
     if not has_smoke:
         return True
     print("  Running smoke tests in containers...")
-    from boxmunge.commands.check import run_smoke_in_container, should_downgrade_smoke_failure
+    from boxmunge.commands.check import should_downgrade_smoke_failure, smoke_after_start
     from boxmunge.run_as import default_user_hint
-    smoke_result = run_smoke_in_container(
-        project_dir, manifest, compose_files,
+    smoke_result = smoke_after_start(
+        project_dir, manifest, compose_files, project_name,
         hint=lambda svc: default_user_hint(paths, project_name, svc))
     if smoke_result.status == "ok":
         print("  Smoke tests passed.")

@@ -97,15 +97,18 @@ def test_an_error_from_before_the_reload_is_not_shown_as_current(paths, monkeypa
     assert _retry(paths).hosts[0]["last_error"] is None
 
 
-def test_a_retry_within_the_cooldown_is_refused(paths, monkeypatch, reloads, capsys) -> None:
+@pytest.mark.parametrize("last, whose", [("shop", "shop"), ("blog", "another project")])
+def test_a_retry_within_the_cooldown_is_refused(paths, monkeypatch, reloads, capsys,
+                                                last, whose) -> None:
     live(paths, "shop", ["example.com"])
     probes(monkeypatch, {"example.com"})
     write_state(paths.certs_retry_state,
                 {"at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
-                 "project": "blog", "hosts": ["blog.example.org"]})
+                 "project": last, "hosts": ["www.example.org"]})
     assert _retry(paths).rc == 1 and reloads == []
     err = capsys.readouterr().err
-    assert "retried on this box (for blog) less than 15 minutes ago" in err
+    assert f"retried on this box (for {whose}) less than 15 minutes ago" in err
+    assert "blog" not in err
     assert "in 10 minute(s)" in err and "5 failed validations per name per hour" in err
 
 

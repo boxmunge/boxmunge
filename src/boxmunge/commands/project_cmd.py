@@ -24,13 +24,15 @@ def cmd_project_add(args: list[str]) -> None:
     name = parsed.positional[0]
     paths = BoxPaths()
     try:
-        add_project(name, paths)
+        enrolled = add_project(name, paths)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(2)
     log_operation("project-add", "Project registered", paths, project=name)
     print(f"Project '{name}' registered.")
     print_project_name_reuse_notices(paths, name)
+    if not enrolled:
+        sys.exit(1)
 
 
 def _git_suffix(name: str, paths: BoxPaths) -> str:

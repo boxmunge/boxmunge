@@ -17,13 +17,13 @@ installed, system = installed_fixture, system_fixture
 
 
 @pytest.mark.parametrize('name', ['status.get', 'appearance.get', 'app.catalog', 'sessions.end'])
-def test_corrupt_flags_deny_every_plugin_route(installed, paths, name):
+def test_corrupt_access_file_denies_every_plugin_route(installed, paths, name):
     app, _, _ = installed
-    (paths.config / 'plugin-root-flags.yml').write_text('version: broken\n')
+    paths.access_file.write_text('version: broken\n')
     params = {'project': 'shop'} if name == 'app.catalog' else {'id': 'a' * 64} if name == 'sessions.end' else {}
     status, result = request(app, name, params)
     assert status == 403, result
-    assert 'plugin-root-flags.yml' in result['error']['message']
+    assert 'config/access.yml' in result['error']['message']
 
 
 @pytest.mark.parametrize('name', ['project.logs', 'security.project'])

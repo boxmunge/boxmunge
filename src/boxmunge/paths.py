@@ -125,6 +125,14 @@ class BoxPaths:
         # Mounted read-only into the system container at /config/rclone.
         self.rclone_config_dir = self.config / "rclone"
         self.rclone_config = self.rclone_config_dir / "rclone.conf"
+        # The access file, and root's directory for its revocations. The
+        # directory is outside config/ and state/, so that no stash, backup or
+        # restore can bring an older one back (access.store).
+        self.access_file = self.config / "access.yml"
+        self.access_state = (Path("/var/lib/boxmunge/access") if root == DEFAULT_ROOT
+                             else root / "access-state")
+        self.access_tombstones = self.access_state / "access-tombstones.jsonl"
+        self.access_marker = self.access_state / "migrated"
         self.version_file = self.config / "version"
         self.system = root / "system"
         self.system_compose = self.system / "compose.yml"
@@ -304,6 +312,8 @@ class BoxPaths:
         # approved and seen digests, the operator's decisions, the locks
         # their writers hold, and the trust notices not yet sent.
         self.supply_chain_dir = self.state / "supply-chain"
+        # The base images boxmunge itself pulled for builds (base_pulls).
+        self.base_pulls = self.state / "base-pulls"
         self.supply_chain_govern_dir = self.supply_chain_dir / "locks"
 
     def job_lock(self, job_id: str) -> Path:

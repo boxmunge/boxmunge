@@ -230,7 +230,7 @@ boxmunge supports two project sources, declared in `manifest.yml` via the `sourc
 9. Generate configs -- write Caddy site config and compose overlay (networking, env_files, resource limits)
 10. Start containers -- prepare storage (the data helper creates or chowns fresh volumes and bind sources a numeric non-root or remapped service needs), re-validate the installed files, check every bind source without following symlinks and record its kind (creating missing ones as directories), then `docker compose up -d` with overlay. Every later start (upgrade, container update, `recover`, `resume`, `restore`) repeats the check against that record first, and runs only the local images the deploy built and pulled: no start pulls or builds (`--pull never --no-build`); a missing image refuses the start; see TRUST_MODEL.md, "Container Escape and Root Restarts"
 11. Reload Caddy -- a graceful reload (the containers were recreated in step 10, so the project restarts). A config Caddy rejects fails the deploy (see "Config Generation"); a reload that fails for another reason, such as Caddy not running, is only a warning
-12. Smoke test -- run each service's smoke script inside its containers. A failure fails the deploy, except on a project's first deploy, where it is only a warning
+12. Smoke test -- first wait (90 s at most) for the containers that declare a healthcheck, then run each service's smoke script inside its containers; while it fails and some service has no healthcheck it is retried for about 60 s (PROJECT_CONVENTIONS.md, "When the smoke test runs after a start"). A failure fails the deploy, except on a project's first deploy, where it is only a warning
 13. Record state -- write deploy state JSON atomically
 14. Log the deployment -- append to boxmunge operational log
 
@@ -439,7 +439,8 @@ See `agent-help writable` and `PROJECT_CONVENTIONS.md` for the schema reference.
   project's links into `repo/`), so a rollback's `stash restore` cannot abort on them: it writes a verified copy
   beside the original and renames it over it, and on any failure leaves the original and alerts. Before a
   rollback swaps back, the release being rolled back from tears down every staged release
-  (`staging-teardown-all`), since an older release does not know `.releases/staged/`.
+  (`staging-teardown-all`), since an older release does not know `.releases/staged/`. The same command first
+  writes the access files a release before 0.14.1 reads (`access/downgrade.py`).
 
 ## CVE Policy Module
 

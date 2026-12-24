@@ -39,7 +39,7 @@ def box(tmp_path, monkeypatch, caddy, alerts):  # noqa: F811
                          ("_restart", Restart()), ("_finish", 0), ("_adopt_snapshots", None),
                          ("_apply_log_bounds", None), ("_update_dashboard", None)):
         monkeypatch.setattr(upgrade_cmd, name, lambda *a, result=result: result)
-    monkeypatch.setattr("boxmunge.plugin_grant_migration.upgrade_access", lambda *a: None)
+    monkeypatch.setattr("boxmunge.access.migration.upgrade_access", lambda *a: None)
     monkeypatch.setattr("boxmunge.plugin_store.heal_installed", lambda *a, **kw: None)
     monkeypatch.setattr(platform_services, "restart", restart_services)
     monkeypatch.setattr(platform_services, "_systemctl", lambda *a: SimpleNamespace(returncode=0, stdout=""))

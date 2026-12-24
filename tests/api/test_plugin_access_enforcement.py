@@ -33,8 +33,7 @@ def installed(paths, monkeypatch):
         'grant': {}, 'release': {'role': 'ui'}}}}
     (paths.config / 'plugins.yml').write_text(yaml.safe_dump(registration))
     (paths.config / 'plugins.yml').chmod(0o644)
-    (paths.config / 'plugin-access.yml').write_text('version: 1\nentries: {}\n')
-    (paths.config / 'plugin-access.yml').chmod(0o644)
+    BoxConsent.create_empty(paths)
     registry = build_registry()
     calls = []
     responses = {'status.get': {'projects': []}, 'health.get': {'healthy': True, 'exit_code': 0, 'checks': []},
@@ -100,10 +99,10 @@ def test_consent_does_not_enable_unlisted_or_box_actions(installed, paths, name,
                                         ('appearance.get', {})])
 def test_corrupt_access_file_denies_every_plugin_request(installed, paths, name, params):
     app, calls, _ = installed
-    (paths.config / 'plugin-access.yml').write_text('{broken')
+    paths.access_file.write_text('{broken')
     status, result = request(app, name, params)
     assert status == 403, result
-    assert 'plugin-access.yml' in result['error']['message']
+    assert 'config/access.yml' in result['error']['message']
     assert not calls
 
 

@@ -2,7 +2,16 @@
 """boxmunge-server staging-teardown-all --reason platform-rollback
 
 Run by the upgrade shim with the release being rolled back from, before it
-swaps back (D14): an older release does not know the slot. Every project's
+swaps back. Every rollback passes here, whichever release's shim runs it, so
+0.14.0's shim fixes the name and the arguments. A rollback resumed after the
+swap needs nothing more: this ran before that swap, and running it twice
+changes nothing.
+
+First it prepares the access files (access/downgrade.py), so that nothing slow
+below can keep an older release from finding its own form of them, and then the
+finished job records. Neither can stop the rollback.
+
+Then the staged releases (D14): an older release does not know the slot. Every project's
 staged release is torn down with the unstage core and the operator is told
 to re-stage it. A slot an open promote needs is kept (unstage's own
 guard). That, a failure, or a project whose lock is held is alerted with
@@ -56,7 +65,41 @@ def _addressable(name: str, reason: str, paths: BoxPaths) -> bool:
     return True
 
 
+def _prepare_older_release(paths: BoxPaths, reason: str) -> None:
+    """What a release before 0.14.1 needs. Each failure is said and passed over."""
+    from boxmunge.access import downgrade
+    from boxmunge.api.job_downgrade import strip_identity_fields
+
+    def failed(title: str, body: str) -> None:
+        print(f"ERROR: {body}", file=sys.stderr)
+        log_error(reason, body, paths)
+        notify(paths, title, body, component=reason, priority=1)
+
+    try:
+        if not downgrade.rollback_reads_version1(paths):
+            return
+        for text in downgrade.write_version1(paths):
+            print(text)
+            log_operation(reason, text, paths)
+            if text.startswith("WARNING: "):
+                notify(paths, "boxmunge rollback: project keys removed", text.removeprefix("WARNING: "),
+                       component=reason, priority=1)
+    except Exception as e:
+        failed("boxmunge rollback: plugin access not carried back",
+               f"The platform rollback did not write the plugin access and the owner's keys for the older release: "
+               f"{str(e).rstrip('.')}. Unless config/plugin-access.yml is there, that release gives plugins no "
+               "access. Check ~deploy/.ssh/authorized_keys for a key you revoked. Then grant plugin access "
+               "again with: sudo boxmunge-server plugin access add PLUGIN --project PROJECT --level LEVEL")
+    try:
+        strip_identity_fields(paths)
+    except Exception as e:
+        failed("boxmunge rollback: job records not rewritten",
+               f"The platform rollback did not rewrite the finished job records, so the older release may not list "
+               f"every job: {e}")
+
+
 def run_staging_teardown_all(paths: BoxPaths, reason: str) -> int:
+    _prepare_older_release(paths, reason)
     for project_dir in project_dirs(paths):
         name = project_dir.name
         if (not _addressable(name, reason, paths)

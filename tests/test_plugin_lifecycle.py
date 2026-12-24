@@ -541,15 +541,15 @@ def test_install_creates_empty_consent_file(manager, paths):
     from boxmunge.plugin_access import BoxConsent
     install(manager)
     assert BoxConsent.load(paths).entries == {}
-    assert (paths.config / "plugin-access.yml").stat().st_mode & 0o777 == 0o644
+    assert paths.access_file.stat().st_mode & 0o777 == 0o644
 
 
 def test_install_preserves_existing_consent(manager, paths):
     from boxmunge.plugin_access import BoxConsent
     BoxConsent.add(paths, "shop", "dashboard", "operate", "root consent")
-    before = (paths.config / "plugin-access.yml").read_bytes()
+    before = paths.access_file.read_bytes()
     install(manager)
-    assert (paths.config / "plugin-access.yml").read_bytes() == before
+    assert paths.access_file.read_bytes() == before
 
 
 def test_install_reports_existing_consent_for_name(manager, paths, capsys):
@@ -591,7 +591,8 @@ def test_plugin_remove_lists_projects_naming_it(manager, paths, capsys):
 def test_plugin_remove_with_missing_consent_still_removes_registration(manager, paths):
     from boxmunge.plugin_access import BoxConsent
     install(manager)
-    (paths.config / "plugin-access.yml").unlink()
+    paths.access_file.unlink()
+    paths.access_marker.unlink()
     manager.remove("dashboard")
     assert manager.store.entries() == {}
     assert BoxConsent.load(paths).entries == {}

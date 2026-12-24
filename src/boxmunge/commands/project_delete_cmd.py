@@ -16,7 +16,7 @@ import pwd
 import sys
 from pathlib import Path
 
-from boxmunge.plugin_consent_snapshot import clear_project as clear_project_consent
+from boxmunge.plugin_consent_snapshot import remove as end_project_access
 from boxmunge import consent_snapshot_client
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.fs_tree import rmdir_nofollow, rmtree_nofollow
@@ -319,7 +319,10 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
 
     if is_registered(project_name, paths):
         registry_remove(project_name, paths)
-    _clear_consent(paths, project_name)
+    if not _end_access(paths, project_name):
+        log_error("project-delete", "The project is deleted, but access to it has not ended",
+                  paths, project=project_name)
+        rc = 1
 
     log_operation("project-delete", "Project deleted", paths, project=project_name)
     print(f"Project '{project_name}' deleted.")
@@ -378,12 +381,14 @@ def cmd_project_delete(args: list[str]) -> None:
     ))
 
 
-def _clear_consent(paths, project):
+def _end_access(paths, project) -> bool:
+    if os.geteuid() != 0:
+        return consent_snapshot_client.end(paths, project)
     try:
-        if os.geteuid() == 0:
-            clear_project_consent(paths, project)
-        else:
-            consent_snapshot_client.update(paths, "remove", project)
+        end_project_access(paths, project)
+        return True
     except (OSError, ValueError) as exc:
-        print(f"{exc}; project removed but plugin consent not cleared; run "
+        print(f"ERROR: {exc}\n  Access to '{project}' has not ended: its plugin grants and project keys are "
+              f"still in force; run "
               f"`sudo {paths.bin / 'boxmunge-consent-snapshot'} remove {project}`", file=sys.stderr)
+        return False

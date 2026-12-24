@@ -9,7 +9,10 @@
    the served tiers again for that tier (forbidden, naming the parameter
    and the SSH command). Check the target project grant and scope before
    project-name validation or any action param_check or state_check
-   (invalid_params with its message).
+   (invalid_params with its message). A session with an identity is checked
+   against the live access file at the same point (project_scope), and again
+   just before the handler, under its locks. A project agent's presets
+   replace the grant check of step 2, not the x-tier one.
 4. Installed plugins resolve policy and project consent before action state.
    Permitted operations still need a live session or verified passkey approval
    according to the action risk; smoke execution uses the session ceremony.
@@ -47,11 +50,12 @@ import threading
 
 from boxmunge.api.security_ceremony import INLINE_CEREMONIES, evidence_params
 from boxmunge.api.admission import write as write_admission
-from boxmunge.api import plugin_scope
+from boxmunge.access.presets import CLASSES
+from boxmunge.api import plugin_scope, project_scope
 from boxmunge.api.authorization import Authorized, seal
 from boxmunge.api.audit import AuditError, AuditLog, audit_record, redact
 from boxmunge.api.actions._common import existing_project
-from boxmunge.api.plans import resolution_lock
+from boxmunge.api.plans import require_plan, resolution_lock
 from boxmunge.api.context import ActionContext, HostProbe
 from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.job_gate import UPGRADE_REFUSAL, upgrade_holds_gate
@@ -80,7 +84,8 @@ QUIET_SUCCESS_READS = frozenset({"walls.list"})
 class Invoker:
     def __init__(self, registry: Registry, paths: BoxPaths, host: HostProbe,
                  audit: AuditLog, *, served_tiers: frozenset[Tier] = ALL_TIERS,
-                 jobs: bool = False, authorization=None, app_relay=None) -> None:
+                 jobs: bool = False, authorization=None, app_relay=None,
+                 access: project_scope.AccessSource | None = None) -> None:
         self._registry = registry
         self._paths = paths
         self._host = host
@@ -91,6 +96,7 @@ class Invoker:
         self._jobs = jobs
         self._authorization = authorization
         self._app_relay = app_relay
+        self._access = access
         from boxmunge.api.refusal_budget import RefusalBudget
         self._refusals = RefusalBudget(audit.append)
         self._read_guard, self._read_slots = threading.Lock(), {}
@@ -124,7 +130,8 @@ class Invoker:
                command: str | None = None, session_proof: str | None = None) -> ActionResult:
         """*command* is the boxmunge-server command line the caller ran, when
         it was not `job run`: a supervisor_only refusal names that form."""
-        action = self._admit(name, params, principal, approval, command)
+        action, access = self._admit(name, params, principal, approval, command)
+        project = access.project_ref(params)
         authorized = None
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
             if name in INLINE_CEREMONIES:
@@ -158,28 +165,29 @@ class Invoker:
         if name in INLINE_CEREMONIES and authorized is not None:
             safe_params = {**safe_params, **evidence_params(authorized)}
         if action.job and not action.supervisor_only:
-            return self._publish(action, params, safe_params, principal)
+            return self._publish(action, params, safe_params, principal, project=project)
         audited = action.tier is not Tier.OBSERVE or (name in INLINE_CEREMONIES and principal.kind is PrincipalKind.PLUGIN)
         # walls.list is inline only to consume a session proof; like other observe
         # reads it returns nothing sensitive, so success is not audited. Failures are.
         quiet = name in QUIET_SUCCESS_READS
         if audited and not quiet:
-            self._accepted(principal, name, safe_params)
+            self._accepted(principal, name, safe_params, project=project)
         try:
             data = self._run(action, params, principal, authorized=authorized)
         except ActionError as e:
             if audited:
-                self._outcome(principal, name, safe_params, "failed", e.code.value, e.message)
+                self._outcome(principal, name, safe_params, "failed", e.code.value, e.message,
+                              project=project)
             raise
         except BaseException as e:
             if audited:
                 # Type only: the text can carry handler data (log lines, paths). The
                 # server logs the full traceback to the operational log.
                 self._outcome(principal, name, safe_params, "failed", ErrorCode.FAILED.value,
-                              f"internal error: {type(e).__name__}")
+                              f"internal error: {type(e).__name__}", project=project)
             raise
         if audited and not quiet:
-            self._outcome(principal, name, safe_params, "succeeded")
+            self._outcome(principal, name, safe_params, "succeeded", project=project)
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
             # Re-read the grant after the handler too. A revocation cannot leak a
             # response assembled under a grant that has since been narrowed.
@@ -207,15 +215,17 @@ class Invoker:
         return ActionResult(action=action.name, data=record, job=True)
 
     def _admit(self, name: str, params: Any, principal: Principal,
-               approval: dict[str, Any] | None, command: str | None = None) -> Action:
+               approval: dict[str, Any] | None, command: str | None = None) -> tuple[Action, project_scope.Access]:
         """Steps 1-4 and the job check: everything that refuses before running."""
         try:
             action = self._registry.get(name)
-            if action.kinds is not None and principal.kind not in action.kinds:
+            project_agent = principal.kind is PrincipalKind.PROJECT_AGENT
+            if not project_agent and action.kinds is not None and principal.kind not in action.kinds:
                 raise ActionError(ErrorCode.FORBIDDEN, "This action is available only through an installed plugin. Use its dashboard.")
-            why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or (
-                supervisor_refusal(principal, name, params, command)
-                if action.supervisor_only else None)
+            why = project_scope.preset_refusal(principal, action) if project_agent else (
+                refusal(principal, action.tier, agent_allowed=action.agent_allowed) or (
+                    supervisor_refusal(principal, name, params, command)
+                    if action.supervisor_only else None))
             if why is not None:
                 raise ActionError(ErrorCode.FORBIDDEN, why)
             if action.tier not in self._served:
@@ -231,6 +241,7 @@ class Invoker:
             why = param_tier_refusal(action, params, principal, self._served)
             if why is not None:
                 raise ActionError(ErrorCode.FORBIDDEN, why)
+            access = project_scope.authorize(self._access, principal, action, params, self._paths)
             if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
                 grant = self._authorization.grants.authorize(principal, params)
                 from boxmunge.api.plugin_permissions import enforce
@@ -262,7 +273,7 @@ class Invoker:
         except ActionError as e:
             self._refusal(principal, name, e)
             raise
-        return action
+        return action, access
 
     def _check_job(self, action: Action, params: dict[str, Any]) -> None:
         if not self._jobs:
@@ -274,11 +285,12 @@ class Invoker:
             raise ActionError(ErrorCode.UNAVAILABLE, UPGRADE_REFUSAL)
 
     def _accepted(self, principal: Principal, name: str, params: dict[str, Any],
-                  job: str | None = None) -> None:
+                  job: str | None = None, project: dict[str, str] | None = None) -> None:
         """The accepted record; unavailable (and nothing runs) if it cannot be written."""
         try:
             self._audit.append(audit_record(principal.id, name, "accepted",
-                                            params=params, job=job))
+                                            params=params, job=job, project=project,
+                                            **principal.session))
         except AuditError as e:
             log_error("audit", f"refused {name} for {principal.id}: {e}", self._paths)
             raise ActionError(
@@ -287,23 +299,27 @@ class Invoker:
             ) from e
 
     def _publish(self, action: Action, params: dict[str, Any], safe_params: dict[str, Any],
-                 principal: Principal, authorized: Authorized | None = None) -> ActionResult:
+                 principal: Principal, authorized: Authorized | None = None, *,
+                 project: dict[str, str] | None = None) -> ActionResult:
         """Queue a job action durably and return its record."""
         name = action.name
         job_id = authorized.job_id if authorized and authorized.job_id else generate_ulid()
         if authorized:
             safe_params = {**safe_params, "_ui_session": authorized.evidence["session"],
                            "_passkey": authorized.evidence["credential"]}
-        self._accepted(principal, name, safe_params, job=job_id)
+        self._accepted(principal, name, safe_params, job=job_id, project=project)
         now = datetime.now(timezone.utc)
         queued = self._paths.jobs_queue / f"{job_id}.json"
         step = "building the job record"
         try:
             record = new_record(job_id, name, params, principal.id, params.get("project"), now)
+            record |= principal.session
             step = f"pruning old jobs in {self._paths.jobs_dir}"
             prune(self._paths, now)
             if principal.kind is not PrincipalKind.OPERATOR:
                 step = "resolving and durably writing admission evidence"
+                if principal.kind is PrincipalKind.PROJECT_AGENT and name in CLASSES["release"].actions:
+                    require_plan(name, resolver=action.resolve, project_key=True)
                 if authorized:
                     plan = seal(record, authorized, self._authorization.key)
                 elif "project" in action.locks:
@@ -323,33 +339,33 @@ class Invoker:
                                 f"The project lock is held while resolving {name}: {exc}. "
                                 "Nothing was queued; retry the identical call shortly.")
             self._outcome(principal, name, safe_params, "failed", error.code.value,
-                          error.message, job=job_id)
+                          error.message, job=job_id, project=project)
             raise error from exc
         except ActionError as exc:
             self._outcome(principal, name, safe_params, "failed", exc.code.value,
-                          exc.message, job=job_id)
+                          exc.message, job=job_id, project=project)
             raise
         except OSError as e:
             error = ActionError(ErrorCode.UNAVAILABLE,
                                 f"Job {job_id} for {name} was not queued, so it will not run: "
                                 f"{step} failed: {e}. Fix the cause, then make the call again.")
             self._outcome(principal, name, safe_params, "failed", error.code.value,
-                          error.message, job=job_id)
+                          error.message, job=job_id, project=project)
             raise error from e
         except StateError as e:
             self._outcome(principal, name, safe_params, "failed", ErrorCode.FAILED.value,
-                          str(e), job=job_id)
+                          str(e), job=job_id, project=project)
             raise ActionError(ErrorCode.FAILED, str(e)) from e
         except BaseException as e:
             self._outcome(principal, name, safe_params, "failed", ErrorCode.FAILED.value,
-                          f"internal error while {step}: {type(e).__name__}: {e}", job=job_id)
+                          f"internal error while {step}: {type(e).__name__}: {e}", job=job_id, project=project)
             raise
         if not published:
             message = (f"Job ID {job_id} for {name} is already taken ({queued} or "
                        f"{self._paths.jobs_dir / f'{job_id}.json'} exists). This is a "
                        f"boxmunge bug; please report it.")
             self._outcome(principal, name, safe_params, "failed", ErrorCode.FAILED.value,
-                          message, job=job_id)
+                          message, job=job_id, project=project)
             raise ActionError(ErrorCode.FAILED, message)
         return ActionResult(action=name, data=record, job=True)
 
@@ -374,7 +390,8 @@ class Invoker:
                     raise ActionError(ErrorCode.BUSY, str(e),
                                       {"lock": "project", "project": project}) from e
             try:
-                data = action.handler(params, ctx)
+                access = project_scope.authorize(self._access, principal, action, params, self._paths)
+                data = project_scope.read(access, action, params, ctx)
             except PROJECT_INPUT_ERRORS as e:
                 raise ActionError(ErrorCode.FAILED, str(e)) from e
             except CoreFailed as e:   # a job core run inline (supervisor_only)
@@ -401,7 +418,7 @@ class Invoker:
 
     def _refusal(self, principal: Principal, name: str, error: ActionError) -> None:
         record = audit_record(principal.id, _audited_name(name), "refused",
-                              code=error.code.value, message=error.message)
+                              code=error.code.value, message=error.message, **principal.session)
         try:
             self._refusals.record(principal.id, record)
         except AuditError as e:
@@ -410,9 +427,10 @@ class Invoker:
 
     def _outcome(self, principal: Principal, name: str, params: dict[str, Any],
                  outcome: str, code: str | None = None, message: str | None = None,
-                 job: str | None = None) -> None:
+                 job: str | None = None, project: dict[str, str] | None = None) -> None:
         record = audit_record(principal.id, name, outcome, params=params,
-                              code=code, message=message, job=job)
+                              code=code, message=message, job=job, project=project,
+                              **principal.session)
         try:
             self._audit.append(record)
         except AuditError as e:

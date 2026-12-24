@@ -715,6 +715,40 @@ that was started and exits `2` is critical whatever it prints. A script that its
 script's last command is missing from the image) is a warning that names that status as the
 script's own.
 
+### When the smoke test runs after a start
+
+A start (`prod-deploy`, `promote`, `rollback`, `stage`, `resume`, `recover`, a quarantine lift,
+userns bring-up) returns as soon as Docker has started the containers, so boxmunge waits for the
+app before it judges the smoke test:
+
+1. A container that declares a `healthcheck` in `compose.yml` is waited for until it is healthy,
+   for about 90 seconds at most. A container without one is not waited for, and a one-shot service
+   that ran to completion (exited 0, restart policy `no` or `on-failure`) counts as ready. The
+   output says `Waiting for web to start...` and then `Ready after 12 s` only when it had to wait.
+2. The smoke test then runs. If it fails and some service has no healthcheck, boxmunge runs it
+   again every 3 seconds for about 60 seconds after the wait ended (the last attempt may finish
+   one smoke run, up to 60 seconds, after that), and reports the failure once, if it is still
+   failing then. If every service has a healthcheck and all are healthy,
+   the first result is final.
+3. A container that has exited for good (restart policy `no`) or reports unhealthy ends the
+   waiting and the retrying at once. The smoke test then runs once and its result decides: a
+   project whose healthcheck is never satisfied but whose smoke test passes still deploys, with a
+   warning that names the service. A failure names it too.
+   A container that Docker is bringing back (restarting, or exited with a restart policy that
+   starts it again) counts as still starting, because many apps exit a few times while their
+   database comes up. A service seen restarting for 30 seconds is reported as "keeps restarting",
+   as above; the 30 seconds begin again once it has run without restarting for 10 seconds.
+4. A smoke test that could not be run at all (see below) is not retried, unless a service is
+   restarting or starting, since the script cannot start in a container that is between restarts.
+   A restarting service allows the retries even when every service has a healthcheck.
+
+A smoke script may therefore run many times during one deploy, so it must be safe to repeat: it
+sends no mail and leaves no data behind.
+
+Declare a `healthcheck` with `start_period` and `start_interval`, so that a fast start is noticed
+within seconds (`templates/project/compose.yml.template` has an example). The periodic check,
+`check` and the MCP check never wait: each runs the smoke test once.
+
 In `prod-deploy` and `promote`, any failing smoke test fails the command (the new release
 stays running), except on a project's first deploy, where it is downgraded to a warning (secrets
 may not be in place yet). `stage` only warns.
