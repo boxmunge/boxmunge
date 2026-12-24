@@ -7,6 +7,7 @@ contract in-process, and the older protocol versions agents still speak.
 """
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -16,7 +17,7 @@ import pytest
 from boxmunge.version import get_build_version, parse_version_string
 from tests.integration.conftest import REQUIRE_INTEGRATION
 
-pytestmark = [pytest.mark.integration]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("owner_session")]
 
 
 def _mcp_available() -> bool:
@@ -37,13 +38,23 @@ if REQUIRE_INTEGRATION and not _mcp_available():
 
 skip_no_mcp = pytest.mark.skipif(not _mcp_available(), reason="mcp package not installed")
 
-SERVE = [sys.executable, "-m", "boxmunge.commands.mcp_serve_cmd"]
+# A server in its own process, opened with the owner's key: what the
+# owner_session fixture is to the servers in this one.
+OWNERS_KEY = """
+from boxmunge.access import caller
+from boxmunge.access.session import SessionIdentity
+caller.running_as_root = lambda: False
+caller.resolve_session = lambda paths, environ, now, *, via="ssh", client=None: SessionIdentity(
+    "pr_01jf0000000000000000000001", "owner", "cr_01jf0000000000000000000001", via, "laptop", client, (), {}, None)
+"""
+SERVE = [sys.executable, "-c",
+         OWNERS_KEY + "from boxmunge.commands.mcp_serve_cmd import cmd_mcp_serve\ncmd_mcp_serve([])\n"]
 
 
 def _stdio_client():
     from mcp import Client
     from mcp.client.stdio import StdioServerParameters
-    return Client(StdioServerParameters(command=SERVE[0], args=SERVE[1:]))
+    return Client(StdioServerParameters(command=SERVE[0], args=SERVE[1:], env=dict(os.environ)))
 
 
 @skip_no_mcp
@@ -222,7 +233,7 @@ def test_clients_of_older_protocol_versions_are_served(version: str) -> None:
     assert json.loads(called["result"]["content"][0]["text"])["success"] is True
 
 
-NOISY_SERVER = """
+NOISY_SERVER = OWNERS_KEY + """
 import asyncio, os, subprocess, sys
 from boxmunge import mcp_server
 
@@ -250,3 +261,22 @@ def test_nothing_a_tool_writes_or_reads_reaches_the_protocol() -> None:
     assert json.loads(called["result"]["content"][0]["text"])["success"] is True
     for line in (b"stray print", b"child-out", b"raw fd 1"):
         assert line in stderr
+
+
+@skip_no_mcp
+def test_a_connection_without_a_key_is_told_so_and_calls_nothing() -> None:
+    (init, listed, called), _ = _raw_session("2025-06-18", [
+        {"method": "tools/list", "params": {}},
+        {"method": "tools/call", "params": {"name": "agent_help", "arguments": {}}},
+    ], argv=[sys.executable, "-c", OWNERS_KEY + """
+from boxmunge.access.session import resolve_session
+caller.resolve_session = resolve_session
+import os
+os.environ.pop("SSH_USER_AUTH", None)
+from boxmunge.commands.mcp_serve_cmd import cmd_mcp_serve
+cmd_mcp_serve([])
+"""])
+    assert "does not say which key opened it" in listed["error"]["message"]
+    answer = json.loads(called["result"]["content"][0]["text"])
+    assert answer["success"] is False
+    assert "does not say which key opened it" in answer["messages"][0]

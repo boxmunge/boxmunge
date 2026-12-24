@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/integration/sshd_hardening_probe.sh — run as root in a throwaway Debian 13
 # container by test_sshd_hardening.py, with bootstrap/ at /bootstrap
-# and src/ at /src.
+# src/ at /src and tests/ at /work/tests.
 #
 # Builds a box the way init-host.sh does (deploy with the real restricted
 # shell as its login shell and in the docker group, supervisor with bash,
@@ -63,6 +63,26 @@ done
 # reads in the phases without the drop-in.
 mkdir -p /etc/boxmunge/ssh
 echo "restrict,pty $(cut -d' ' -f1,2 /root/.ssh/id_ed25519.pub) cr_owner" > /etc/boxmunge/ssh/deploy.keys
+
+# Whose those keys are: the owner's, and one that a project's agent holds for shop.
+ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/project
+access_file() {   # access_file [revoked]
+    PYTHONPATH=/src:/work python3 - "$@" <<'PY'
+import sys
+from boxmunge.access.ids import parse_public_key
+from boxmunge.paths import BoxPaths
+from tests.access_helpers import AGENT_KEY, OWNER_KEY, make_document, put_access
+document = make_document()
+for credential, file in ((OWNER_KEY, "id_ed25519"), (AGENT_KEY, "project")):
+    with open(f"/root/.ssh/{file}.pub") as line:
+        key = parse_public_key(*line.read().split()[:2])
+    document["credentials"][credential] |= {"fingerprint": key.fingerprint, "public_key": key.line}
+paths = BoxPaths()
+paths.config.mkdir(parents=True, exist_ok=True)
+put_access(paths, document, *([{"kind": "credential", "id": AGENT_KEY}] if sys.argv[1:] else []))
+PY
+}
+access_file || { echo "NO_ACCESS_FILE"; exit 1; }
 
 export SSH_PORT=922 DEPLOY_USER=deploy
 # shellcheck source=/dev/null  # mounted into the container
@@ -135,8 +155,8 @@ probe_deploy() {
     eval "$(ssh-agent -s)" >/dev/null; ssh-add -q /root/.ssh/id_ed25519
     sleep 3 | "${SSH[@]}" -A deploy@127.0.0.1 >/dev/null 2>&1 & pid=$!
     verdict=refused
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        sleep 0.2
+    for _ in $(seq 60); do   # a session without a key's name ends at once
+        sleep 0.03
         [[ -n "$(find /tmp -path '/tmp/ssh-*' -name 'agent.*' -user deploy 2>/dev/null)" ]] \
             && { verdict=allowed; break; }
     done
@@ -244,7 +264,6 @@ mv /opt/boxmunge/env-active /opt/boxmunge/env-b
 cp -a /opt/boxmunge/env-b /opt/boxmunge/env-a
 ln -s env-b /opt/boxmunge/env-active
 switch() { ln -sfn "$1" /opt/boxmunge/env-active; }
-ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/project
 project_file() {
     echo "restrict,pty$1 $(cut -d' ' -f1,2 /root/.ssh/project.pub) cr_project" > /opt/boxmunge/env-b/project.keys
 }
@@ -258,7 +277,7 @@ print("KEY", _session_key(os.environ).fingerprint)
 SERVER
 as_key() {   # as_key <channel> <private key> [ssh option...]
     local channel="$1" key="$2" out; shift 2
-    out="$(env -u SSH_AUTH_SOCK "${SSH[@]}" -o IdentitiesOnly=yes -i "${key}" "$@" deploy@127.0.0.1 status 2>&1)"
+    out="$(env -u SSH_AUTH_SOCK "${SSH[@]}" -o IdentitiesOnly=yes -i "${key}" "$@" deploy@127.0.0.1 check shop 2>&1)"
     if [[ "${out}" == "KEY $(ssh-keygen -lf "${key}.pub" | cut -d' ' -f2)" ]]; then
         report deploy "${channel}" allowed
     else
@@ -281,4 +300,8 @@ as_key owner-new-after-rollback "${OWNER}"
 as_key owner-shared-after-rollback "${OWNER}" -S /tmp/OWNER.sock
 switch env-b
 as_key project-new-after-return "${PROJECT}"
+# Revoked, but still in the file sshd reads.
+access_file revoked || { echo "NO_ACCESS_FILE"; exit 1; }
+as_key project-revoked "${PROJECT}"
+as_key owner-after-revocation "${OWNER}"
 exit 0
