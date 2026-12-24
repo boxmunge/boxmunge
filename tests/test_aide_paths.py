@@ -10,20 +10,23 @@ from boxmunge.aide_paths import INSTALLER_WRITES, NOT_REWRITTEN, installer_write
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = [REPO / "install.sh", *sorted((REPO / "bootstrap").glob("*.sh"))]
-PATH_RE = re.compile(r"(?<![\w./-])(/etc|/usr/local/bin)/[A-Za-z0-9_./*{}$-]*")
+PATH_RE = re.compile(r"(?<![\w./-])(/etc|/usr/local/bin|/var/lib/boxmunge)/[A-Za-z0-9_./*{}$-]*")
+# aide-dropin.sh's rules for the access record: regexes, which name no path of their own.
+AIDE_RULE = re.compile(r"/var/lib/boxmunge/\S*\$ [df] \w")
 
 
 def _named_paths() -> dict[str, str]:
-    """Every /etc and /usr/local/bin path a script names (comments skipped), with
-    ${VAR} as `*`, a trailing `/` or `}` or `.` dropped; mapped to the first script naming it."""
+    """Every /etc, /usr/local/bin and /var/lib/boxmunge path a script names (comments and
+    AIDE_RULE lines skipped), with ${VAR} as `*`, a trailing `/` or `}` or `.` dropped; mapped to
+    the first script naming it."""
     found: dict[str, str] = {}
     for script in SCRIPTS:
         for line in script.read_text().splitlines():
-            if line.lstrip().startswith("#"):
+            if line.lstrip().startswith("#") or AIDE_RULE.match(line):
                 continue
             for match in PATH_RE.finditer(line):
                 path = re.sub(r"\$\{[^}]*\}", "*", match.group(0)).rstrip("}/.")
-                if path and path not in ("/etc", "/usr/local/bin"):
+                if path and path not in ("/etc", "/usr/local/bin", "/var/lib/boxmunge"):
                     found.setdefault(path, script.name)
     return found
 
@@ -37,6 +40,16 @@ def test_every_path_the_scripts_name_is_allowed_or_deliberately_not() -> None:
     assert not uncovered, (
         "install.sh/bootstrap name paths that src/boxmunge/aide_paths.py neither allows "
         f"(INSTALLER_WRITES) nor excludes with a reason (NOT_REWRITTEN): {uncovered}")
+
+
+def test_every_path_boxmunge_keeps_outside_its_root_is_allowed() -> None:
+    """The scripts do not name what Python code writes there (the access record, the owner's keys)."""
+    from boxmunge.paths import DEFAULT_ROOT, BoxPaths
+    kept = {name: path for name, path in vars(BoxPaths(DEFAULT_ROOT)).items()
+            if isinstance(path, Path) and not path.is_relative_to(DEFAULT_ROOT)}
+    assert {"access_state", "deploy_keys"} <= set(kept), "BoxPaths no longer holds them as attributes"
+    uncovered = {name: str(path) for name, path in kept.items() if not _covered(str(path))}
+    assert not uncovered, f"src/boxmunge/aide_paths.py does not cover these BoxPaths: {uncovered}"
 
 
 def test_nothing_excluded_is_also_allowed() -> None:
