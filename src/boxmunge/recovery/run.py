@@ -100,7 +100,7 @@ class _Run:
 
     def result(self) -> dict[str, Any]:
         try:
-            with _jobs_gate(self.paths), budget.limits(self.paths.jobs_gate):
+            with _jobs_gate(self.paths), budget.limits(self.paths.jobs_gate, budget.TIME_LIMIT):
                 self._sweep()
                 self._look_first()
                 return self._in_a_directory()

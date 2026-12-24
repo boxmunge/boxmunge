@@ -83,7 +83,7 @@ def _gate_locks(gate: Path) -> set[str]:
 
 
 @contextmanager
-def limits(gate: Path, *, seconds: float = TIME_LIMIT) -> Iterator[None]:
+def limits(gate: Path, seconds: float) -> Iterator[None]:
     """Raise Cut in the block once the time is up or an upgrade waits. The
     caller holds the gate shared, and must be seen to: where /proc/locks does
     not show that, it would not show an upgrade either."""

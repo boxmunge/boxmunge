@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The weekly run and its turns, the records, the alert, the health row and
+the command (recovery.schedule, evidence, alerts; health_checks.recovery;
+commands.rehearse_cmd)."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+from boxmunge.commands import rehearse_cmd
+from boxmunge.commands.smoke_result import SmokeResult
+from boxmunge.health_checks.recovery import check_recovery, summary
+from boxmunge.recovery import (
+    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, OUTCOMES, PASSED, SKIPPED, cleanup, evidence,
+)
+from boxmunge.recovery.schedule import run_scheduled
+from boxmunge.state import StateError
+from boxmunge.system_container import SystemContainerError
+from tests.recovery_helpers import OK, World, fails, world  # noqa: F401
+
+BAD = SmokeResult("critical", "no orders table")
+
+
+def scheduled(world: World):  # noqa: F811
+    return run_scheduled(world.paths, echo=lambda _line: None)
+
+
+def result(outcome: str, **over):
+    return {"outcome": outcome, "cause": None, "reason": "why", "trigger": "manual",
+            "snapshot": {"name": "n", "at": "2026-12-01T00:00:00+00:00"},
+            "coverage": evidence.WITH_CHECKS, **over}
+
+
+# -- turns --------------------------------------------------------------------
+
+def test_one_project_a_run_in_turn(world: World, monkeypatch) -> None:  # noqa: F811
+    for project in ("blog", "shop", "wiki"):
+        world.add(project)
+    clock = [evidence.now()]
+    monkeypatch.setattr(evidence, "now", lambda: clock[0])
+    seen = []
+    for _ in range(4):
+        clock[0] += timedelta(days=7)
+        scheduled(world)
+        seen.append(next(p for p in ("blog", "shop", "wiki")
+                         if evidence.load(world.paths, p).get("tried_at")
+                         == clock[0].isoformat()))
+    assert seen == ["blog", "shop", "wiki", "blog"]
+
+
+def test_nothing_runs_when_off_or_without_an_off_site_backup(world: World) -> None:  # noqa: F811
+    assert scheduled(world) is None
+    world.add()
+    evidence.set_schedule(world.paths, False)
+    assert scheduled(world) is None
+    evidence.set_schedule(world.paths, True)
+    world.paths.config_file.write_text("hostname: box.example.com\n")
+    assert scheduled(world) is None and world.events == []
+
+
+def test_it_is_on_until_turned_off(world: World) -> None:  # noqa: F811
+    assert evidence.schedule_on(world.paths)
+    world.paths.rehearsal_schedule.write_text('{"on": "no"}')
+    with pytest.raises(StateError):
+        evidence.schedule_on(world.paths)
+
+
+# -- the record ---------------------------------------------------------------
+
+@pytest.mark.parametrize("outcome", [o for o in OUTCOMES if o != PASSED])
+def test_only_a_pass_moves_the_last_pass(world: World, outcome) -> None:  # noqa: F811
+    world.add()
+    evidence.finish(world.paths, "shop", result(PASSED))
+    good = evidence.load(world.paths, "shop")["last_pass"]
+    record = evidence.finish(world.paths, "shop", result(outcome))
+    assert record["last_pass"] == good and record["last"]["outcome"] == outcome
+    assert ("failure" in record) == (outcome in (FAILED, MISSING))
+
+
+def test_a_failure_stands_until_a_pass(world: World) -> None:  # noqa: F811
+    world.add()
+    evidence.finish(world.paths, "shop", result(FAILED))
+    for outcome in (COULD_NOT_RUN, DEFERRED, SKIPPED):
+        assert evidence.finish(world.paths, "shop", result(outcome))["failure"]
+    assert "failure" not in evidence.finish(world.paths, "shop", result(PASSED))
+
+
+def test_a_damaged_record_is_not_a_new_one(world: World) -> None:  # noqa: F811
+    world.add()
+    state = world.paths.project_recovery_state("shop")
+    state.parent.mkdir(exist_ok=True)
+    for text in ("{", '{"last": {"outcome": "good", "at": "2026-12-01T00:00:00+00:00"}}',
+                 '{"last_pass": {"at": "2026-12-01T00:00:00"}}'):
+        state.write_text(text)
+        with pytest.raises(StateError):
+            world.run()
+        assert check_recovery(world.paths).status == "warn"
+
+
+# -- the alert ----------------------------------------------------------------
+
+def test_one_alert_for_a_failure_and_one_when_it_passes_again(world: World) -> None:  # noqa: F811
+    world.add()
+    world.smoke = BAD
+    scheduled(world)
+    scheduled(world)
+    assert [(t, p) for t, _b, p in world.alerts] == [("Backup did not pass its rehearsal: shop", 1)]
+    assert "no orders table" in world.alerts[0][1] and "no way out" in world.alerts[0][1]
+    world.smoke = OK
+    scheduled(world)
+    scheduled(world)
+    assert [t for t, _b, _p in world.alerts][1:] == ["Backup rehearsal passes again: shop"]
+
+
+def test_an_alert_no_channel_took_is_sent_again(world: World) -> None:  # noqa: F811
+    world.add()
+    world.remote.clear()
+    world.delivers = False
+    scheduled(world)
+    world.delivers = True
+    scheduled(world)
+    scheduled(world)
+    assert [t for t, _b, _p in world.alerts] == ["Off-site backup missing: shop"] * 2
+
+
+def test_a_run_started_by_hand_or_that_showed_nothing_alerts_nobody(world: World) -> None:  # noqa: F811
+    world.add()
+    world.smoke = BAD
+    world.run()
+    assert world.alerts == []
+    evidence.finish(world.paths, "shop", result(PASSED))
+    world.on["lsjson"] = fails(SystemContainerError("no route"))
+    scheduled(world)
+    assert world.alerts == []
+
+
+# -- health -------------------------------------------------------------------
+
+def row(world: World, **kw):  # noqa: F811
+    found = check_recovery(world.paths, **kw)
+    assert found.status in ("ok", "warn"), "never an error"
+    return found
+
+
+def test_the_row_through_a_projects_life(world: World) -> None:  # noqa: F811
+    world.add()
+    assert row(world).detail == "no backup has been rehearsed yet"
+    world.run()
+    good = row(world)
+    assert good.status == "ok" and "restored on" in good.detail and "checks passed" in good.detail
+    world.smoke = BAD
+    world.run()
+    bad = row(world)
+    assert bad.status == "warn" and "no orders table" in bad.detail and "restored on" in bad.detail
+
+
+def test_without_an_off_site_backup_there_is_no_row_to_show(world: World) -> None:  # noqa: F811
+    world.paths.config_file.write_text("hostname: box.example.com\n")
+    assert summary(world.paths) is None and row(world).status == "ok"
+
+
+def test_runs_that_show_nothing_warn_from_the_second(world: World) -> None:  # noqa: F811
+    world.add()
+    world.memory(1)
+    world.run()
+    assert row(world).status == "ok"
+    world.run()
+    assert "2 times in a row" in row(world).detail and row(world).status == "warn"
+
+
+def test_a_pass_grows_stale_only_while_the_schedule_is_on(world: World) -> None:  # noqa: F811
+    world.add()
+    world.run()
+    now = evidence.now()
+    assert row(world, now=now + timedelta(days=20)).status == "ok"
+    assert "in 21 days" in row(world, now=now + timedelta(days=22)).detail
+    evidence.set_schedule(world.paths, False)
+    off = row(world, now=now + timedelta(days=22))
+    assert off.status == "ok" and "the weekly rehearsal is off" in off.detail
+
+
+def test_a_copy_left_behind_warns_unless_a_run_is_going(world: World) -> None:  # noqa: F811
+    world.add()
+    cleanup.new_run(world.paths, "shop")
+    assert "not cleared up" in row(world).detail
+    evidence.begin(world.paths, "shop", evidence.MANUAL)
+    assert row(world).status == "ok"
+
+
+# -- the command --------------------------------------------------------------
+
+@pytest.fixture
+def cli(world: World, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(rehearse_cmd, "BoxPaths", lambda: world.paths)
+
+    def call(*args: str) -> tuple[int, str]:
+        with pytest.raises(SystemExit) as e:
+            rehearse_cmd.cmd_rehearse(list(args))
+        said = capsys.readouterr()
+        return e.value.code, said.out + said.err
+    return call
+
+
+def test_exit_codes_tell_a_failure_from_a_run_that_showed_nothing(world: World, cli) -> None:  # noqa: F811
+    world.add()
+    code, said = cli("shop")
+    assert code == 0 and "PASSED: shop" in said and "not shown: the copy had no way out" in said
+    world.smoke = BAD
+    code, said = cli("shop")
+    assert code == 1 and "web smoke test: FAILED: no orders table" in said
+    world.on["lsjson"] = fails(SystemContainerError("no route"))
+    code, said = cli("shop")
+    assert code == 75 and "COULD NOT RUN: shop" in said
+    with evidence.run_lock(world.paths):
+        assert cli("shop")[0] == 75
+    assert cli("nosuch")[0] == 2
+
+
+def test_the_timers_run_exits_0_for_every_recorded_result(world: World, cli) -> None:  # noqa: F811
+    world.add()
+    world.smoke = BAD
+    assert cli("--scheduled")[0] == 0
+    world.paths.project_recovery_state("shop").write_text("{")
+    assert cli("--scheduled")[0] == 1
+
+
+def test_the_schedule_is_shown_and_set(world: World, cli) -> None:  # noqa: F811
+    world.add()
+    assert cli("schedule") == (0, "The weekly rehearsal is on.\n  one project a week, next: shop\n")
+    assert cli("schedule", "off") == (0, "The weekly rehearsal is off.\n")
+    assert not evidence.schedule_on(world.paths)
+    assert cli("schedule", "on")[0] == 0 and evidence.schedule_on(world.paths)

@@ -12,6 +12,7 @@ production's and staging's, as a stage is compared (staging_isolation).
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,8 @@ def problems(model: Mapping[str, Any], compose_project: str, run_label: str, run
         found += [f"service {name}: {what}" for what in _service(svc, model, run_label, run_dir)]
     mine = identities(dict(model), compose_project, run_dir)
     for environment, ids in live:
+        # The copy runs the images production built, and builds none itself.
+        ids = replace(ids, built=set())
         found += [f"shared with {environment}: {what}" for what in overlaps(ids, mine)]
     return found
 

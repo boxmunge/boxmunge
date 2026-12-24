@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What a rehearsal does in order, and the outcome it records for each way it
+can end (boxmunge.recovery.run)."""
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import time
+from datetime import timedelta
+
+import pytest
+
+from boxmunge.commands.smoke_result import SmokeResult, cannot_run
+from boxmunge.docker_run import DockerError
+from boxmunge.fileutil import project_lock
+from boxmunge.recovery import (
+    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, budget, evidence, run,
+)
+from boxmunge.restore_safety import RestoreError
+from boxmunge.staging_isolation import StagingIsolationError
+from boxmunge.system_container import SystemContainerError
+from boxmunge.termination import Terminated
+from tests.recovery_helpers import NOW, World, fails, model, world  # noqa: F401
+
+
+def ends(world: World, outcome: str, cause: str | None, project: str = "shop") -> dict:  # noqa: F811
+    last = world.run(project)["last"]
+    assert (last["outcome"], last["cause"]) == (outcome, cause), last["reason"]
+    assert not list(world.paths.rehearsal_runs.glob("*/*")), "the run's directory is still there"
+    return last
+
+
+def test_a_pass_restores_the_remote_copy_and_runs_the_checks(world: World) -> None:  # noqa: F811
+    name = world.add()
+    last = ends(world, PASSED, None)
+    steps = [e for e in world.events if e != "docker"]
+    assert steps == ["lsjson", "cat", "cat", "create", "start db", "ready",
+                     "restore shop-rehearsal db load", "recreate", "smoke", "look"]
+    assert last["snapshot"]["name"] == name and len(last["snapshot"]["sha256"]) == 64
+    assert [(c["name"], c["result"]) for c in last["checks"]] == [
+        ("snapshot", "pass"), ("restore", "pass"), ("web smoke test", "pass"),
+        ("db container", "pass"), ("web container", "pass")]
+    assert last["coverage"] == evidence.WITH_CHECKS
+    assert run.NO_WAY_OUT in last["limitations"] and "no smoke test for: db" in last["limitations"]
+    assert last["budget"]["memory_free_mb"] == 8192
+    record = evidence.load(world.paths, "shop")
+    assert record["last_pass"]["at"] == last["at"] and "running" not in record
+
+
+def test_the_remote_and_the_live_project_are_only_read(world: World) -> None:  # noqa: F811
+    world.add()
+    before = {p: p.read_bytes() for p in world.paths.project_dir("shop").rglob("*") if p.is_file()}
+    remote = dict(world.remote["shop"])
+    ends(world, PASSED, None)
+    after = {p: p.read_bytes() for p in world.paths.project_dir("shop").rglob("*") if p.is_file()}
+    assert before == after and world.remote["shop"] == remote
+    assert {c[1] for c in world.system.calls if c[0] == "rclone"} == {"lsjson", "cat"}
+
+
+def test_without_a_smoke_test_a_pass_says_only_the_restore_was_shown(world: World) -> None:  # noqa: F811
+    world.add(smoke=False)
+    last = ends(world, PASSED, None)
+    assert last["coverage"] == evidence.RESTORE_ONLY
+    assert run.NO_CHECKS in last["reason"] and run.NO_CHECKS in last["limitations"]
+    assert "nothing more was shown" in evidence.passed_line(evidence.load(world.paths, "shop"))
+
+
+def test_a_version_deployed_after_the_backup_is_noted(world: World) -> None:  # noqa: F811
+    world.add(at=NOW - timedelta(days=30))
+    assert any("deployed after this backup" in x for x in ends(world, PASSED, None)["limitations"])
+
+
+# -- the backup did not restore, or is not there ----------------------------------
+
+def test_a_failing_restore_command_fails(world: World) -> None:  # noqa: F811
+    world.add()
+    world.on["restore shop-rehearsal db load"] = fails(RestoreError("restore_command failed: no"))
+    last = ends(world, FAILED, "restore")
+    assert last["checks"][-1] == {"name": "restore", "result": "fail",
+                                  "detail": "restore_command failed: no"}
+    assert "recreate" not in world.events
+
+
+def test_a_failing_smoke_test_fails_and_is_named(world: World) -> None:  # noqa: F811
+    world.add()
+    world.smoke = SmokeResult("critical", "no orders table")
+    last = ends(world, FAILED, "checks")
+    assert "web smoke test failed: no orders table" in last["reason"]
+
+
+@pytest.mark.parametrize("fields, state", [
+    ({"health": "unhealthy"}, "unhealthy"),
+    ({"running": False, "exit_code": 3}, "exited with code 3"),
+    ({"running": False, "exit_code": 0}, "exited with code 0"),   # production keeps it up
+])
+def test_a_container_that_is_down_on_the_restored_data_fails(world: World, fields, state) -> None:  # noqa: F811
+    world.add()
+    world.health["db"] = fields
+    assert f"db container failed: {state}" in ends(world, FAILED, "checks")["reason"]
+
+
+def test_a_service_that_dies_as_the_copy_starts_fails(world: World) -> None:  # noqa: F811
+    world.add()
+    world.on["recreate"] = fails(DockerError("dependency failed to start"))
+    world.health["db"] = {"running": False, "exit_code": 1}
+    assert ends(world, FAILED, "container")["reason"].endswith("db: exited with code 1")
+
+
+@pytest.mark.parametrize("damage", ["changed", "unsigned"])
+def test_a_snapshot_that_is_not_the_one_signed_fails(world: World, damage) -> None:  # noqa: F811
+    name = world.add()
+    if damage == "changed":
+        world.remote["shop"][name] = b"x" * len(world.remote["shop"][name])
+    else:
+        del world.remote["shop"][f"{name}.sig"]
+    last = ends(world, FAILED, "snapshot")
+    assert last["checks"][-1]["result"] == "fail" and "create" not in world.events
+
+
+def test_a_snapshot_that_does_not_decrypt_fails(world: World) -> None:  # noqa: F811
+    world.add()
+    world.sealed = lambda *_a, **_k: fails(SystemContainerError("age: no identity matched"))()
+    ends(world, FAILED, "snapshot")
+
+
+def test_an_empty_remote_is_missing(world: World) -> None:  # noqa: F811
+    world.add()
+    world.remote.clear()
+    ends(world, MISSING, "missing")
+
+
+def test_a_copied_snapshot_gone_from_the_remote_is_missing(world: World) -> None:  # noqa: F811
+    world.add(at=NOW - timedelta(days=2))
+    newest = world.back_up("shop", NOW - timedelta(days=1))
+    del world.remote["shop"][newest]
+    assert newest in ends(world, MISSING, "missing")["reason"]
+
+
+def test_a_snapshot_asked_for_by_name(world: World) -> None:  # noqa: F811
+    old = world.add(at=NOW - timedelta(days=2))
+    world.back_up("shop", NOW - timedelta(days=1))
+    assert world.run(snapshot=old)["last"]["snapshot"]["name"] == old
+    assert world.run(snapshot="shop-2020-01-01T000000.tar.gz.age")["last"]["outcome"] == MISSING
+
+
+def test_the_newest_on_the_remote_is_used_while_a_newer_one_waits(world: World) -> None:  # noqa: F811
+    copied = world.add(at=NOW - timedelta(days=2))
+    waiting = world.back_up("shop", NOW, sync=False)
+    del world.remote["shop"][waiting]
+    assert ends(world, PASSED, None)["snapshot"]["name"] == copied
+
+
+# -- nothing was shown ------------------------------------------------------------
+
+def test_never_copied_off_site_is_skipped(world: World) -> None:  # noqa: F811
+    world.add()
+    world.paths.project_backup_state("shop").unlink()
+    ends(world, SKIPPED, "never-synced")
+
+
+def test_without_a_remote_it_is_skipped(world: World) -> None:  # noqa: F811
+    world.add()
+    world.paths.config_file.write_text("hostname: box.example.com\n")
+    ends(world, SKIPPED, "no-remote")
+
+
+@pytest.mark.parametrize("step", ["lsjson", "cat"])
+def test_a_remote_that_does_not_answer_could_not_run(world: World, step) -> None:  # noqa: F811
+    world.add()
+    world.on[step] = fails(SystemContainerError("dial tcp: no route to host"))
+    assert "no route to host" in ends(world, COULD_NOT_RUN, "remote")["reason"]
+
+
+def test_a_short_read_from_the_remote_could_not_run(world: World) -> None:  # noqa: F811
+    name = world.add()
+
+    def shorten() -> None:
+        world.remote["shop"][name] = b"s"
+    world.on["cat"] = shorten
+    ends(world, COULD_NOT_RUN, "remote")
+
+
+@pytest.mark.parametrize("error, cause", [
+    ("No such image: postgres:16-alpine", "image"), ("no space left on device", "start")])
+def test_a_copy_that_does_not_start_could_not_run(world: World, error, cause) -> None:  # noqa: F811
+    world.add()
+    world.on["create"] = fails(DockerError(error))
+    ends(world, COULD_NOT_RUN, cause)
+
+
+def test_a_smoke_test_that_never_started_could_not_run(world: World) -> None:  # noqa: F811
+    world.add()
+    world.smoke = cannot_run("the script is missing")
+    last = ends(world, COULD_NOT_RUN, "checks")
+    assert "web smoke test could not run" in last["reason"]
+
+
+@pytest.mark.parametrize("change", ["lock", "restore", "model", "name"])
+def test_a_project_that_cannot_be_copied_could_not_run(world: World, monkeypatch, change) -> None:  # noqa: F811
+    world.add(restore=change != "restore")
+    monkeypatch.setattr(run, "LOCK_WAIT", 0)
+    monkeypatch.setattr("boxmunge.fileutil.lock_holder", lambda _path: None)
+    expected = {"lock": "busy", "restore": "set-up", "model": "isolation", "name": "name"}[change]
+    if change == "model":
+        monkeypatch.setattr(run, "production_model",
+                            lambda *_a: fails(StagingIsolationError("no overlay"))())
+    if change == "name":
+        world.paths.project_dir("shop-rehearsal").mkdir()
+    if change == "lock":
+        with project_lock("shop", world.paths):
+            ends(world, COULD_NOT_RUN, expected)
+    else:
+        ends(world, COULD_NOT_RUN, expected)
+    assert "create" not in world.events
+
+
+def test_a_copy_not_proven_separate_never_starts(world: World, monkeypatch) -> None:  # noqa: F811
+    world.add()
+    shared = model("shop")
+    shared["services"]["db"]["privileged"] = True
+    monkeypatch.setattr(run, "production_model", lambda *_a: shared)
+    assert "privileged" in ends(world, COULD_NOT_RUN, "isolation")["reason"]
+    assert "create" not in world.events
+
+
+# -- the budget, and making way ---------------------------------------------------
+
+def test_short_of_memory_is_deferred_with_the_numbers(world: World) -> None:  # noqa: F811
+    world.add()
+    world.memory(100 * 1024)
+    assert ends(world, DEFERRED, "headroom")["reason"] == "memory: 100 MB free, 768 MB needed"
+    assert "cat" not in world.events
+
+
+def test_short_of_disk_is_deferred(world: World, monkeypatch) -> None:  # noqa: F811
+    world.add()
+    monkeypatch.setattr(budget.shutil, "disk_usage",
+                        lambda _p: shutil._ntuple_diskusage(10 ** 9, 10 ** 9, 500 * 1024 ** 2))
+    assert ends(world, DEFERRED, "headroom")["reason"].startswith("disk: 500 MB free, 1024 MB")
+
+
+def _linger() -> None:
+    time.sleep(5)
+    pytest.fail("the run was not cut")
+
+
+def test_the_time_limit_ends_the_run_and_clears_up(world: World, monkeypatch) -> None:  # noqa: F811
+    world.add()
+    monkeypatch.setattr(budget, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(budget, "TIME_LIMIT", 0.2)
+    world.on["ready"] = _linger
+    ends(world, COULD_NOT_RUN, "time-limit")
+    assert signal.getsignal(signal.SIGALRM) == signal.SIG_DFL
+
+
+def test_it_makes_way_for_an_upgrade(world: World, monkeypatch) -> None:  # noqa: F811
+    world.add()
+    monkeypatch.setattr(budget, "POLL_SECONDS", 0.05)
+
+    def upgrade() -> None:
+        world.waiting = True
+        _linger()
+    world.on["ready"] = upgrade
+    ends(world, SKIPPED, "upgrade")
+
+
+def test_it_does_not_start_during_an_upgrade_or_its_trial(world: World) -> None:  # noqa: F811
+    import fcntl
+    from boxmunge.lock_file import LockFile
+    world.add()
+    with LockFile(world.paths.jobs_gate) as gate:
+        assert gate.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ends(world, SKIPPED, "upgrade")
+    world.paths.probation.parent.mkdir(parents=True, exist_ok=True)
+    world.paths.probation.write_text("{}")
+    ends(world, SKIPPED, "upgrade")
+    assert world.events.count("lsjson") == 0
+    assert "tried_at" not in evidence.load(world.paths, "shop"), "its turn is not used up"
+
+
+def test_an_open_migration_is_skipped(world: World, monkeypatch) -> None:  # noqa: F811
+    world.add()
+    monkeypatch.setattr(run, "migration_in_progress", lambda _paths: "open")
+    ends(world, SKIPPED, "upgrade")
+
+
+# -- stopped ----------------------------------------------------------------------
+
+def test_sigterm_is_recorded_and_the_copy_cleared(world: World) -> None:  # noqa: F811
+    world.add()
+    world.on["ready"] = fails(Terminated(signal.SIGTERM))
+    with pytest.raises(Terminated):
+        world.run()
+    last = world.last()
+    assert (last["outcome"], last["cause"]) == (COULD_NOT_RUN, "interrupted")
+    assert not list(world.paths.rehearsal_runs.glob("*/*"))
+    assert "running" not in evidence.load(world.paths, "shop")
+
+
+def test_sigterm_waits_for_the_clean_up(world: World) -> None:  # noqa: F811
+    world.add()
+    sent = []
+
+    def term() -> None:
+        if not sent and "look" in world.events:
+            sent.append(os.kill(os.getpid(), signal.SIGTERM))
+    world.on["docker"] = term
+    with pytest.raises(Terminated):
+        world.run()
+    assert sent and not list(world.paths.rehearsal_runs.glob("*/*"))
+
+
+def test_a_crash_is_recorded_and_still_a_crash(world: World) -> None:  # noqa: F811
+    world.add()
+    world.on["smoke"] = fails(KeyError("oops"))
+    with pytest.raises(KeyError):
+        world.run()
+    assert (world.last()["outcome"], world.last()["cause"]) == (COULD_NOT_RUN, "unexpected")
+
+
+def test_a_failed_clean_up_keeps_the_result_and_the_directory(world: World) -> None:  # noqa: F811
+    world.add()
+    world.on["docker"] = fails(DockerError("daemon gone"))
+    assert world.run()["last"]["outcome"] == PASSED
+    assert len(list(world.paths.rehearsal_runs.glob("*/*"))) == 1
+    # Until it can be cleared no other copy is made.
+    assert world.run()["last"]["cause"] == "clean-up"
+    del world.on["docker"]
+    ends(world, PASSED, None)
+
+
+def test_one_at_a_time(world: World) -> None:  # noqa: F811
+    world.add()
+    with evidence.run_lock(world.paths), pytest.raises(evidence.AlreadyRunning):
+        world.run()
+    assert not world.paths.project_recovery_state("shop").exists()
+
+
+def test_who_holds_and_who_waits_for_the_gate_is_read_from_proc(tmp_path, monkeypatch) -> None:
+    gate = tmp_path / "gate"
+    gate.touch()
+    st = gate.stat()
+    here = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(budget, "LOCKS", locks)
+    held = f"1: FLOCK  ADVISORY  READ 811 {here} 0 EOF\n"
+    other = "2: FLOCK  ADVISORY  WRITE 812 08:01:7 0 EOF\n3: POSIX  ADVISORY  WRITE 9 " \
+            f"{here} 0 EOF\n"
+    locks.write_text(held + other)
+    assert budget._gate_locks(gate) == {"READ"}
+    locks.write_text(held + f"1: -> FLOCK  ADVISORY  WRITE 813 {here} 0 EOF\n" + other)
+    assert budget._gate_locks(gate) == {"READ", "WRITE"}
