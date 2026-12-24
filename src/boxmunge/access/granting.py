@@ -98,7 +98,7 @@ def issue(paths, actor: Actor, values: dict[str, Any], *, reinstate: bool) -> di
         raise
     ids = dict(zip(("principal", "credential", "grant"), made[0]))
     entry.ended("succeeded", logged | ids)
-    notice(paths, "project key added", f"{params['label']}: {params['preset']} on {params['project']} "
+    notice(paths, "project key added", f"{request_kinds.Quoted.of(params['label'])}: {params['preset']} on {params['project']} "
            f"({ids['credential']})." + (" It had been revoked before." if reinstate else ""))
     return ids | {"problem": write_ssh_keys(paths)}
 

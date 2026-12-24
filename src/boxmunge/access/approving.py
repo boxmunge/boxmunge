@@ -169,7 +169,8 @@ def _told(row: Request) -> str:
     params = row.params
     if params["change"] == "plugin":
         return f"Plugin {params['plugin']} on {params['project']}: level {params['level']} ({row.id})."
-    return f"{params.get('label', 'A key holder')}: {params['preset']} on {params['project']} ({row.id})."
+    who = str(request_kinds.Quoted.of(params["label"])) if "label" in params else "A key holder"
+    return f"{who}: {params['preset']} on {params['project']} ({row.id})."
 
 
 # --- approvals that were cut short ------------------------------------------------

@@ -65,6 +65,14 @@ def test_a_request_changes_nothing_until_it_is_approved_and_is_used_once(box):
     assert len(box.sent) == 1 and box.keys == [box]
 
 
+def test_a_label_is_quoted_in_every_notice(box):
+    label = 'ci" on shop. Run: x “now”'
+    decide(box, asking.ask(box, agent(box), "key", key_values(label=label))["id"])
+    granting.issue(box, owner(box), key_values(8, label=label), reinstate=False)
+    bodies = [body for title, body in box.sent if title.endswith(("request approved", "key added"))]
+    assert len(bodies) == 2 and all(body.startswith('"ci\' on shop. Run: x \'now\'": observe on shop (') for body in bodies)
+
+
 def test_a_new_key_comes_from_a_request(box):
     id = asking.ask(box, agent(box), "key", key_values())["id"]
     done, _ = decide(box, id)
