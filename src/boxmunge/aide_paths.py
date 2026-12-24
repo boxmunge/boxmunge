@@ -39,6 +39,12 @@ INSTALLER_WRITES: tuple[str, ...] = (
     "/etc/ssh/sshd_config.d/*boxmunge*",
     "/etc/boxmunge",
     "/etc/boxmunge/ssh/deploy.keys",
+    # the access record (paths.access_state), by name; not the copies a repair keeps
+    "/var/lib/boxmunge/access",
+    "/var/lib/boxmunge/access/migrated",
+    "/var/lib/boxmunge/access/access-tombstones.jsonl",
+    "/var/lib/boxmunge/access/requests.jsonl",
+    "/var/lib/boxmunge/access/downgraded.yml",  # what a rollback to 0.14.0 put aside
     "/etc/fail2ban/jail.local",
     "/etc/fail2ban/jail.d/boxmunge-*",
     "/etc/aide/aide.conf.d/90_boxmunge*",

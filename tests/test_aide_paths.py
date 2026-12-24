@@ -125,3 +125,32 @@ def test_the_directory_holding_a_cache_is_forgiven_but_nothing_beside_it() -> No
         assert installer_writes(path), path
     for path in ("/root/.docker/config.json", "/root", "/home/deploy", "/home/deploy/.cache/pip", "/dev"):
         assert not installer_writes(path), path
+
+
+ACCESS = "/var/lib/boxmunge/access"
+
+
+def test_the_access_records_own_names_are_the_installers_and_nothing_else_there_is() -> None:
+    from boxmunge.access.migration import earlier_copy
+    from boxmunge.paths import BoxPaths, DEFAULT_ROOT
+    box = BoxPaths(DEFAULT_ROOT)
+    for path in (box.access_state, box.access_state.parent, box.access_marker, box.access_tombstones,
+                 box.access_requests, earlier_copy(box), box.deploy_keys, box.deploy_keys.parent):
+        assert installer_writes(str(path)), path
+    for path in ("/var/lib", "/var/lib/boxmunge/other", "/var/lib/boxmunge-userns", f"{ACCESS}/other",
+                 f"{ACCESS}/migrated.bak", f"{ACCESS}/requests.jsonl/x", "/etc/boxmunge/ssh/other.keys"):
+        assert not installer_writes(path), path
+
+
+def test_the_access_records_runtime_files_keep_their_owner_and_mode_watched(tmp_path) -> None:
+    from tests.test_memory_tuning_static import _dropin
+    _, conf, _ = _dropin(tmp_path, BOXMUNGE_AIDE_FRESH="1")
+    rules = [line.rsplit(" ", 2) for line in (conf / "90_boxmunge").read_text().splitlines() if line.startswith(ACCESS)]
+    assert [rule[1:] for rule in rules] == [["d", "VarDir"], ["f", "VarFile+ANF"]]
+    def matched(path: str) -> list[str]:
+        return [kind for regex, kind, _ in rules if re.match(regex, path)]
+    assert matched(ACCESS) == ["d"]
+    assert matched(f"{ACCESS}/access-tombstones.jsonl") == matched(f"{ACCESS}/requests.jsonl") == ["f"]
+    for path in ("/var/lib/boxmunge", f"{ACCESS}/migrated", f"{ACCESS}/downgraded.yml", f"{ACCESS}/requests.jsonl.x",
+                 "/etc/boxmunge/ssh/deploy.keys", "/opt/bm/config/access.yml"):
+        assert matched(path) == [], path

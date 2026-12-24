@@ -6027,6 +6027,16 @@ the next upgrade takes what 0.14.0 has and replaces `access.yml`. It says so whe
 the replaced file held more: access and keys that only it held are not carried
 over, so give them again.
 
+#### What the daily file report says about access
+
+AIDE compares the box's files with its database once a day and reports what
+changed. Issuing or ending a key shows up in the next report as a change to
+`access.yml` and to the files sshd reads keys from (`/etc/boxmunge/ssh/deploy.keys`
+and the release's `project.keys`), which is expected.
+For `access-tombstones.jsonl` and `requests.jsonl` in `/var/lib/boxmunge/access`,
+which change in everyday use, it reports a change of owner, mode or links, but not
+of content, size or time, nor that the file is new.
+
 #### Which SSH keys deploy accepts
 
 From 0.14.1, sshd reads deploy's keys from files that boxmunge writes from the access file.
