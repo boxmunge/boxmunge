@@ -324,6 +324,7 @@ API_FRONTENDS = frozenset({
     "commands/tls_log_cmd.py",  # tls-log: project.tls_log via action_call
     "commands/supply_chain_decide.py",  # supply-chain pin/unpin/approve/...: decisions for the CLI and MCP
     "shell.py",  # refuses `job run` of a supervisor_only action (registry lookup only)
+    "access/session.py",  # who a session is, as the principal its audit entries and jobs name
     "access/repair.py",  # a repair of the tombstone file is recorded in the action audit log
     "access/downgrade.py",  # force-target: finished job records made readable for the older release
     "commands/staging_teardown_cmd.py",  # the same, in every other rollback
