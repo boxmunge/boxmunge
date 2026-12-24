@@ -59,6 +59,8 @@ def test_reading_needs_only_permission_to_pass_through_the_directory(paths):
 @pytest.mark.parametrize("problem", ["symlink", "directory", "hardlink", "fifo", "owner", "group_write",
                                      "other_write", "unreadable", "oversize", "corrupt"])
 def test_an_unsafe_file_refuses_plugins_and_is_named(paths, monkeypatch, which, problem):
+    if problem == "unreadable" and os.geteuid() == 0:
+        pytest.skip("root reads every file")
     grant(paths)
     BoxConsent.add(paths, "blog", "optimus", "observe", "root")
     BoxConsent.remove(paths, "blog", "optimus")
