@@ -5503,8 +5503,8 @@ access revoke cr_... --reason "contract ended"
 With an owner key, `access whoami` lists every key and its id. `cr_` ends one key, `pr_` a holder
 with all its keys, and `gr_` a holder's access to one project. Whoever holds the key
 sees the reason the next time they use it. If a job they had queued is refused because of the
-revocation, the job's error repeats the reason, and plugins on the box can read that too. Put nothing
-private in it.
+revocation, the job's error repeats the reason, and a plugin with platform read access can read that too. Put
+nothing private in it.
 
 The key is revoked at the next request. An SSH connection that is open stays open but can do nothing
 new. A command or job that is already running finishes; a queued job is refused when it starts. The
@@ -6008,7 +6008,7 @@ that moment, so what you removed after the upgrade stays removed. If they cannot
 be written, 0.14.0 gives plugins no box-level access, and you grant it again
 there with `plugin access add`.
 
-`boxmunge-server health` reports a damaged access file or tombstone file, and
+`health` reports a damaged access file or tombstone file, and
 one with the wrong owner or mode, and names the command to run. To repair the
 tombstone file:
 
@@ -6072,10 +6072,17 @@ authorizedkeyscommand none
 `.ssh/authorized_keys2` in deploy's home is then the only other file to look at.
 
 An upgrade that stops here puts the version on the box's blocklist, and auto-update does not try it
-again. If auto-update started it, the next check, within about 4 hours, sends an alert, and the
-`platform-updates` line of `health` warns until you act. Both say that `install.sh` failed, not why:
-`sudo journalctl -u boxmunge-auto-update` has the line that names the key or the file. Correct it,
-then run these from the deploy shell:
+again. How you hear of it:
+
+- **An automatic upgrade** sends an alert at once, to the alert channels you configured. It gives the
+  reason, for example the line of the key file, and the commands to run once you have corrected it.
+  With no channel configured, no alert is sent. The reason is also in
+  `sudo journalctl -u boxmunge-auto-update`.
+- **An upgrade you run in a terminal** prints the reason there and sends no alert.
+
+Until you act, the `platform-updates` line of `health` warns from the next update check on (within
+about 4 hours). It says only that `install.sh` failed. Correct the cause, then run these from the
+deploy shell, or from your own machine with `boxmunge remote` in front of each:
 
 ```
 upgrade --clear-blocklist 0.14.1
