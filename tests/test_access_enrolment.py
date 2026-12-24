@@ -272,3 +272,60 @@ def test_access_given_to_the_name_before_any_project_had_it_is_kept(box, helper,
     assert "optimus" in capsys.readouterr().out
     assert ("remove", "shop") not in helper.calls
     assert RootFlags.load(box) == RootFlags()
+
+
+# --- the tombstone file and the size limit --------------------------------------
+
+def test_registering_and_deleting_again_and_again_adds_no_tombstone(box):
+    BoxConsent.add(box, "blog", "optimus", "observe", "root")
+    BoxConsent.remove(box, "blog", "optimus")
+    before, seen = box.access_tombstones.read_bytes(), set()
+    registry = box.state / "projects.txt"
+    for _ in range(5):
+        registry.write_text("shop\n")
+        plugin_consent_snapshot.publish(box, "shop")
+        seen.add(enrolment.live(box, "shop").id)
+        registry.write_text("")
+        plugin_consent_snapshot.remove(box, "shop")
+        assert enrolment.live(box, "shop") is None
+    assert len(seen) == 5 and before and box.access_tombstones.read_bytes() == before
+    assert not store.load_view(box).ledger.fault
+
+
+def test_ending_a_project_with_anything_on_it_leaves_tombstones(box):
+    for give in (lambda: BoxConsent.add(box, "shop", "optimus", "observe", "root"), lambda: project_key(box)):
+        add_project("shop", box)
+        give()
+        held = enrolment.live(box, "shop").id
+        (box.state / "projects.txt").write_text("")
+        plugin_consent_snapshot.remove(box, "shop")
+        assert store.load_view(box).revocation(held)
+
+
+def test_a_stop_before_an_unused_enrolment_is_gone_is_finished_by_the_next_remove(box, monkeypatch):
+    add_project("shop", box)
+    (box.state / "projects.txt").write_text("")
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "write_access", lambda *args: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError, match="disk full"):
+            plugin_consent_snapshot.remove(box, "shop")
+    assert enrolment.live(box, "shop")
+    plugin_consent_snapshot.remove(box, "shop")
+    assert enrolment.live(box, "shop") is None and not box.access_tombstones.exists()
+
+
+def test_enrolling_stops_early_and_leaves_room_for_keys_and_grants(box, monkeypatch, capsys):
+    add_project("shop", box)
+    limit = len(box.access_file.read_bytes()) * 5 // 4 + 20       # shop is just within four fifths
+    monkeypatch.setattr("boxmunge.access.schema.ACCESS_MAX_BYTES", limit)
+    for module in (store, enrolment):
+        monkeypatch.setattr(module, "ACCESS_MAX_BYTES", limit)
+    before = box.access_file.read_bytes()
+    assert add_project("blog", box) is False
+    said = capsys.readouterr().err
+    assert "80%" in said and "project-delete" in said
+    assert box.access_file.read_bytes() == before
+    assert add_project("shop", box) is True                       # an enrolled one is not refused
+    (box.state / "projects.txt").write_text("")
+    plugin_consent_snapshot.remove(box, "shop")
+    assert add_project("blog", box) is True

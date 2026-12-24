@@ -5,15 +5,18 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 from boxmunge import plugin_policy
 from boxmunge.access import edit, enrolment, store
 from boxmunge.access.ids import AccessFileError
 from boxmunge.access.plugin_grants import find
+from boxmunge.access.schema import render_access
 from boxmunge.access.tombstones import GENESIS
 from boxmunge.plugin_access import BoxConsent
 from boxmunge.plugin_policy import AccessUnavailable
 from boxmunge.plugin_root_flags import RootFlags
+from tests.access_helpers import AGENT, AGENT_GRANT, AGENT_KEY, PLUGIN, SHOP, make_document, parse_document
 from tests.txn_helpers import crash_at
 
 
@@ -235,3 +238,70 @@ def test_the_marked_owner_is_needed_only_for_changes(paths, monkeypatch):
     assert tiers(paths)
     with pytest.raises(PermissionError, match="need root"):
         grant(paths, "other")
+
+
+# --- at the size limit -----------------------------------------------------------
+
+REVOKED_AT_THE_LIMIT = [(edit.revoke_credential, AGENT_KEY), (edit.revoke_grant, AGENT_GRANT),
+                        (edit.revoke_principal, AGENT), (edit.revoke_principal, PLUGIN), (edit.revoke_project, SHOP)]
+
+
+@pytest.fixture
+def full(paths):
+    """A box whose access file is exactly as large as it may be."""
+    store.change(paths, lambda work: None)
+    return fill(paths, make_document())
+
+
+def fill(paths, document):
+    document["padding"] = ""
+    document["padding"] = "x" * (store.ACCESS_MAX_BYTES - len(render_access(parse_document(document))) + 2)
+    store.write_access(paths, parse_document(document))
+    assert store.ACCESS_MAX_BYTES - 2 <= paths.access_file.stat().st_size <= store.ACCESS_MAX_BYTES
+    return paths
+
+
+@pytest.mark.parametrize("revoke, id", REVOKED_AT_THE_LIMIT)
+def test_revoking_works_at_the_size_limit(full, revoke, id):
+    before = full.access_file.stat().st_size
+    view = store.change(full, lambda work: work.revoke(revoke, id, reason="lost"))
+    assert view.revocation(id) and not store.problem(full)
+    assert full.access_file.stat().st_size < before
+
+
+@pytest.mark.parametrize("revoke, id", REVOKED_AT_THE_LIMIT)
+def test_an_interrupted_revocation_is_finished_at_the_size_limit(full, revoke, id):
+    before = full.access_file.stat().st_size
+    assert crash_at("access-tombstones-appended", lambda: store.change(
+        full, lambda work: work.revoke(revoke, id, reason="lost"))) == 137
+    assert full.access_file.stat().st_size == before and store.load_view(full).revocation(id)
+    view = store.change(full, lambda work: None)
+    assert view.access.head == view.ledger.head and not store.problem(full)
+    assert full.access_file.stat().st_size < before
+
+
+@pytest.mark.parametrize("reduce", [
+    lambda paths: BoxConsent.remove(paths, "shop", "optimus"),
+    lambda paths: RootFlags.revoke_sensitive(paths, "shop", "optimus", "project.logs"),
+    lambda paths: RootFlags.set_security(paths, "optimus", False),
+    lambda paths: RootFlags.clear_plugin(paths, "optimus"),
+], ids=["tier", "read", "security", "all flags"])
+@pytest.mark.parametrize("nonce", [None, "ab" * 16])
+def test_taking_away_part_of_a_plugins_access_works_at_the_size_limit(paths, monkeypatch, reduce, nonce):
+    """What stays gets a new row, which must not be longer, also after the plugin was installed again."""
+    BoxConsent.add(paths, "shop", "optimus", "manage", "root")
+    RootFlags.grant_sensitive(paths, "shop", "optimus", "project.logs")
+    RootFlags.set_security(paths, "optimus", True)
+    fill(paths, yaml.safe_load(paths.access_file.read_text()))
+    before, access = paths.access_file.stat().st_size, (BoxConsent.load(paths), RootFlags.load(paths))
+    monkeypatch.setattr("boxmunge.access.plugin_grants.install_nonce", lambda paths, plugin: nonce)
+    reduce(paths)
+    assert paths.access_file.stat().st_size < before and not store.problem(paths)
+    assert (BoxConsent.load(paths), RootFlags.load(paths)) != access
+
+
+def test_adding_at_the_size_limit_is_refused_and_changes_nothing(full):
+    before = full.access_file.read_bytes()
+    with pytest.raises(AccessUnavailable, match="over 262144 bytes"):
+        grant(full, project="another")
+    assert full.access_file.read_bytes() == before and not full.access_tombstones.exists()

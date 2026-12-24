@@ -103,20 +103,25 @@ def _replace(work, paths, project, plugin, held, tier, reads, origin) -> None:
         work.revoke(edit.revoke_grant, held.id, reason="plugin access removed" if ends else "plugin access changed")
         if ends:
             return
-    # Either may be new: they go into the file before the grant that names them.
-    principal = principal_id(work, plugin, install_nonce(paths, plugin))
-    on = project_id(work, project, "plugin access")
+    if held is not None and tier in (None, held.tier) and set(reads) <= set(held.reads):
+        # Taking something away adds nothing to the file, so it works when the file is full.
+        principal, on = held.principal, held.project
+    else:
+        # Either may be new: they go into the file before the grant that names them.
+        principal = principal_id(work, plugin, install_nonce(paths, plugin))
+        on = project_id(work, project, "plugin access")
     work.access = edit.add_grant(work.access, PluginGrant(mint(IdKind.GRANT), principal, on, tier,
                                                           tuple(sorted(reads)), origin))
 
 
 def set_tier(work, paths, project: str, plugin: str, tier: str | None, origin: str | None) -> None:
-    """Give the plugin this consent tier on the project; None takes it away. Its reads stay."""
+    """Give the plugin this consent tier on the project; None takes it away. Its reads
+    stay, under the origin the grant had."""
     held = find(work.access, project, plugin)
     if held is None and tier is None:
         return
     reads = held.reads if held else ()
-    _replace(work, paths, project, plugin, held, tier, reads, origin if tier else READS_ORIGIN)
+    _replace(work, paths, project, plugin, held, tier, reads, origin if tier else held.origin)
 
 
 def set_read(work, paths, project: str, plugin: str, operation: str, on: bool) -> None:
@@ -151,7 +156,10 @@ def clear_reads(work, paths, plugin: str) -> None:
 
 
 def end_project(work, project: str, reason: str = "project removed") -> None:
-    """End a project's enrolment with its grants; for "*", the grants that cover every project."""
+    """End a project's enrolment with its grants; for "*", the grants that cover every project.
+
+    An enrolment nothing refers to gave no access, so it goes without a tombstone.
+    Registering and deleting projects then does not fill the tombstone file."""
     if project == ALL_PROJECTS:
         for grant in [grant for grant in work.access.grants
                       if isinstance(grant, PluginGrant) and grant.project == ALL_PROJECTS]:
@@ -159,5 +167,7 @@ def end_project(work, project: str, reason: str = "project removed") -> None:
         return
     kept = next((row.raw["id"] for row in work.access.inert_in("projects") if row.key == project), None)
     row = work.access.projects.get(project)
-    if row or kept:
+    if row and not edit.names_project(work.access, row.id):
+        work.access = edit.remove_project(work.access, row.id)
+    elif row or kept:
         work.revoke(edit.revoke_project, row.id if row else kept, reason=reason)
