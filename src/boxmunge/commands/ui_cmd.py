@@ -153,8 +153,10 @@ def run(args, paths):
         if args[0] == "enroll":
             parsed = parse_args("ui", args[1:], options={"--label"}, flags={"--wait"})
             result = service.enrollment(principal, parsed.get("--label") or "passkey")
+            # Flushed: over SSH without a terminal, output is held back until the command
+            # ends, and --wait waits for someone to open this link.
             print(f"Open https://{config['auth_host']}/enroll/{result['id']}#token={result['token']}")
-            print("This link expires in ten minutes and works once. Keep it private.")
+            print("This link expires in ten minutes and works once. Keep it private.", flush=True)
             if parsed.has("--wait"):
                 deadline = time.monotonic() + 120
                 while time.monotonic() < deadline:
