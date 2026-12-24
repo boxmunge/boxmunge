@@ -2,6 +2,7 @@
 """The access command: who may use which verb, what it sends to root, and what it prints."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from types import SimpleNamespace
@@ -12,11 +13,33 @@ from boxmunge import access_client, mcp_server, mcp_tools
 from boxmunge.access import approving, asking, presets, repair, request_kinds, requests, schema, session, store
 from boxmunge.commands import access_cmd, access_helper_cmd
 from boxmunge.commands.usage_access import ACCESS_USAGE
-from tests.access_helpers import AGENT_GRANT, AGENT_KEY, OWNER_KEY, T, make_document, make_key, put_access
+from tests.access_helpers import (
+    AGENT,
+    AGENT_GRANT,
+    AGENT_KEY,
+    OWNER_KEY,
+    T,
+    credential_row,
+    make_document,
+    make_id,
+    make_key,
+    put_access,
+)
 from tests.access_p5_helpers import agent, audit_lines, make_box, written_keys
 
 KEY = make_key(7).line
 BLOG = {"project": "blog", "preset": "observe", "expires_at": None}
+SECOND, SECOND_KEY = make_id("pr", 5), make_id("cr", 3)
+
+
+def two_keys():
+    """The usual access file, and a second project key on the same project."""
+    document = make_document()
+    document["principals"][SECOND] = document["principals"][AGENT] | {"label": "second agent"}
+    document["credentials"][SECOND_KEY] = credential_row(SECOND, 3)
+    (grant,) = [row for row in document["grants"] if row["id"] == AGENT_GRANT]
+    document["grants"].append(grant | {"id": make_id("gr", 4), "principal": SECOND})
+    return document
 
 
 @pytest.fixture
@@ -154,18 +177,50 @@ def test_an_unknown_key_is_told_a_verb_that_exists(box, capsys):
     (("key", "blog", "--label", "ci two", "--public-key", KEY, "--expires", "30d"), "ci two"),
     (("plugin", "starter", "--project", "shop", "--level", "operate"), "starter")])
 def test_any_key_asks_and_sees_only_its_own_requests(box, capsys, monkeypatch, args, change):
+    """Two project keys on the same project ask for the same thing, and so does the owner, who needs no project."""
     monkeypatch.setattr("boxmunge.plugin_store.installed", lambda paths: {"starter"})
-    asker, other = (OWNER_KEY, AGENT_KEY) if args[0] == "plugin" else (AGENT_KEY, None)
-    box.key = asker
-    before = box.access_file.read_bytes()
-    said = run(capsys, "request", *args)
-    assert re.match(r"Request rq_\w{26}: ", said)
-    if other:
-        box.key = other
-        assert "There are no requests." in run(capsys, "requests")
-    box.key = OWNER_KEY
-    assert change in run(capsys, "requests") and len(json.loads(run(capsys, "requests", "--json"))) == 1
+    put_access(box, two_keys())
+    before, asked = box.access_file.read_bytes(), {}
+    for box.key in (AGENT_KEY, SECOND_KEY, *([] if args[0] == "project" else [OWNER_KEY])):
+        assert box.key == OWNER_KEY or "There are no requests." in run(capsys, "requests")
+        asked[box.key] = re.match(r"Request (rq_\w{26}): ", run(capsys, "request", *args)).group(1)
+    for box.key, seen in ((AGENT_KEY, {asked[AGENT_KEY]}), (SECOND_KEY, {asked[SECOND_KEY]}),
+                          (OWNER_KEY, set(asked.values()))):
+        assert {row["id"] for row in json.loads(run(capsys, "requests", "--json"))} == seen
+        said = run(capsys, "requests")
+        assert change in said and {id for id in asked.values() if id in said} == seen
     assert box.access_file.read_bytes() == before
+
+
+@pytest.mark.parametrize("way", ["tool", "command"])
+@pytest.mark.parametrize("change, options", [
+    ("project", {"observe": True}), ("key", {"label": "ci two", "public_key": KEY}),
+    ("plugin", {"level": "operate"})])
+def test_the_answer_does_not_say_whether_a_project_exists(box, capsys, monkeypatch, way, change, options):
+    """A project key names a project it does not hold: one that is on the box, then one that is not."""
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda paths: {"starter"})
+    monkeypatch.setattr(mcp_server, "_get_paths", lambda: box)
+    monkeypatch.setattr(mcp_tools, "_get_paths", lambda: box)
+    box.key, found = AGENT_KEY, []
+    for name in ("blog", "nosuch"):
+        assert (name in store.load_view(box).access.projects) is (name == "blog")
+        target = {"name": "starter", "on_project": name} if change == "plugin" else {"name": name}
+        if way == "tool":
+            answer = mcp_server.call_tool("access_request", {"change": change, **target, **options})
+            assert answer["success"], answer
+        else:
+            words = [change, target["name"], *(["--project", name] if change == "plugin" else [])]
+            for option, value in options.items():
+                words += [f"--{option.replace('_', '-')}", *([] if value is True else [value])]
+            answer = run(capsys, "request", *words)
+        (row,) = requests.listing(box, store.now())
+        assert name in str(row.params)
+        text = json.dumps([answer, dataclasses.asdict(row), box.sent])
+        text = re.sub(r"\d{4}-\d\d-\d\d[T ][\d:.]+(Z|\+00:00)?", "TIME", text.replace(row.id, "ID"))
+        found.append(re.sub(rf"\b{name}\b", "NAME", text))
+        box.access_requests.unlink()               # each is the first request
+        box.sent.clear()
+    assert found[0] == found[1]
 
 
 @pytest.mark.parametrize("args", [
