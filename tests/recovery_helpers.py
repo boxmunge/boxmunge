@@ -17,7 +17,7 @@ from boxmunge.backup_evidence import record_snapshot, record_synced
 from boxmunge.commands.smoke_result import SmokeResult
 from boxmunge.docker_containers import ProjectContainer
 from boxmunge.paths import BoxPaths
-from boxmunge.recovery import budget, cleanup, evidence, isolate, run
+from boxmunge.recovery import budget, cleanup, evidence, isolate, run, select
 from boxmunge.state import write_state
 from tests.backup_alert_helpers import CONFIG, REMOTE, snapshot_name
 from tests.fake_system_container import FakeSystemContainer, fake_age
@@ -96,7 +96,8 @@ class World:
         self.system = FakeSystemContainer(paths, self._system).install(monkeypatch)
         self.meminfo = paths.root / "meminfo"
         self.memory(8 * 1024 ** 2)
-        self.waiting = False
+        self.waiting = self.syncing = False
+        monkeypatch.setattr(select, "_sync_running", lambda: self.syncing)
         monkeypatch.setattr(budget, "MEMINFO", self.meminfo)
         monkeypatch.setattr(budget, "_gate_locks", self._gate_locks)
         monkeypatch.setattr(budget, "docker_root", lambda: str(paths.root))

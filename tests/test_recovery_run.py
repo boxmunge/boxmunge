@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 import signal
+import subprocess
 import time
 from datetime import timedelta
 
@@ -15,7 +16,7 @@ from boxmunge.commands.smoke_result import SmokeResult, cannot_run
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import project_lock
 from boxmunge.recovery import (
-    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, budget, cleanup, evidence, run,
+    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, budget, cleanup, evidence, run, select,
 )
 from boxmunge.restore_safety import RestoreError
 from boxmunge.staging_isolation import StagingIsolationError
@@ -109,13 +110,40 @@ def test_a_service_that_dies_as_the_copy_starts_fails(world: World) -> None:  # 
 
 @pytest.mark.parametrize("damage", ["changed", "unsigned"])
 def test_a_snapshot_that_is_not_the_one_signed_fails(world: World, damage) -> None:  # noqa: F811
-    name = world.add()
+    name = world.add(at=NOW - timedelta(hours=12))
     if damage == "changed":
         world.remote["shop"][name] = b"x" * len(world.remote["shop"][name])
     else:
         del world.remote["shop"][f"{name}.sig"]
     last = ends(world, FAILED, "snapshot")
     assert last["checks"][-1]["result"] == "fail" and "create" not in world.events
+
+
+@pytest.mark.parametrize("hours, syncing, outcome, cause", [
+    (5, False, COULD_NOT_RUN, "remote"),    # as a hand-made backup being copied looks
+    (30, True, COULD_NOT_RUN, "remote"),
+    (12, False, FAILED, "snapshot"),        # last night's, at the weekly rehearsal
+])
+def test_an_unsigned_newest_snapshot_waits_only_for_an_upload(
+        world: World, hours, syncing, outcome, cause) -> None:  # noqa: F811
+    world.add(at=NOW - timedelta(days=3))
+    newest = world.back_up("shop", NOW - timedelta(hours=hours))
+    del world.remote["shop"][f"{newest}.sig"]
+    world.syncing = syncing
+    last = ends(world, outcome, cause)
+    assert newest in last["reason"], "an older one is not used in its place"
+    assert "restore shop-rehearsal db load" not in world.events
+
+
+@pytest.mark.parametrize("state, running", [
+    ("active", True), ("activating", True), ("inactive", False), ("failed", False)])
+def test_a_sync_is_seen_by_its_unit(monkeypatch, state, running) -> None:
+    said = subprocess.CompletedProcess([], 3, f"{state}\n", "")
+    monkeypatch.setattr(select.subprocess, "run", lambda *_a, **_k: said)
+    assert select._sync_running() is running
+    said.stdout, said.stderr = "", "no bus"
+    with pytest.raises(budget.Ended, match="no bus"):
+        select._sync_running()
 
 
 def test_a_snapshot_that_does_not_decrypt_fails(world: World) -> None:  # noqa: F811
