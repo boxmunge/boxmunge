@@ -78,8 +78,13 @@ capped() {
     # shell stops the watcher, which on a busy machine may not have run again.
     # Its output goes nowhere, so a command substitution never waits on it,
     # and it closes the lock's descriptor, so its sleep never holds the lock.
+    # Stopped, it ends its sleep too: that one still has the caller's descriptors,
+    # and the upgrade's own lock is among them.
     ( eval "exec ${CADDY_ISSUER_LOCK_FD}>&-"
-      sleep "${DOCKER_TIMEOUT}" && kill -0 "${pid}" 2>/dev/null \
+      before="$!"      # no sleep to end while this is still the newest child
+      trap '[[ "$!" == "${before}" ]] || { kill "$!"; wait "$!"; }; exit 0' TERM
+      sleep "${DOCKER_TIMEOUT}" &
+      wait "$!" && kill -0 "${pid}" 2>/dev/null \
           && echo x > "${flag}" && kill -TERM "${pid}" 2>/dev/null ) \
         >/dev/null 2>&1 &
     watcher=$!
