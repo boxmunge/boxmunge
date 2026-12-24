@@ -130,6 +130,7 @@ FLAGS: Mapping[str, FormFlags] = MappingProxyType({
     "secrets unset": _flags("", "--host"),
     "data chown": _flags("--staging", "--no-snapshot"),
     "test-restore": _flags("", "--allow-unsigned --trust-key"),
+    "rehearse": _flags("--snapshot", "--scheduled"),
 })
 
 

@@ -110,6 +110,7 @@ ELSEWHERE: dict[Site, str] = {
     ("self_test_stop.py", "stopped_for_upgrade"): "test_self_test/test_stops.py (a link is refused, and logged)",
     ("secrets.py", "_parse"): "test_remaining_raw_reads.py",
     ("root_health_scrub.py", "_read"): "test_root_health_scrub.py (a linked secrets file raises, so no record is written)",
+    ("recovery/private.py", "_read"): "test_recovery_run.py (a linked env file ends the rehearsal, by name)",
     ("tui/project_detail.py", "_caddy_text"): "test_remaining_raw_reads.py",
 }
 
@@ -171,6 +172,7 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 # rise fails. A lower count is welcome, and the baseline may be lowered to
 # match when convenient.
 RAW_READS: dict[str, int] = {
+    "recovery/budget.py": 2,  # /proc/meminfo and /proc/locks are the kernel's
     "identity/contract_schema.py": 1,  # the vendored contract schemas: package data in the installed code
     "identity/image_pin.py": 2,  # image_source.json and image_pin.json: package data in the installed code
     "identity/seccomp.py": 2,  # the vendored seccomp profiles.json and profiles: package data in the installed code

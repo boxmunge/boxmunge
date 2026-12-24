@@ -137,7 +137,7 @@ def _restore(box, monkeypatch, while_restoring=lambda: None) -> tuple[int, Docke
         return None
 
     FakeSystemContainer(box, handler=age).install(monkeypatch)
-    with patch("boxmunge.commands.restore.time.sleep"), docker_calls(answer) as seen:
+    with patch("boxmunge.restore_core.time.sleep"), docker_calls(answer) as seen:
         return run_restore("myapp", box, snapshot=SNAPSHOT, yes=True), seen
 
 

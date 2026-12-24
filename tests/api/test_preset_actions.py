@@ -34,6 +34,8 @@ BOX_WIDE_READS = {
     "project.logs": "None: the project's own containers.",
     "project.pause": _CADDY,
     "project.promote": _RELEASE,
+    "project.rehearse": "The box's backup key and off-site remote, for this project's directory on it, the "
+                        "box's free disk and memory, and whether a rehearsal of any project is running.",
     "project.rescan": "The box's one scan lock and its KEV catalog; the findings are this project's.",
     "project.resume": _CADDY,
     "project.rollback": _RELEASE,

@@ -105,6 +105,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             _pre_pass(paths, "the self-test tidy-up", lambda: self_test_tick(paths))
             _pre_pass(paths, "the self-test time limit alert", lambda: alert_time_limit(paths))
             _pre_pass(paths, "the dashboard worker heal", lambda: heal(paths))
+            from boxmunge.recovery.schedule import tick as tidy_rehearsals
+            _pre_pass(paths, "the rehearsal tidy-up", lambda: tidy_rehearsals(paths))
             from boxmunge.app_admin_heal import heal as heal_app_admin
             from boxmunge.caddy_ingress_heal import heal as heal_ingress
             from boxmunge.gate_socket_heal import heal as heal_gate_socket

@@ -67,6 +67,7 @@ def project_state_files(paths: BoxPaths, name: str) -> list[Path]:
         paths.project_autofix_failed(name),
         record_path(paths, name),
         paths.project_backup_state(name),
+        paths.project_recovery_state(name),
         paths.container_update_target_state(name),
         *(alert_state(paths, name, kind) for kind in ALERT_KINDS),
     ]

@@ -166,6 +166,17 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
     if config:
         if config.get("backup_remote"):
             check("Backup remote configured", True)
+            from boxmunge.recovery import evidence, switch
+            from boxmunge.state import StateError
+            try:
+                if not switch.load(paths).on:
+                    info("Weekly backup rehearsal",
+                         "Off: `boxmunge rehearse schedule on` turns it on")
+                for project in evidence.left_out(paths):
+                    info("Weekly backup rehearsal", f"Off for {project}: `boxmunge rehearse "
+                                                    f"schedule on {project}` turns it on")
+            except StateError as e:
+                warn("Weekly backup rehearsal", str(e))
         else:
             warn("Backup remote configured", "Not set — off-box sync won't work")
 

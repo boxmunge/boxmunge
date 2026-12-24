@@ -229,13 +229,14 @@ def _queued_hint(store: JobStore, record: dict[str, Any]) -> str:
     """Why the job is likely still queued: a job of its project is running
     (the runner runs a project's jobs one at a time), every runner slot is
     busy, or, with nothing running, the runner itself may be down."""
-    from boxmunge.api.job_runner import MAX_CONCURRENT_JOBS
+    from boxmunge.api.job_runner import MAX_CONCURRENT_JOBS, REHEARSALS, lane
     running = [j for j in store.recent(limit=None).jobs if j["state"] == "running"]
     head = f"still queued after {QUEUED_HINT_SECONDS} s: waiting for"
     for job in running:
-        if record["project"] is not None and job["project"] == record["project"]:
+        if record["project"] is not None and lane(job) == lane(record):
             return f"{head} job {job['id']} ({job['action']}) on {job['project']} to finish"
-    if len(running) >= MAX_CONCURRENT_JOBS:
+    running = [j for j in running if lane(j) != REHEARSALS]
+    if len(running) >= MAX_CONCURRENT_JOBS and lane(record) != REHEARSALS:
         return (f"{head} one of the {len(running)} running jobs to finish "
                 f"(boxmunge jobs --running)")
     return QUEUED_HINT

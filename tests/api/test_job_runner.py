@@ -169,6 +169,25 @@ def test_jobs_for_different_projects_run_concurrently_up_to_the_cap(box):
     assert box.peak_total == MAX_CONCURRENT_JOBS
 
 
+def test_a_rehearsal_holds_up_neither_its_project_nor_a_place(box):
+    others = [f"p{n}" for n in range(MAX_CONCURRENT_JOBS - 1)]
+    for p in others:
+        add_project(box.paths, p)
+    slow = box.publish(0, action="project.rehearse")
+    ids = [box.publish(1)] + [box.publish(n + 2, project=p) for n, p in enumerate(others)]
+    for job_id in (slow, *ids):
+        box.scripts[job_id] = work(0.3)
+    assert box.run() == 0
+    assert box.peak_total == MAX_CONCURRENT_JOBS + 1 and box.peak["myapp"] == 2
+
+
+def test_one_rehearsal_runs_at_a_time(box):
+    ids = [box.publish(n, project=p, action="project.rehearse")
+           for n, p in enumerate(("myapp", "blog"))]
+    assert box.run() == 0
+    assert box.spawned == ids and box.peak_total == 1
+
+
 def test_jobs_without_a_project_share_one_lane(box):
     ids = [box.publish(n, project=None, action="host.thing") for n in range(2)]
     assert box.run() == 0

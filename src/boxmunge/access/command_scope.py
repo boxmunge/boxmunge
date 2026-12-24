@@ -98,7 +98,7 @@ FORMS: Mapping[str, FormScope] = MappingProxyType({
     "secrets list": _project(), "secrets get": _project(), "secrets set": _project(), "secrets unset": _project(),
     "data adopt": _project(), "data chown": _project(), "identity rotate-secret": _project(),
     # Recovery
-    "test-restore": _project("--trust-key"),
+    "test-restore": _project("--trust-key"), "rehearse": _project("--snapshot"),
     # The owner's
     **dict.fromkeys((
         "doctor", "test-alert", "add-git-project", "project-delete", "project-add", "diff", "recover",
@@ -106,7 +106,7 @@ FORMS: Mapping[str, FormScope] = MappingProxyType({
         "check-all", "backup-all", "backup-sync", "backup-key", "backup-remote", "restore", "caddy-status",
         "console", "health", "ui", "self-test", "upgrade", "upgrade-howto", "upgrade-check", "docker-patch",
         "security suppress", "security unsuppress", "security resume", "security kev-watch",
-        "security autofix-queue",
+        "security autofix-queue", "rehearse schedule",
         "supply-chain skip-cooldown", "supply-chain accept-drift", "supply-chain trust",
         "identity realms", "identity invite", "identity members", "identity disable", "identity enable",
         "identity reinvite", "identity reconcile", "identity retire", "identity prune", "identity restore",

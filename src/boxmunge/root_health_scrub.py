@@ -77,7 +77,12 @@ def scrub(detail: str, secrets: frozenset[str]) -> str:
 def secret_values(paths: BoxPaths) -> frozenset[str]:
     """This box's secret values, each with its encoded forms. A missing
     source holds none; one that cannot be read or parsed raises."""
-    found = _env_values(paths) | _rclone_values(paths) | _config_values(paths)
+    return with_encoded(_env_values(paths) | _rclone_values(paths) | _config_values(paths))
+
+
+def with_encoded(found: set[str]) -> frozenset[str]:
+    """The values long enough to look for, each with its URL-encoded and
+    shell-quoted forms."""
     out: set[str] = set()
     for value in found:
         if len(value) >= MIN_VALUE:

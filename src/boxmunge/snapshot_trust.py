@@ -59,7 +59,7 @@ from boxmunge.backup_signing_key import (
 from boxmunge.config import ConfigError
 from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.fs_tree import lstat_beneath
-from boxmunge.fs_walk import open_dir_beneath
+from boxmunge.fs_walk import open_dir_beneath, open_dir_path
 from boxmunge.hashed_pipe import CHUNK, Fed
 from boxmunge.paths import BoxPaths
 from boxmunge.safe_text import line
@@ -89,6 +89,11 @@ class SnapshotRefused(Exception):
                  exit_code: int = EXIT_REFUSED) -> None:
         super().__init__(f"{cause}. {fix}")
         self.reason, self.cause, self.fix, self.exit_code = reason, cause, fix, exit_code
+
+    @property
+    def box_wide(self) -> bool:
+        """The box's own signing set-up is what is wrong, not the snapshot."""
+        return self.reason in _BOX_WIDE
 
 
 @dataclass(frozen=True)
@@ -303,7 +308,7 @@ def _judge(trust: _Trust, project: str, backups_fd: int, name: str, size: int,
         try:
             trust.judged[key] = _judge_sidecar(trust, project, name, size, raw, verb)
         except SnapshotRefused as e:
-            if e.reason in _BOX_WIDE:
+            if e.box_wide:
                 raise
             trust.judged[key] = e
     judged = trust.judged[key]
@@ -375,7 +380,7 @@ def _pick(trust: _Trust, project: str, backups_fd: int, verb: str) -> str:
         try:
             claim = _judge(trust, project, backups_fd, entry, st.st_size, verb)
         except SnapshotRefused as e:
-            if e.reason in _BOX_WIDE:
+            if e.box_wide:
                 raise
             passed.append(f"{entry}: {e.cause}")
             continue
@@ -400,11 +405,13 @@ def _pick(trust: _Trust, project: str, backups_fd: int, verb: str) -> str:
         f"(with --allow-unsigned or --trust-key <key> where that is the reason)")
 
 
-def _resolve(trust: _Trust, project: str, name: str | None, verb: str) -> tuple[Claim, int]:
+def _resolve(trust: _Trust, project: str, name: str | None, verb: str,
+             directory: Path | None = None) -> tuple[Claim, int]:
     """The core preview and open_verified share: the snapshot chosen and
     judged by its sidecar, and a descriptor of it (the caller closes it)."""
     paths = trust.paths
-    backups_fd = _backups_dir(paths, project)
+    backups_fd = (_backups_dir(paths, project) if directory is None
+                  else open_dir_path(directory))
     try:
         if name is None:
             name = _pick(trust, project, backups_fd, verb)
@@ -460,13 +467,16 @@ def preview_whole(paths: BoxPaths, project: str, name: str, options: TrustOption
 
 @contextmanager
 def open_verified(paths: BoxPaths, project: str, name: str | None, options: TrustOptions,
-                  verb: str = "restore") -> Iterator[Verified]:
+                  verb: str = "restore", *, directory: Path | None = None,
+                  ) -> Iterator[Verified]:
     """The snapshot, its signature, statement and size checked, and the
     descriptor its bytes are read through (offset 0), closed on exit. The
     only way to a snapshot's bytes: backup.decrypted_snapshot hashes them as
     age reads them and refuses (Verified.check_fed) unless they are the
-    signed ones. Raises SnapshotRefused."""
-    claim, fd = _resolve(_Trust(paths, options), project, name, verb)
+    signed ones. ``directory`` holds the snapshot and its signature where
+    that is not the project's backups/ (a rehearsal's copy of the off-site
+    one). Raises SnapshotRefused."""
+    claim, fd = _resolve(_Trust(paths, options), project, name, verb, directory)
     try:
         yield Verified(claim.project, claim.name, claim.status, claim.statement,
                        claim.signer, fd=fd)

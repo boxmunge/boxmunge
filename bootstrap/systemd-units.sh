@@ -160,6 +160,7 @@ STARTED_UNITS=(
     boxmunge-log-retention.timer
     boxmunge-maintenance.timer
     boxmunge-plugin-runner.path
+    boxmunge-rehearsal.timer
     boxmunge-self-test.timer
     boxmunge-userns-commit.timer
 )

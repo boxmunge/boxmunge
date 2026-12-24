@@ -24,7 +24,7 @@ BOXMUNGE_TIMERS = (
     "boxmunge-maintenance.timer", "boxmunge-kev-watch.timer",
     "boxmunge-audit-rotate.timer", "boxmunge-docker-patch.timer",
     "boxmunge-log-retention.timer", "boxmunge-self-test.timer",
-    "boxmunge-userns-commit.timer",
+    "boxmunge-userns-commit.timer", "boxmunge-rehearsal.timer",
 )
 # Enabled only while the identity service is (it enables them on its first
 # start and disables them with its last retire; install.sh keeps them so).

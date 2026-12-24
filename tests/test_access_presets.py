@@ -13,8 +13,8 @@ import boxmunge.commands
 from boxmunge.access.presets import ACTION_SCOPES, CLASSES, FLAGS, HELP_FLAGS, PRESETS, UPLOAD, FormFlags
 
 # Named by the contract, added by later 0.14.1 parcels.
-NEW_COMMANDS = {"access", "rehearse"}
-NEW_ACTIONS = {"project.rehearse", "access.whoami", "access.request", "access.requests"}
+NEW_COMMANDS = {"access"}
+NEW_ACTIONS = {"access.whoami", "access.request", "access.requests"}
 
 
 @pytest.mark.guard
@@ -61,7 +61,7 @@ BEFORE_PARSER = {"logs": {"--host", "--boxmunge"}, "security scan": {"--apply-he
 NO_PARAMETER = {
     "prod-deploy": {"--abandon"}, "rollback": {"--leave-realm"}, "logs": {"--host", "--boxmunge"},
     "security scan": {"--apply-held"}, "supply-chain untrust": {"--host"}, "data chown": {"--no-snapshot"},
-    "test-restore": {"--allow-unsigned", "--trust-key"},
+    "test-restore": {"--allow-unsigned", "--trust-key"}, "rehearse": {"--scheduled"},
     **{f"secrets {verb}": {"--host"} for verb in ("list", "get", "set", "unset")}}
 
 
