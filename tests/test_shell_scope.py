@@ -275,6 +275,31 @@ def test_a_check_that_fails_is_a_refusal(box, ran, capsys, monkeypatch):
     assert "Nothing was run" in said and "internal detail" not in said and ran == []
 
 
+@pytest.mark.parametrize("line", ["security --json scan", "inbox --json clean shop"])
+def test_a_verb_after_an_option_is_not_read_as_a_project(line, box, ran, capsys):
+    command, *args = line.split()
+    assert "directly after" in refusal(capsys, command, *args) and ran == []
+
+
+def test_an_owners_verb_comes_before_a_project_of_that_name(monkeypatch):
+    """`rehearse schedule off shop` is the owner's, for a key that holds shop
+    and a project called schedule."""
+    flags = {**FLAGS, "rehearse": command_scope.FormFlags(frozenset({"--snapshot"}), frozenset({"--scheduled"}))}
+    monkeypatch.setattr("boxmunge.access.presets.FLAGS", flags)
+    monkeypatch.setattr(command_scope, "FLAGS", flags)
+    monkeypatch.setattr(command_scope, "FORMS", {**FORMS, "rehearse": command_scope._project("--snapshot"),
+                                                 "rehearse schedule": command_scope.FormScope(OWNERS)})
+    monkeypatch.setattr(command_scope, "VERBS", command_scope._verbs())
+    grant = SimpleNamespace(preset="maintain")
+    session = SimpleNamespace(is_owner=False, grants=(grant,), projects={"shop": 1, "schedule": 2},
+                              grant_for=lambda name: grant)
+    assert command_scope.check(session, "rehearse", ["shop", "--snapshot", "x"]).project == "shop"
+    for args in (["schedule"], ["schedule", "off", "shop"], ["schedule", "on"], ["shop", "--scheduled"],
+                 ["--snapshot", "", "schedule", "off", "shop"]):
+        with pytest.raises(ScopeRefused):
+            command_scope.check(session, "rehearse", args)
+
+
 def test_the_owner_never_reaches_the_table(box, ran, monkeypatch, tmp_path):
     open_with_key(monkeypatch, tmp_path, 1)
     monkeypatch.setattr(command_scope, "check", lambda *_args: pytest.fail("the owner's command was scoped"))

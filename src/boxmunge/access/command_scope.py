@@ -189,6 +189,9 @@ def classify(command: str, args: list[str]) -> Call:
     project = values.get(scope.option) if scope.option else None
     if scope.position is not None and len(named) > scope.position:
         project = named[scope.position]
+    if form == command and project in VERBS.get(command, ()):
+        # The command's own parser may read the word as its verb.
+        raise ScopeRefused(f"Put {project!r} directly after {command}.")
     return Call(form, scope.kind, frozenset(flags), project)
 
 
