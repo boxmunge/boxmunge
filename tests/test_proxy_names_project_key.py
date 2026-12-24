@@ -10,6 +10,7 @@ are its keys' whoever ran the command.
 from __future__ import annotations
 
 import os
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -17,10 +18,13 @@ import yaml
 
 from boxmunge import proxy_names, release_pin, shell_scope
 from boxmunge.access import caller
+from boxmunge.api.actions._operate import run_core
+from boxmunge.commands.capture import capture_tool_call
 from boxmunge.commands.log_cmd import query_log
 from boxmunge.compose_guard import ComposeRefused, check_start, compose_up_checked
 from boxmunge.compose_validate import ComposeSecurityError
 from boxmunge.intake import IntakeError, check_release_compose, validate_release_tree
+from boxmunge.log import log_warning
 from boxmunge.name_clash import told
 from tests.access_helpers import (
     AGENT, AGENT_KEY, OWNER, OWNER_KEY, make_document, open_with_key, put_access,
@@ -310,3 +314,61 @@ def test_a_strict_start_refused_for_a_name_alerts_the_owner_in_full(
     said = capfd.readouterr()
     assert not _names_it(str(refused.value) + said.out + said.err + _key_log(paths))
     assert len(clashing) == 1 and _names_it(clashing[0])
+
+
+# A refused start raises the general text for whoever records it. The owner reads
+# the full text above it, also where log lines are not shown.
+
+def _strict_start(paths) -> int:
+    """A start as a command makes it: the refusal is printed, not raised."""
+    try:
+        check_start(paths, "x", component="deploy", compose_files=["compose.yml"], record=True, strict=True)
+    except ComposeRefused as e:
+        print(f"  ERROR: {e}", file=sys.stderr)
+        print(f"ERROR: The install of x stopped: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _told_in_full_first(lines: list[str]) -> bool:
+    """Whether a line naming florist's service comes before the first general one."""
+    kinds = [_names_it(line) for line in lines if _names_it(line) or ANOTHER in line]
+    assert kinds, lines
+    return kinds[0]
+
+
+by_reader = pytest.mark.parametrize("by_key", [True, False], ids=["project key", "owner"])
+
+
+@by_reader
+def test_a_refused_start_in_a_shell(paths, clashing, monkeypatch, capfd, by_key):
+    if by_key:
+        monkeypatch.setenv(release_pin.SESSION_VAR, "1")
+    assert _strict_start(paths) == 1
+    said = capfd.readouterr()
+    assert _names_it(said.out + said.err) is not by_key
+    assert _told_in_full_first(said.err.splitlines()) is not by_key
+
+
+@by_reader
+def test_a_refused_start_in_an_mcp_result(paths, clashing, monkeypatch, by_key):
+    if by_key:
+        monkeypatch.setenv(release_pin.SESSION_VAR, "1")
+    log_warning("mcp", "started", paths)   # the logger keeps the stderr of its first entry
+    result = capture_tool_call(lambda: _strict_start(paths))
+    assert result["exit_code"] == 1
+    assert _names_it("\n".join(result["messages"])) is not by_key
+    errors = [line for line in result["messages"] if line.lstrip().startswith("ERROR:")]
+    assert _told_in_full_first(errors) is not by_key
+
+
+@pytest.mark.parametrize("principal,credential", [(AGENT, AGENT_KEY), (OWNER, OWNER_KEY)],
+                         ids=["project key", "owner"])
+def test_a_refused_start_in_a_jobs_result(box, clashing, principal, credential):
+    """What `job show` and the action API give as the job's error."""
+    _identity_job(box, principal, credential)
+    record = _run_as(box, lambda params, ctx: run_core("deploy", lambda: _strict_start(box)), _view())
+    error, owner = record["error"]["message"], principal == OWNER
+    assert record["state"] == "failed" and ANOTHER in error
+    assert _names_it(error) is owner
+    assert _told_in_full_first(error.split(" / ")) is owner

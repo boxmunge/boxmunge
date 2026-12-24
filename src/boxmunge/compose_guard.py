@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -47,7 +48,7 @@ from boxmunge.git_target import GitTarget, recorded_target
 from boxmunge.image_pins import pinned_image_problem
 from boxmunge.intake import IntakeError, validate_release_tree
 from boxmunge.log import log_error
-from boxmunge.name_clash import ToldError, general, log_told, reworded
+from boxmunge.name_clash import ToldError, general, log_told, reworded, told
 from boxmunge.notify import notify
 from boxmunge.overlay_users import stale_containers_problem, stale_overlay_problem
 from boxmunge.paths import RESERVED_PROJECT_NAMES
@@ -91,8 +92,11 @@ def _refused(paths: BoxPaths, project_name: str, component: str, reason: str,
         if notify(paths, f"{project_name}: start refused", message + hint,
                   component=component, project=project_name, priority=1):
             start_alerts.record_or_warn(paths, project_name, reason, now, component)
-    # Its callers print it and log it for the project; the log names the other
-    # project to the owner.
+    # Its callers print it and log it for the project, so it carries the general
+    # text. The owner is told in full first: on stderr, because an MCP result
+    # does not hold log lines, and as ERROR:, because a job's error keeps only those.
+    if told(message) != general(message):
+        print(f"ERROR: {told(message)}", file=sys.stderr)
     return ComposeRefused(general(message))
 
 
