@@ -9,6 +9,7 @@ redacted.
 """
 from __future__ import annotations
 
+from boxmunge.access.presets import SCOPE_BOX
 from boxmunge.alert_channels import ALL_TYPES, PUSHOVER, TYPES
 from boxmunge.alert_channels_settings import problem as channel_problem
 from boxmunge.alerts_settings import check_key
@@ -55,18 +56,18 @@ def _clear_channel_problem(params) -> str | None:
 
 
 def _write(name, summary, params, result, param_check=None):
-    return Action(name=name, tier=Tier.OPERATE, risk=Risk.HIGH, job=False, summary=summary,
+    return Action(name=name, tier=Tier.OPERATE, scope=SCOPE_BOX, risk=Risk.HIGH, job=False, summary=summary,
                   params=params, result=result, param_check=param_check, resolve=resolver(name),
                   handler=lambda p, ctx: execute(name, p, ctx), kinds=PLUGIN)
 
 
 def _session(name, summary, params, result, handler):
-    return Action(name=name, tier=Tier.OPERATE, risk=Risk.LOW, job=False, kinds=PLUGIN,
+    return Action(name=name, tier=Tier.OPERATE, scope=SCOPE_BOX, risk=Risk.LOW, job=False, kinds=PLUGIN,
                   summary=summary, params=params, result=result, handler=handler)
 
 
 ACTIONS = (
-    Action(name="settings.get", tier=Tier.OBSERVE, risk=Risk.LOW, job=False, kinds=PLUGIN,
+    Action(name="settings.get", tier=Tier.OBSERVE, scope=SCOPE_BOX, risk=Risk.LOW, job=False, kinds=PLUGIN,
            summary="Read the off-site backup and alert settings, secrets redacted, using the "
                    "login session.",
            params=NOTHING, result=VIEW, handler=lambda p, ctx: view(ctx.paths)),

@@ -155,7 +155,7 @@ def test_govern_verbs_outside_root_name_the_sudo_form(box, monkeypatch, capsys, 
 def _pin_registry(handler) -> Registry:
     registry = Registry()
     registry.register(Action(
-        name="supply_chain.pin", tier=Tier.OPERATE, summary="Pin.",
+        name="supply_chain.pin", tier=Tier.OPERATE, scope="project", summary="Pin.",
         params=obj({"project": STRING, "service": STRING, "reason": STRING}),
         result=obj({}), handler=handler, locks=("project",), job=True, cli="supply-chain"))
     return registry

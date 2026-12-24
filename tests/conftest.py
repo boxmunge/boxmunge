@@ -76,6 +76,15 @@ def _no_writable_diagnostic_sleep(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_ready_wait_without_docker(request, monkeypatch):
+    """Outside the integration tier a smoke after a start finds no containers
+    to wait for, so it runs once at once and Docker is never asked
+    (tests/test_smoke_ready.py passes its own containers)."""
+    if request.node.get_closest_marker("integration") is None:
+        monkeypatch.setattr("boxmunge.smoke_ready.read_containers", lambda project: [])
+
+
+@pytest.fixture(autouse=True)
 def _autofix_probe_without_docker(request, monkeypatch):
     """Outside the integration tier the scan's urgent-autofix probe (a
     `docker run` in the image) finds the image not patchable. So every test

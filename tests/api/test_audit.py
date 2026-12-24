@@ -90,3 +90,12 @@ def test_record_carries_the_job_id() -> None:
     record = audit_record("operator:ssh", "a.b", "accepted", job="j123")
     assert record["job"] == "j123"
     assert "job" not in audit_record("operator:ssh", "a.b", "accepted")
+
+
+def test_an_identity_line_carries_every_party_and_leaves_out_what_is_unknown() -> None:
+    parties = {"via": "ssh", "credential": "cr_a", "client": "ci", "executor": "svc:job-worker",
+               "project": {"id": "pj_a", "name": "shop"}, "approver": "pr_b", "receipt": "rc_a"}
+    line = audit_record("pr_a", "project.deploy", "accepted", params={}, **parties)
+    assert line | parties | {"principal": "pr_a"} == line
+    assert set(audit_record("operator:ssh", "a.b", "accepted")) == {
+        "ts", "principal", "action", "outcome", "params"}

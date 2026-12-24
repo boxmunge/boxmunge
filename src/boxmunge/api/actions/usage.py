@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_BOX
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
@@ -72,7 +73,7 @@ def _usage_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 ACTIONS = (
     Action(
-        name="usage.get", tier=Tier.OBSERVE,
+        name="usage.get", tier=Tier.OBSERVE, scope=SCOPE_BOX,
         summary="Each project's CPU seconds and web requests and bytes out over 24 h, 7 d or 30 d, "
                 "per environment (production, staging), with the rest of the box's, for "
                 "share-of-box charts (persisted across restarts).",

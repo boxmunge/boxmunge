@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, get_args
 
+from boxmunge.access.presets import SCOPE_PROJECT
 from boxmunge.api.actions._common import PROJECT_PARAM, existing_project
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
@@ -56,7 +57,7 @@ def _iso(timestamp: str) -> str:
 
 ACTIONS = (
     Action(
-        name="backups.list", tier=Tier.OBSERVE,
+        name="backups.list", tier=Tier.OBSERVE, scope=SCOPE_PROJECT,
         summary="A project's encrypted backup snapshots, newest first, with kind, time "
                 "and signature status.",
         params=obj({"project": PROJECT_PARAM}),

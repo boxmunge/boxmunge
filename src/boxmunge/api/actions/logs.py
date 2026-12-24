@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_FILTERED, SCOPE_PROJECT
 from boxmunge.api.actions._common import PROJECT_PARAM, TAIL_MAX, deployed_project
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
@@ -113,13 +114,13 @@ def _entry_view(entry: dict[str, Any]) -> dict[str, Any]:
 
 ACTIONS = (
     Action(
-        name="project.logs", tier=Tier.OBSERVE,
+        name="project.logs", tier=Tier.OBSERVE, scope=SCOPE_PROJECT,
         summary="The newest lines of a project's container logs, for one service or all.",
         params=LOGS_PARAMS, result=LOGS_RESULT, handler=_project_logs,
         cli="logs", mcp=True,
     ),
     Action(
-        name="oplog.query", tier=Tier.OBSERVE,
+        name="oplog.query", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Entries from the operational log (deploys, backups, health, CVE "
                 "decisions), filtered.",
         params=OPLOG_PARAMS, result=obj({"entries": arr(OPLOG_ENTRY)}),

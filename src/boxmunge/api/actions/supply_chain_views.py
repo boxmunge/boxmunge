@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_FILTERED, SCOPE_PROJECT
 from boxmunge.api.actions._common import NO_PARAMS, PROJECT_PARAM, deployed_project
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
@@ -78,13 +79,13 @@ def _project(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 ACTIONS = (
     Action(
-        name="supply_chain.summary", tier=Tier.OBSERVE,
+        name="supply_chain.summary", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Each service of Caddy and every project with its protection tier, approved "
                 "digest and soak state; tier counts.",
         params=NO_PARAMS, result=SUMMARY, handler=_summary, cli="supply-chain", mcp=True,
     ),
     Action(
-        name="supply_chain.project", tier=Tier.OBSERVE,
+        name="supply_chain.project", tier=Tier.OBSERVE, scope=SCOPE_PROJECT,
         summary="One project's services with their protection tier, approved digest and "
                 "soak state.",
         params=obj({"project": PROJECT_PARAM}), result=TARGET, handler=_project,

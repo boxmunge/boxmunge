@@ -15,7 +15,9 @@ from boxmunge.docker_containers import LocalImage
 from boxmunge.resume_plan import images
 from boxmunge.staged_release import release_dir, slot_dir
 from boxmunge.supply_chain.release_digests import ReleaseDigests
+from tests.access_helpers import AGENT, AGENT_KEY, make_document, make_view
 from tests.api import test_plugin_authorization as shared
+from tests.api.fakes import StubHost
 from tests.stage_helpers import V1, V2, staging_docker_off
 from tests.test_promote_digests import _bundles, registry
 
@@ -273,3 +275,44 @@ def test_candidate_image_remedy_stages_the_exact_candidate(paths, tmp_path, monk
         _candidate_images(paths, "myapp", tmp_path, {}, {}, ref)
     assert "docker pull registry.example.com/web:1" in str(exc.value)
     assert f"stage myapp --ref {ref}" in str(exc.value)
+
+
+def _project_key(paths):
+    """An invoker whose access file gives a project key `maintain` on myapp."""
+    from boxmunge.access.tombstones import GENESIS
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.audit import AuditLog
+    from boxmunge.api.invoke import Invoker
+    document = make_document()
+    document["projects"] = {"myapp": document["projects"]["shop"], "blog": document["projects"]["blog"]}
+    view = make_view(b"", GENESIS, document)
+    grants = [g for g in view.access.grants if g.principal == AGENT]
+    invoker = Invoker(build_registry(), paths, StubHost(), AuditLog(paths.audit_log, create=True),
+                      jobs=True, access=lambda: view)
+    return invoker, Principal.project_agent(AGENT, "ssh", AGENT_KEY, grants)
+
+
+def test_a_project_keys_promote_is_queued_with_its_pinned_plan(staged, paths, registry):
+    invoker, key = _project_key(paths)
+    record = invoker.invoke("project.promote", {"project": "myapp"}, key).data
+    targets = read(paths, record)["plan"]["targets"]
+    assert targets["slot"] and targets["digests"]["images"]["web"]["digest"] == registry.tag
+
+
+def test_a_project_key_may_not_change_the_projects_policy(staged, paths):
+    path = release_dir(slot_dir(paths, "myapp")) / "manifest.yml"
+    path.write_text(yaml.safe_dump(yaml.safe_load(path.read_text()) | {"future_policy": True}))
+    invoker, key = _project_key(paths)
+    with pytest.raises(ActionError) as exc:
+        invoker.invoke("project.promote", {"project": "myapp"}, key)
+    assert exc.value.code is ErrorCode.GOVERNED_CHANGE
+    assert not list(paths.jobs_queue.glob("*.json"))
+
+
+def test_a_plugins_refusal_without_a_plan_names_the_command_over_ssh():
+    from boxmunge.api.plans import require_plugin_plan
+    with pytest.raises(ActionError) as caught:
+        require_plugin_plan("project.nosuch")
+    assert caught.value.message == (
+        "project.nosuch has no complete pinned execution plan yet. Run its command over SSH; "
+        "this API will not execute an unpinned plugin call.")
