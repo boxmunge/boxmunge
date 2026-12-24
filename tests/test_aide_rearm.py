@@ -111,3 +111,21 @@ def test_a_marker_that_is_not_a_generation_fails_loudly(tmp_path) -> None:
     assert result.returncode != 0 and runs == "" and "not a rebaseline generation" in result.stderr
     assert "/opt/bm/config Full" in (conf / "90_boxmunge").read_text(), "the rules are written all the same"
     assert _marker(tmp_path) == "garbage\n"
+
+
+def test_install_starts_the_rebuild_after_its_last_step_that_writes() -> None:
+    """A file written behind the rebuild's disk walk would be listed as added every day, and an
+    install that stops early must not have started one."""
+    lines = (BOOTSTRAP.parent / "install.sh").read_text().splitlines()
+    assert "set -euo pipefail" in lines
+    steps = [(number, name) for number, line in enumerate(lines) if not line.lstrip().startswith("#")
+             for name in re.findall(r"/bootstrap/([a-z0-9-]+\.sh)", line)]
+    [rebuild] = [number for number, name in steps if name == "aide-dropin.sh"]
+    after = {name for number, name in steps if number > rebuild}
+    assert after == {"installer-fingerprint.sh"}, "only the record of the finished run comes later"
+    before = {name for number, name in steps if number < rebuild}
+    assert {"deploy-keys.sh", "access-helper.sh", "plugin-access.sh", "systemd-units.sh"} <= before
+    for last in ('"${BOXMUNGE_ROOT}/bin/boxmunge-upgrade" install-sudoers',
+                 '    echo "${INSTALLED_VERSION}" > "${BOXMUNGE_ROOT}/config/version"'):
+        assert lines.index(last) < rebuild
+    assert rebuild < lines.index("fail_if_incomplete"), "a rebuild that did not start marks the install incomplete"
