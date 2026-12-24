@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import json
 from dataclasses import replace
 
 import pytest
@@ -10,8 +11,11 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.principal import Principal
 from boxmunge.api.webauthn import decode
 from boxmunge.commands.deploy import run_deploy
+from boxmunge.commands.log_cmd import query_log
 from boxmunge.commands.stage_cmd import run_stage
 from boxmunge.docker_containers import LocalImage
+from boxmunge.log import _reset_logger
+from boxmunge.release_pin import SESSION_VAR
 from boxmunge.resume_plan import images
 from boxmunge.staged_release import release_dir, slot_dir
 from boxmunge.supply_chain.release_digests import ReleaseDigests
@@ -20,6 +24,7 @@ from tests.api import test_plugin_authorization as shared
 from tests.api.fakes import StubHost
 from tests.stage_helpers import V1, V2, staging_docker_off
 from tests.test_promote_digests import _bundles, registry
+from tests.test_proxy_names import _deployed, _manifest
 
 system = shared.system
 registry = registry
@@ -101,6 +106,36 @@ def test_code_and_caddy_drift_invalidate_plan(staged, paths):
     with pytest.raises(ActionError) as exc:
         revalidate("project.promote", params, paths, plan)
     assert exc.value.code is ErrorCode.STALE_APPROVAL
+
+
+def test_a_failed_recheck_is_logged_as_the_projects_keys_may_read_it(staged, paths, capfd):
+    """After the plan was made, project myapp-web took the name of a container
+    of myapp's service web. The owner is told which project it is."""
+    params, whose = {"project": "myapp"}, "project myapp-web's service 1"
+    plan = resolve("project.promote", params, paths)
+    _deployed(paths, "myapp-web", _manifest("myapp-web", "1"))
+    with pytest.raises(ActionError) as refused:
+        resolve("project.promote", params, paths)
+    assert refused.value.code is ErrorCode.UNAVAILABLE and whose in refused.value.message
+    _reset_logger()   # it keeps the stderr of its first entry
+    capfd.readouterr()
+    with pytest.raises(ActionError) as stale:
+        revalidate("project.promote", params, paths, plan)
+    assert stale.value.code is ErrorCode.STALE_APPROVAL
+    assert whose in capfd.readouterr().err   # a job's events
+    logged = [e for e in query_log(paths).entries if e["project"] == "myapp"]
+    entry = next(e for e in logged if e["component"] == "api-plans")
+    assert "another project on this box" in entry["msg"] and "Traceback" in entry["detail"]["traceback"]
+    assert "myapp-web's" not in json.dumps(logged)
+
+
+def test_a_project_key_is_not_told_which_project_a_plan_clashes_with(staged, paths, monkeypatch):
+    _deployed(paths, "myapp-web", _manifest("myapp-web", "1"))
+    monkeypatch.setenv(SESSION_VAR, "1")
+    with pytest.raises(ActionError) as refused:
+        resolve("project.promote", {"project": "myapp"}, paths)
+    body = json.dumps(refused.value.to_dict())
+    assert "another project on this box" in body and "myapp-web's" not in body
 
 
 def test_host_hook_and_unpinned_records_stay_on_ssh(staged, paths, monkeypatch):

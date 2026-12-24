@@ -15,6 +15,7 @@ from typing import Any
 
 from boxmunge import fs_nofollow
 from boxmunge.log import log_error
+from boxmunge.name_clash import ToldError, reworded, told, worded_for_keys
 from boxmunge.api.admission import canonical
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.paths import BoxPaths
@@ -28,6 +29,17 @@ PLUGIN_READY = frozenset({
     "project.pause", "project.backup", "project.unstage", "project.restore", "project.resume",
     "project.stage", "project.deploy", "project.promote", "project.rollback", "project.rescan", "app.action",
 })
+
+
+class PlanUnavailable(ToldError, ActionError):
+    """The targets cannot be resolved. `reason` may be a Clash: `message` is
+    worded for the caller, str() for whoever reads it."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(ErrorCode.UNAVAILABLE, reworded(lambda word: (
+            f"Cannot pin this action safely: {word(reason)}. Inspect the project and run "
+            f"its command over SSH.")))
+        self.message = told(self.problem)
 
 
 def file_hash(path: Path, *, within: Path | None = None) -> str | None:
@@ -116,7 +128,7 @@ def resolve(name: str, params: dict[str, Any], paths: BoxPaths) -> dict[str, Any
     except ActionError:
         raise
     except (*PROJECT_INPUT_ERRORS, ValueError, DockerError, IntakeError, SourceError, DeployRefused, RollbackUnavailable) as exc:
-        raise ActionError(ErrorCode.UNAVAILABLE, f"Cannot pin this action safely: {exc}. Inspect the project and run its command over SSH.") from exc
+        raise PlanUnavailable(exc.problem if isinstance(exc, ToldError) else str(exc)) from exc
 
 
 def require_plan(name: str, *, resolver, project_key: bool = False) -> None:
@@ -139,9 +151,10 @@ def revalidate(name: str, params: dict[str, Any], paths: BoxPaths,
     try:
         current = resolver(params, paths) if resolver else resolve(name, params, paths)
     except Exception as exc:
-        log_error("api-plans", f"{name} revalidation failed: {type(exc).__name__}: {exc}",
-                  paths, project=params.get("project"),
-                  detail={"traceback": traceback.format_exc()})
+        with worded_for_keys():   # the entry is the project's, so its keys read it
+            log_error("api-plans", f"{name} revalidation failed: {type(exc).__name__}: {exc}",
+                      paths, project=params.get("project"),
+                      detail={"traceback": traceback.format_exc()})
         raise ActionError(ErrorCode.STALE_APPROVAL,
                           "The approved target cannot be resolved now. Nothing was run. "
                           "Inspect the project and request a new approval.") from exc
