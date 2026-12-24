@@ -134,8 +134,11 @@ def _manifest(paths):
 def test_a_missing_script_comes_back_as_could_not_run(paths):
     from boxmunge.commands.check import run_smoke_in_container
     with patch("boxmunge.service_exec.run_bounded", _MissingScript()):
-        result = run_smoke_in_container(paths.project_dir(NAME), _manifest(paths), ["compose.yml"])
-    assert result.could_not_run and result.service == "web"
+        done = run_smoke_in_container(paths.project_dir(NAME), _manifest(paths), ["compose.yml"])
+        unfinished = run_smoke_in_container(paths.project_dir(NAME), _manifest(paths),
+                                            ["compose.yml"], finish=False)
+    assert done.could_not_run and done.service is None
+    assert unfinished.could_not_run and unfinished.service == "web"
 
 
 def test_a_missing_script_is_not_retried_after_a_start(paths):
