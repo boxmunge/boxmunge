@@ -13,6 +13,10 @@ One object, written with write_state under a short lock of its own:
 - `scheduled`: a scheduled run that has not reached its own end: at, and
   invocation (systemd's id for that start of the service). One stopped on
   the way, between attempts too, leaves it for the health tick to judge.
+  `recorded` once the tick has written the result of one the box ended.
+- `settled`: the invocation of the last scheduled run whose end is known. A
+  start of the service that is neither this nor in `scheduled` ended before
+  it could write anything.
 - `alerted`: the failure the operator was told of: outcome, since.
 - `first_at`: when the box first kept this record, so that a box that never
   passes is noticed, and a new one is not.
@@ -98,6 +102,8 @@ def _check(data: dict[str, Any]) -> None:
             _check_entry(key, data[key], "at", texts)
     if "alerted" in data:
         _check_entry("alerted", data["alerted"], "since", ("outcome",))
+    if not isinstance(data.get("settled", ""), str):
+        raise TypeError("settled is not text")
     if not isinstance(data.get("not_run_count", 0), int):
         raise TypeError("not_run_count is not a number")
 
@@ -167,12 +173,13 @@ def skipped(paths: BoxPaths, reason: str) -> None:
         skipped={"at": stamp(now_utc()), "reason": line(reason, REASON_LIMIT)}))
 
 
-def stopped_for_upgrade(paths: BoxPaths) -> None:
-    """The scheduled run made way for an upgrade: a skip, not a result."""
+def stopped_for_upgrade(paths: BoxPaths, invocation: str) -> None:
+    """That scheduled run made way for an upgrade: a skip, not a result."""
     def change(data: dict[str, Any]) -> None:
         data["skipped"] = {"at": stamp(now_utc()),
                            "reason": "stopped because an upgrade or rollback started"}
         data.pop("scheduled", None)
+        data["settled"] = invocation
         if data.get("running", {}).get("trigger") == SCHEDULED:
             del data["running"]
     _update(paths, change)
@@ -183,11 +190,31 @@ def scheduled_began(paths: BoxPaths, invocation: str) -> None:
         scheduled={"at": stamp(now_utc()), "invocation": invocation}))
 
 
+def ended_by_box(paths: BoxPaths, step: str, reason: str) -> None:
+    """Keep, once, the result of the `scheduled` run, which the box ended. It
+    takes the place of the run's own "interrupted" one, and leaves a verdict
+    that run reached, or a later run's result, alone."""
+    def change(data: dict[str, Any]) -> None:
+        entry, last = data["scheduled"], data.get("result")
+        if entry.get("recorded"):
+            return
+        entry["recorded"] = True
+        since = last is not None and when(last["at"]) >= when(entry["at"])
+        if since and (last["trigger"], last["outcome"]) != (SCHEDULED, COULD_NOT_RUN):
+            return
+        if not (since and last["step"] == "interrupted"):
+            data["not_run_count"] = data.get("not_run_count", 0) + 1
+        data["result"] = {"outcome": COULD_NOT_RUN, "at": stamp(now_utc()), "step": step,
+                          "reason": line(reason, REASON_LIMIT), "trigger": SCHEDULED}
+    _update(paths, change)
+
+
 def scheduled_over(paths: BoxPaths, invocation: str) -> None:
-    """Forget that scheduled run; a later one's entry is left as it is."""
+    """The end of that scheduled run is known; a later one's entry is left as it is."""
     def change(data: dict[str, Any]) -> None:
         if data.get("scheduled", {}).get("invocation") == invocation:
             del data["scheduled"]
+            data["settled"] = invocation
     _update(paths, change)
 
 

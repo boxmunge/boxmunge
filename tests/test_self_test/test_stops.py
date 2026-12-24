@@ -4,6 +4,7 @@ the box, its own time limit, another run, or a directory that is not its own."""
 from __future__ import annotations
 
 import re
+import signal
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -125,6 +126,60 @@ def test_what_the_box_ended_is_named(paths, box, root, sent, unit, monkeypatch, 
         sched.alert_time_limit(paths)
     (_, body, _), = sent
     assert says in body
+    result = rec.load(paths)["result"]
+    assert (result["outcome"], f"Step {result['step']}") == ("could_not_run", says)
+    assert rec.load(paths)["not_run_count"] == 1, "in place of the run's own `interrupted`"
+
+
+@pytest.mark.parametrize("result, step", [("timeout", "time-limit"), ("oom-kill", "out-of-memory")])
+def test_a_run_the_box_ended_before_it_wrote_anything(paths, root, sent, unit, result, step):
+    unit["Result"] = result
+    for _ in range(3):
+        sched.tick(paths)
+        sched.alert_time_limit(paths)
+    (title, body, _), = sent
+    record = rec.load(paths)
+    assert title == "Self-test could not run" and f"Step {step}" in body
+    assert (record["result"]["step"], record["not_run_count"]) == (step, 1)
+    assert "scheduled" not in record and record["settled"] == ONE
+    unit["InvocationID"] = "two"   # it happens again a week later
+    sched.alert_time_limit(paths)
+    assert len(sent) == 2 and rec.load(paths)["not_run_count"] == 2
+
+
+@pytest.mark.parametrize("state", [
+    {"Result": "exit-code"}, {"Result": "signal"}, {"ActiveState": "activating"},
+    {"ActiveState": "inactive", "Result": "success", "InvocationID": ""},
+])
+def test_an_unknown_start_the_box_did_not_end_is_left_alone(paths, root, sent, unit, state):
+    unit.update(state)
+    sched.alert_time_limit(paths)
+    assert rec.load(paths) == {} and sent == []
+
+
+def test_a_run_killed_after_its_end_was_recorded_is_not_judged(paths, box, root, sent, unit):
+    _scheduled(paths)
+    unit["Result"] = "oom-kill"
+    sched.alert_time_limit(paths)
+    assert rec.load(paths)["result"]["outcome"] == "passed" and sent == []
+
+
+def test_a_later_runs_result_is_not_replaced(paths, box, root, sent, unit, monkeypatch):
+    _stopped_run(paths, box, monkeypatch)
+    box.healthy, box.rows = [True, True], [3, 0, 3]
+    assert st.run_self_test(paths) == 0
+    sched.alert_time_limit(paths)
+    record = rec.load(paths)
+    assert record["result"]["outcome"] == "passed" and record["not_run_count"] == 0
+
+
+def test_a_retried_alert_counts_the_run_once(paths, box, root, unit, monkeypatch):
+    monkeypatch.setattr(self_test_alerts, "has_channel", lambda _paths: True)
+    monkeypatch.setattr(self_test_alerts, "notify", lambda *_a, **_k: False)
+    _stopped_run(paths, box, monkeypatch, "between attempts")
+    for _ in range(3):
+        sched.alert_time_limit(paths)
+    assert rec.load(paths)["not_run_count"] == 2, "the attempt's own, and the run's"
 
 
 def test_an_undelivered_alert_is_sent_again(paths, box, root, sent, unit, monkeypatch):
@@ -253,8 +308,10 @@ def test_an_attempt_fits_in_the_time_auto_update_waits():
 
 def test_a_scheduled_attempt_that_takes_too_long_is_stopped_and_tried_again(
         paths, box, root, sent, monkeypatch):
-    monkeypatch.setattr(st, "STEPS_LIMIT", 0.05)
-    monkeypatch.setattr(st, "_step_build", lambda *_a: time.sleep(30))
+    def build(*_a):   # the attempt's time runs out here, however slow this machine is
+        signal.setitimer(signal.ITIMER_REAL, 0.05)
+        time.sleep(30)
+    monkeypatch.setattr(st, "_step_build", build)
     began = time.monotonic()
     assert _scheduled(paths) == (1, [600, 600])
     assert time.monotonic() - began < 20
@@ -336,18 +393,25 @@ def test_what_the_self_test_did_not_make_is_never_touched(paths, box, tmp_path, 
 
 
 def _killed_writing_its_marker(paths, monkeypatch) -> Path:
-    """The directory as a kill right before the marker's rename leaves it."""
-    directory, names = paths.project_dir(st.CANARY_PROJECT), []
+    """What the real atomic_write_text leaves when the run is killed right
+    before the marker's rename: a kill unlinks nothing."""
+    directory = paths.project_dir(st.CANARY_PROJECT)
 
-    def rename(src, _dst, **_fds):
-        names.append(src)
+    def rename(*_a, **_fds):
         raise Stopped
     with monkeypatch.context() as m:
         m.setattr("boxmunge.fileutil.os.rename", rename)
+        m.setattr("boxmunge.fileutil.os.unlink", lambda *_a, **_k: None)
         with pytest.raises(Stopped):
             st._install_canary(st._canary_project_path(), directory)
-    (directory / names[0]).write_text("")   # a kill unlinks nothing
-    return directory / names[0]
+    temp, = directory.iterdir()
+    return temp
+
+
+def test_the_marker_atomic_write_text_left_half_written_is_ours(paths, box, monkeypatch):
+    temp = _killed_writing_its_marker(paths, monkeypatch)
+    assert re.fullmatch(r"\.\.self-test-canary\.[0-9a-f]{12}\.tmp", temp.name)
+    st._require_ours(temp.parent)
 
 
 def test_a_run_killed_writing_its_marker_is_cleared(paths, box, monkeypatch):
@@ -422,7 +486,7 @@ AT = "2026-12-01T00:00:00+00:00"
     {"skipped": {"at": AT}}, {"skipped": {"at": AT, "reason": 3}}, {"skipped": "yes"},
     {"scheduled": {"at": AT}}, {"scheduled": {"at": AT, "invocation": None}},
     {"running": {"at": AT}}, {"restore_failure": {"at": AT, "outcome": "restore_failed"}},
-    {"alerted": {"since": AT}}, {"alerted": []},
+    {"alerted": {"since": AT}}, {"alerted": []}, {"settled": 3},
 ])
 def test_a_record_with_a_missing_or_wrong_field_is_refused(paths, entry):
     from boxmunge.health_checks.self_test import check_self_test

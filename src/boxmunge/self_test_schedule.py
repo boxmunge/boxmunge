@@ -5,17 +5,19 @@ tidy-up after a run that was killed.
 Each attempt holds upgrade.lock, so no upgrade starts under it: auto-update
 waits for it (longer than an attempt may take), and an upgrade or rollback
 the owner starts stops the run (self_test_stop), or kills it after 90
-seconds; either is then a skip. The lock is let go between attempts. The run is skipped, and the reason recorded, while an
-upgrade holds the lock or is in probation (a restore ends probation, which
-is not this run's to do), while a user-namespace migration is open, and
-when a shutdown is scheduled within the time a run can take.
+seconds; either is then a skip. The lock is let go between attempts. The run
+is skipped, and the reason recorded, while an upgrade holds the lock or is in
+probation (a restore ends probation, which is not this run's to do), while a
+user-namespace migration is open, and when a shutdown is scheduled within the
+time a run can take.
 
 Only a run that could not get as far as judging the backup is tried again,
 one that found another self-test running included.
 
-A run that systemd stopped (the service's time limit, memory) cannot tell that from `systemctl stop`
-or a shutdown: each is a SIGTERM. The health tick sends its alert, from
-systemd's result for that start of the service.
+A run that systemd stopped (the service's time limit, memory) cannot tell
+that from `systemctl stop` or a shutdown: each is a SIGTERM, or a SIGKILL that
+may come before the run wrote anything. The health tick records it and sends
+its alert, from systemd's result for that start of the service.
 """
 from __future__ import annotations
 
@@ -115,16 +117,16 @@ def run_scheduled(paths: BoxPaths, *, sleep: Callable[[float], None] = time.slee
         code = _run_attempts(paths, sleep)
     except BaseException:
         if stopped_for_upgrade(paths, invocation):
-            _made_way(paths)
+            _made_way(paths, invocation)
         raise
     if invocation:
         alerts.keep(paths, lambda: rec.scheduled_over(paths, invocation))
     return code
 
 
-def _made_way(paths: BoxPaths) -> None:
+def _made_way(paths: BoxPaths, invocation: str) -> None:
     log_operation(COMPONENT, "Weekly self-test skipped: an upgrade or rollback started", paths)
-    alerts.keep(paths, lambda: rec.stopped_for_upgrade(paths))
+    alerts.keep(paths, lambda: rec.stopped_for_upgrade(paths, invocation))
 
 
 def _run_attempts(paths: BoxPaths, sleep: Callable[[float], None]) -> int:
@@ -177,6 +179,7 @@ def tick(paths: BoxPaths) -> None:
 def _clear_dead_run(paths: BoxPaths) -> None:
     record = rec.load(paths)
     running = record.get("running")
+    invocation = record.get("scheduled", {}).get("invocation")
     foreign = None
     try:
         self_test_cmd.clear_canary(paths)
@@ -185,8 +188,8 @@ def _clear_dead_run(paths: BoxPaths) -> None:
     else:
         log_operation(COMPONENT, "Cleared what an interrupted self-test left behind", paths)
     if (running is not None and running["trigger"] == rec.SCHEDULED
-            and stopped_for_upgrade(paths, record.get("scheduled", {}).get("invocation"))):
-        _made_way(paths)
+            and stopped_for_upgrade(paths, invocation)):
+        _made_way(paths, invocation)
     elif running is not None:
         rec.finished(paths, rec.COULD_NOT_RUN, "interrupted",
                      f"the run started at {running['at']} was stopped before it finished",
@@ -206,24 +209,32 @@ def _service_state() -> dict[str, str]:
 
 
 def alert_time_limit(paths: BoxPaths) -> None:
-    """Root's health tick: alert, once, for a scheduled run the box itself
-    ended (ENDED_BY_BOX). One the owner, an upgrade or a shutdown stopped is
+    """Root's health tick: record and alert, once, a scheduled run the box
+    itself ended (ENDED_BY_BOX), one that ended while it was still starting
+    included. One the owner, an upgrade or a shutdown stopped is
     forgotten quietly; after a reboot systemd no longer knows the run's
     invocation. An alert no channel took is sent again at the next tick, for
     ALERT_RETRY, unless there is no channel to take it."""
-    stopped = rec.load(paths).get("scheduled")
-    if stopped is None:
-        return
     state = _service_state()
+    record = rec.load(paths)
+    stopped = record.get("scheduled")
+    if stopped is None:
+        if (state["ActiveState"] != "failed" or state["Result"] not in ENDED_BY_BOX
+                or state["InvocationID"] in ("", record.get("settled"))):
+            return
+        # It wrote nothing, so it is dated by the first tick after it.
+        rec.scheduled_began(paths, state["InvocationID"])
+        stopped = rec.load(paths)["scheduled"]
     same = state["InvocationID"] == stopped["invocation"]
     if same and state["ActiveState"] not in ("inactive", "failed"):
         return   # still running, or still cleaning up
     if stopped_for_upgrade(paths, stopped["invocation"]):
-        _made_way(paths)
+        _made_way(paths, stopped["invocation"])
         return
     if same and state["Result"] in ENDED_BY_BOX:
         step, ended = ENDED_BY_BOX[state["Result"]]
-        why = f"the run started at {stopped['at']} {ended}"
+        why = f"the run of {stopped['at']} {ended}"
+        rec.ended_by_box(paths, step, why)
         if (not alerts.alert_failure(paths, rec.COULD_NOT_RUN, step, why)
                 and alerts.has_channel(paths)):
             if rec.now_utc() - rec.when(stopped["at"]) < ALERT_RETRY:
