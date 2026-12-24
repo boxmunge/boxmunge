@@ -106,6 +106,7 @@ ELSEWHERE: dict[Site, str] = {
     ("project_yaml.py", "read_project_bytes"): "test_remaining_raw_reads.py",
     ("secrets.py", "_parse"): "test_remaining_raw_reads.py",
     ("root_health_scrub.py", "_read"): "test_root_health_scrub.py (a linked secrets file raises, so no record is written)",
+    ("recovery/private.py", "_read"): "test_recovery_run.py (a linked env file ends the rehearsal, by name)",
     ("tui/project_detail.py", "_caddy_text"): "test_remaining_raw_reads.py",
 }
 

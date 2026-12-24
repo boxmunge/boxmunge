@@ -124,6 +124,18 @@ def test_what_the_copy_prints_is_kept_without_its_values(world: World, monkeypat
     assert not [value for value in said if value in kept]
 
 
+def test_a_linked_env_file_is_not_read(world: World, monkeypatch) -> None:  # noqa: F811
+    world.add()
+    shop = world.paths.project_dir("shop")
+    (shop / "elsewhere").write_text("KEY=of-another\n")
+    (shop / "app.env").symlink_to(shop / "elsewhere")
+    given = model("shop")
+    given["services"]["web"]["env_file"] = [{"path": str(shop / "app.env"), "required": True}]
+    monkeypatch.setattr(run, "production_model", lambda _paths, _project: given)
+    assert str(shop / "app.env") in ends(world, COULD_NOT_RUN, "isolation")["reason"]
+    assert "create" not in world.events
+
+
 @pytest.mark.parametrize("fields, state", [
     ({"health": "unhealthy"}, "unhealthy"),
     ({"running": False, "exit_code": 3}, "exited with code 3"),
