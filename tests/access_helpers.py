@@ -13,6 +13,7 @@ from boxmunge.access.ids import parse_public_key
 from boxmunge.access.schema import parse_access
 from boxmunge.access.tombstones import GENESIS, next_tombstone, read_ledger
 from boxmunge.access.view import AccessView
+from boxmunge.commands.release_seam import PROJECT_SESSION
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=timezone.utc)
 T = "2026-01-31T09:00:00Z"
@@ -131,3 +132,26 @@ def make_view(data, head, document=None, **options):
     document = document or make_document()
     document["tombstones"]["head"] = head
     return AccessView(parse_document(document), read_ledger(data, head, **options))
+
+
+def put_access(paths, document=None, *revocations):
+    """Write the access file and its tombstones as the box holds them."""
+    from boxmunge.access import store
+    document = document or make_document()
+    data, entries = make_chain(*revocations)
+    if entries:
+        document["tombstones"]["head"] = entries[-1].hash
+        store.ensure_state_directory(paths)
+        paths.access_tombstones.write_bytes(data)
+        paths.access_tombstones.chmod(0o644)
+    store.write_access(paths, parse_document(document))
+
+
+def open_with_key(monkeypatch, tmp_path, n):
+    """This process is an SSH session that key *n* opened."""
+    file = tmp_path / f"sshauth.{n}"
+    file.write_text(f"publickey {make_key(n).line}\n")
+    monkeypatch.setenv("SSH_USER_AUTH", str(file))
+    # The shell sets this one itself; the test must leave none behind.
+    monkeypatch.setenv(PROJECT_SESSION, "1")
+    monkeypatch.delenv(PROJECT_SESSION)

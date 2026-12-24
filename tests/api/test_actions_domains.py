@@ -12,8 +12,11 @@ from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.docker import DockerError
 from boxmunge.paths import BoxPaths
+from tests.access_helpers import put_access
 from tests.api.fakes import StubHost, make_invoker
 from tests.test_domain_index import deploy, stage
+
+pytestmark = pytest.mark.usefixtures("owner_session")
 
 WEBUI = Principal.plugin("webui")
 
@@ -39,6 +42,7 @@ def _cli(paths: BoxPaths, argv: list[str], monkeypatch, capsys) -> tuple[int, st
 
 @pytest.fixture
 def box(paths: BoxPaths) -> BoxPaths:
+    put_access(paths)
     deploy(paths, "shop", ["example.com", "www.example.com"])
     deploy(paths, "wild", ["*.example.org"])
     stage(paths, "shop", ["example.com"])

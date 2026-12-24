@@ -9,8 +9,9 @@ from boxmunge.api.actions import build_registry
 from boxmunge.api.ceremonies import Ceremonies
 from boxmunge.api.passkeys import PasskeyStore
 from boxmunge.api.plugin_grants import PluginGrants
-from boxmunge.api.principal import Principal
+from boxmunge.api.principal import Principal, PrincipalKind
 from boxmunge.api.result import ActionError
+from boxmunge.commands.action_call import session_principal
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -40,13 +41,20 @@ def setup_locked(paths, host):
     print("UI keys created. Install the gate, then run ui enroll over SSH.")
 
 
+def _owner(paths) -> Principal:
+    """Whoever runs this, before anything speaks to the root service for them."""
+    principal = session_principal(paths)
+    if principal.kind is not PrincipalKind.OPERATOR:
+        raise PermissionError("ui is the owner's; a project key may not run it.")
+    return principal
+
+
 def run(args, paths):
     if not args:
         usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys, walls, theme, or auth-host.")
     from boxmunge.api import root_state
     from boxmunge.api.local_rpc import Operator
     remote = os.geteuid() != root_state.OWNER
-    principal = Principal.operator("supervisor" if os.geteuid() == 0 else "ssh")
     if args[0] == "enable":
         parsed = parse_args("ui", args[1:], min_positional=1, max_positional=1, flags={"--all-projects"})
         from boxmunge.ui_enable import enable
@@ -104,6 +112,7 @@ def run(args, paths):
         run_app_keys(args[1:], paths)
     elif args[:2] == ["sessions", "list"]:
         parsed = parse_args("ui", args[2:], flags={"--json"})
+        _owner(paths)
         records = Operator().sessions()
         print(json.dumps(records, indent=2) if parsed.has("--json") else
               "\n".join(f"{record['id']}  {record['host']}  {record['credential']}" for record in records) or "No browser sessions.")
@@ -111,10 +120,12 @@ def run(args, paths):
         parsed = parse_args("ui", args[2:], max_positional=1)
         if len(parsed.positional) != 1:
             usage_error("ui", "sessions revoke needs one id from ui sessions list")
+        _owner(paths)
         Operator().revoke_session(parsed.positional[0])
         print("Browser session revoked. Its unused session proofs are now refused.")
     elif args[:2] == ["passkeys", "list"]:
         parsed = parse_args("ui", args[2:], flags={"--json"})
+        principal = _owner(paths)
         keys = (Operator() if remote else PasskeyStore(paths)).listing(principal)
         print(json.dumps(keys, indent=2) if parsed.has("--json") else
               "\n".join(f"{key['credential_id']}  {key['label']}" for key in keys) or "No passkeys. Run ui enroll.")
@@ -122,10 +133,11 @@ def run(args, paths):
         parsed = parse_args("ui", args[2:], max_positional=1)
         if len(parsed.positional) != 1:
             usage_error("ui", "passkeys remove needs one credential id from ui passkeys list")
+        principal = _owner(paths)
         (Operator() if remote else PasskeyStore(paths)).remove(principal, parsed.positional[0])
         print("Passkey removed. Its browser sessions and unused approvals are now refused.")
     elif args[0] in {"enroll", "enrollment"}:
-        config = ui_config.read(paths)
+        principal, config = _owner(paths), ui_config.read(paths)
         service = Operator() if remote else Ceremonies(paths, config["auth_host"], build_registry(),
                              authorize_resource=PluginGrants(paths).authorize)
         if args[0] == "enroll":

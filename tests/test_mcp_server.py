@@ -5,6 +5,10 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.access_helpers import OWNER
+
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 
 class TestToolRegistration:
     """Test that _tool_* wrappers correctly delegate to run_* functions."""
@@ -240,7 +244,7 @@ class TestSupplyChainTools:
         ("supply_chain_untrust", {"project": "myapp", "id": "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"},
          "supply_chain.untrust", {"project": "myapp", "id": "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"}),
     ])
-    def test_decision_tools_run_their_action_as_the_agent(
+    def test_decision_tools_run_their_action_as_the_session(
             self, tool, arguments, action, params) -> None:
         from boxmunge.mcp_server import call_tool
         calls = []
@@ -251,7 +255,7 @@ class TestSupplyChainTools:
             return 0
         with patch("boxmunge.commands.supply_chain_decide.run_decision", fake):
             result = call_tool(tool, arguments)
-        assert calls == [(action, params, "agent:mcp(mcp-serve)")]
+        assert calls == [(action, params, OWNER)]
         assert result["success"] is True and result["messages"] == ["job x succeeded"]
 
     @pytest.mark.parametrize("arguments, action, params", [

@@ -8,7 +8,9 @@ was left queued, 1 when the job is not queued.
 """
 import re
 import sys
+from functools import partial
 
+from boxmunge.access import store
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.paths import BoxPaths
 
@@ -25,4 +27,5 @@ def cmd_run_job(args: list[str]) -> None:
     if not re.fullmatch(JOB_ID_PATTERN, job_id):
         usage_error("_run-job", f"{job_id!r} is not a job id (26 characters, a ULID)")
     paths = BoxPaths()
-    sys.exit(run_job(paths, job_id, build_registry(), LiveHost(paths)))
+    sys.exit(run_job(paths, job_id, build_registry(), LiveHost(paths),
+                     access=partial(store.load_view, paths)))

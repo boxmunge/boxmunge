@@ -22,6 +22,10 @@ def listener(paths, project, manifest, *, local=False):
         if os.geteuid() != 0 and not local:
             if paths.root != DEFAULT_ROOT:
                 raise StateError("This listener needs the installed host API or supervisor account to check it.")
+            from boxmunge.access import caller
+            if caller.is_deploy_session(os.environ):
+                if why := caller.key_project_refusal(paths, "check", project):
+                    raise StateError(why)
             from boxmunge.api.local_rpc import Client
             return Client().call("operator", {"operation": "app.health", "value": project})
         from boxmunge.userns.offset import required_offset

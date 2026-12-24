@@ -16,6 +16,8 @@ from boxmunge.plugin_store import PluginStore
 from tests.readiness_helpers import tree_state
 from tests import test_ui_enable as ui_tests
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 HOST, PIN = ui_tests.HOST, ui_tests.PIN
 box, published = ui_tests.box, ui_tests.published   # the ui enable fixtures
 NEW = replace(PIN, version="1.2.4")

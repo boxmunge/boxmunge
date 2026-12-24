@@ -137,11 +137,11 @@ def test_worker_rechecks_live_grant_before_action_validation(
 def test_worker_checks_non_plugin_tier_before_action_hooks(system, paths):
     invoker, *_ = system
     action = invoker._registry.get("project.backup")
-    # An operator job can become unauthorized when installed code raises its tier.
-    job = invoker.invoke(action.name, {"project": "myapp"}, Principal.operator()).data
+    # A job can become unauthorized when installed code raises its tier.
+    job = invoker.invoke(action.name, {"project": "myapp"}, Principal.agent("mcp-serve")).data
 
     def forbidden(*args):
-        pytest.fail("an unauthorized operator reached action validation")
+        pytest.fail("an unauthorized principal reached action validation")
 
     invoker._registry._actions[action.name] = replace(
         action, tier=Tier.PLATFORM, param_check=forbidden, state_check=forbidden)

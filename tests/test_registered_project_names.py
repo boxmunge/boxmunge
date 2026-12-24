@@ -20,6 +20,8 @@ from boxmunge.state import StateError
 from tests.api import test_plugin_authorization as shared
 from tests.test_reception import _make_bundle
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 system = shared.system
 LEGACY = 'boxmunge-web'
 

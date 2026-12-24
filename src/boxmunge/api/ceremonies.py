@@ -21,7 +21,7 @@ from boxmunge.api.param_tiers import param_tier_refusal
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.passkeys import PasskeyStore, _label, _operator
 from boxmunge.api.plans import resolution_lock, require_plugin_plan
-from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
+from boxmunge.api.principal import SUPERVISOR_VIA, Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
 from boxmunge.api.security_ceremony import SECURITY_READS, SETTINGS_OPERATIONS, WALL_OPERATIONS, approval_schema, plan as security_plan
@@ -231,8 +231,10 @@ class Ceremonies:
                 challenge = decode(record["challenge"], maximum=32)
                 if purpose == "enroll":
                     key = registration(response, challenge, self.rp_id)
-                    principal = record["payload"]["principal"]
-                    operator = Principal.operator(principal.partition(":")[2])
+                    kind, _, route = (principal := record["payload"]["principal"]).partition(":")
+                    # An id without a route is the owner's, who enrolled as root.
+                    operator = (Principal.operator(route) if kind == "operator" else
+                                Principal.owner(principal, SUPERVISOR_VIA, None))
                     self.keys.add(operator, key, record["payload"]["label"])
                 else:
                     key = self.keys.verify(response, challenge, self.rp_id)

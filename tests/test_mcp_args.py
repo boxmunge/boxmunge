@@ -14,6 +14,8 @@ import pytest
 
 from boxmunge.mcp_server import call_tool
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 
 def _refused(result: dict) -> str:
     assert result["success"] is False and result["exit_code"] == 2

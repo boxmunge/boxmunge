@@ -449,6 +449,29 @@ def paths(tmp_root: Path) -> BoxPaths:
     return BoxPaths(root=tmp_root)
 
 
+@pytest.fixture
+def owner_session(monkeypatch):
+    """The commands under test run in the owner's SSH session. Only a test that
+    asks for it has an identity: without one, every session is refused."""
+    from boxmunge.access.session import SessionIdentity
+    from tests.access_helpers import OWNER, OWNER_KEY
+
+    def resolve(paths, environ, now, *, via="ssh", client=None):
+        return SessionIdentity(OWNER, "owner", OWNER_KEY, via, "laptop", client, (), {}, None)
+    monkeypatch.setattr("boxmunge.access.caller.resolve_session", resolve)
+    monkeypatch.setattr("boxmunge.access.caller.running_as_root", lambda: False)
+
+
+@pytest.fixture
+def root_session(owner_session, monkeypatch):
+    """The commands under test run as root, on the supervisor's route."""
+    from boxmunge.access.session import SessionIdentity
+    from tests.access_helpers import OWNER
+    root = SessionIdentity(OWNER, "owner", None, "supervisor", "supervisor", None, (), {}, None)
+    monkeypatch.setattr("boxmunge.access.caller.supervisor_session", lambda paths: root)
+    monkeypatch.setattr("boxmunge.access.caller.running_as_root", lambda: True)
+
+
 @pytest.fixture(autouse=True)
 def _host_apt_config(monkeypatch, tmp_path_factory):
     """The host's 20auto-upgrades as a box with automatic updates has it, and

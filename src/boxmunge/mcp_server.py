@@ -10,6 +10,8 @@ import os
 import sys
 from typing import Any, BinaryIO, Callable
 
+from boxmunge import mcp_scope
+from boxmunge.access.session import SessionRefused
 from boxmunge.mcp_args import argument_problem
 from boxmunge.mcp_tool_defs import _DEFS_BY_NAME, _TOOL_DEFS
 from boxmunge.mcp_tools import _get_paths
@@ -22,14 +24,21 @@ def _handler(name: str) -> Callable[..., dict]:
     return _DEFS_BY_NAME[name]["handler"]
 
 
-def call_tool(name: str, arguments: dict | None) -> dict:
-    """Run tool `name`, after checking `arguments` against its schema."""
+def call_tool(name: str, arguments: dict | None, client: str | None = None) -> dict:
+    """Run tool `name` as whoever makes this request, asked now, after checking
+    `arguments` against its schema."""
+    paths = _get_paths()
+    try:
+        session = mcp_scope.session_for(paths, client)
+    except SessionRefused as e:
+        mcp_scope.record_no_session(paths, name, arguments, client)
+        return mcp_scope.refused(str(e))
     defn = _DEFS_BY_NAME.get(name)
     if defn is None:
         return {"success": False, "exit_code": 1,
                 "data": {}, "messages": [f"Unknown tool: {name}"]}
     arguments = {} if arguments is None else arguments
-    problem = argument_problem(defn["inputSchema"], arguments, paths=_get_paths())
+    problem = argument_problem(defn["inputSchema"], arguments, paths=paths)
     if problem:
         return {"success": False, "exit_code": 2, "data": {},
                 "messages": [f"ERROR: {name}: {problem}. Call it again with "
@@ -43,7 +52,7 @@ def call_tool(name: str, arguments: dict | None) -> dict:
             return {"success": False, "exit_code": code, "data": {}, "messages": [f"ERROR: {why}"]}
     # Whatever a tool relays (container, hook or remote text included) reaches
     # the agent as plain, bounded text.
-    return clean_json(_handler(name)(**arguments))
+    return clean_json(mcp_scope.run_tool(session, name, arguments, paths, lambda: _handler(name)(**arguments)))
 
 
 # ---------------------------------------------------------------------------
@@ -98,22 +107,29 @@ def create_mcp_server() -> Any:
     Requires the `mcp` package to be installed.
     """
     from mcp.server import Server
-    from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
+    from mcp.shared.exceptions import MCPError
+    from mcp.types import INVALID_REQUEST, CallToolResult, ListToolsResult, TextContent, Tool
 
-    tools = ListToolsResult(tools=[
-        Tool(name=d["name"], description=d["description"], input_schema=d["inputSchema"])
-        for d in _TOOL_DEFS
-    ])
+    tools = {d["name"]: Tool(name=d["name"], description=d["description"], input_schema=d["inputSchema"])
+             for d in _TOOL_DEFS}
+
+    def client_name(ctx: Any) -> str | None:
+        params = ctx.session.client_params
+        return params.client_info.name if params is not None else None
 
     async def on_list_tools(ctx: Any, params: Any) -> ListToolsResult:
-        return tools
+        try:
+            names = mcp_scope.listed(_get_paths(), client_name(ctx), list(tools))
+        except SessionRefused as e:
+            raise MCPError(INVALID_REQUEST, str(e)) from e
+        return ListToolsResult(tools=[tools[name] for name in names])
 
     async def on_call_tool(ctx: Any, params: Any) -> CallToolResult:
         # A tool that raises is a tool error: the agent reads it as an
         # isError result. mcp 2 would make it a JSON-RPC error, which MCP
         # keeps for protocol failures and clients need not show the model.
         try:
-            result = call_tool(params.name, params.arguments)
+            result = call_tool(params.name, params.arguments, client_name(ctx))
         except Exception as e:
             return CallToolResult(
                 content=[TextContent(type="text", text=clean(str(e)) or type(e).__name__)],

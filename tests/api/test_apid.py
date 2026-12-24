@@ -325,6 +325,10 @@ API_FRONTENDS = frozenset({
     "commands/supply_chain_decide.py",  # supply-chain pin/unpin/approve/...: decisions for the CLI and MCP
     "shell.py",  # refuses `job run` of a supervisor_only action (registry lookup only)
     "access/repair.py",  # a repair of the tombstone file is recorded in the action audit log
+    "access/session.py",  # a session's identity in the form the action API takes
+    "access/caller.py",  # who is calling, for every command and MCP call (Principal only)
+    "access/secret_audit.py",  # secret reads of a project key are recorded in the action audit log
+    "commands/scoped_views.py",  # a project key's own jobs, inbox and log (JobStore, read only)
     "access/downgrade.py",  # force-target: finished job records made readable for the older release
     "commands/staging_teardown_cmd.py",  # the same, in every other rollback
     "userns/offsite_ack.py",  # migrating without an off-site backup: recorded in the audit log

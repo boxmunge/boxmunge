@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""access import-keys | render: the owner's steps for deploy's SSH keys. Root only."""
+"""access: whoami for any key, and the owner's steps for deploy's SSH keys, as root."""
 from __future__ import annotations
 
 import sys
 
+from boxmunge.commands.access_whoami_cmd import run_whoami
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.fs_walk import running_as_root
 from boxmunge.paths import BoxPaths
@@ -28,7 +29,13 @@ def _render(paths: BoxPaths) -> list[str]:
 VERBS = {"import-keys": _import_keys, "render": _render}
 
 
+# The deploy shell refuses these with the command to run instead.
+ROOT_VERBS = frozenset(VERBS)
+
+
 def cmd_access(args: list[str]) -> None:
+    if args[:1] == ["whoami"]:
+        sys.exit(run_whoami(args[1:], BoxPaths()))
     verb = parse_args(COMMAND, args, min_positional=1, max_positional=1).positional[0]
     if verb not in VERBS:
         usage_error(COMMAND, f"unknown verb {verb!r}")

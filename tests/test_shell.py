@@ -7,6 +7,8 @@ from unittest.mock import patch, MagicMock
 
 from boxmunge.shell import parse_shell_command, run_command, dispatch_command, ALLOWED_COMMANDS
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 
 class TestParseShellCommand:
     def test_simple_command(self) -> None:
