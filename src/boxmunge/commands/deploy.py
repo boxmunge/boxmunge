@@ -546,7 +546,11 @@ def cmd_deploy(args: list[str]) -> None:
         if parsed.options or any(parsed.has(f) for f in others):
             usage_error("prod-deploy", "--abandon takes no other options")
         from boxmunge.commands import install_abandon
-        sys.exit(install_abandon.run_abandon(project, BoxPaths()))
+        with release_pin.from_environment("prod-deploy", project):
+            # No pin is ever made for --abandon, so any pin refuses it.
+            if not release_pin.holds(BoxPaths(), project, "prod-deploy --abandon"):
+                sys.exit(1)
+            sys.exit(install_abandon.run_abandon(project, BoxPaths()))
     paths, reason = BoxPaths(), guard.override_reason("prod-deploy", parsed)
     with (release_pin.from_environment("prod-deploy", project),
           owner(), dns_pending(parsed.has(DNS_PENDING)),

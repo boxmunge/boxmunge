@@ -8,19 +8,30 @@ from types import SimpleNamespace
 
 import pytest
 
-from boxmunge import release_pin
-from boxmunge.commands import deploy, promote_cmd, release_check, rollback, stage_cmd
+from boxmunge import deploy_meta, release_pin
+from boxmunge.access.presets import FLAGS
+from boxmunge.commands import deploy, install_abandon, promote_cmd, release_check, rollback, stage_cmd
 from boxmunge.commands.release_check import prepare
 from boxmunge.project_registry import add_project
 from boxmunge.release import live_ref
-from boxmunge.release_pin import ENV_VAR, PinError, ReleasePin, from_json, tree_fingerprint
+from boxmunge.release_pin import ENV_VAR, SESSION_VAR, PinError, ReleasePin, from_json, tree_fingerprint
 from boxmunge.staged_release import load_slot
+from boxmunge.state import read_state
 from tests.bundle_helpers import SAFE_COMPOSE, manifest_text, place_bundle, tree_snapshot
 from tests.git_helpers import commit
 from tests.git_project_helpers import git_manifest, git_project
 from tests.stage_helpers import V1, V2, V3, prod_and_stage, staging_docker_off
 
-KEY = SimpleNamespace(is_owner=False)
+KEY_ID = "pr_projectkey"
+
+
+def _key(id, preset="maintain"):
+    grants = {"myapp": SimpleNamespace(preset=preset)} if preset else {}
+    return SimpleNamespace(is_owner=False, principal_for_api=lambda: SimpleNamespace(id=id),
+                           grant_for=grants.get)
+
+
+KEY = _key(KEY_ID)
 OWNER = SimpleNamespace(is_owner=True)
 HOOK = "deploy:\n  pre_deploy: hook.sh\n"
 WITH_HOOK = {"manifest.yml": manifest_text() + HOOK, "hook.sh": "#!/bin/sh\n"}
@@ -52,6 +63,22 @@ def _run(paths, form: str, prepared, **kwargs) -> int:
         kwargs["yes"] = True
     with staging_docker_off(), prepared.applied():
         return core("myapp", paths, **kwargs)
+
+
+def _command(paths, monkeypatch, form: str, *flags: str, rc: int = 0) -> None:
+    """The command as the shell runs it, with whatever pin the environment has."""
+    monkeypatch.setattr("boxmunge.paths.BoxPaths", lambda: paths)
+    for module in (deploy, rollback):
+        monkeypatch.setattr(module, "BoxPaths", lambda: paths)
+    command = {"stage": stage_cmd.cmd_stage, "prod-deploy": deploy.cmd_deploy,
+               "promote": promote_cmd.cmd_promote, "rollback": rollback.cmd_rollback}[form]
+    with staging_docker_off(), pytest.raises(SystemExit) as stop:
+        command(["myapp", *flags, *(["--yes"] if form == "rollback" else [])])
+    assert stop.value.code == rc
+
+
+def _recorded_by(paths) -> str | None:
+    return read_state(paths.project_deploy_state("myapp"))["meta"]["by"]
 
 
 def _checked(paths, form: str, *args: str):
@@ -290,14 +317,97 @@ def test_any_exception_in_a_check_is_a_refusal(paths, prod, monkeypatch):
     ("stage", ["other"], "not this session's project"),
     ("stage", ["--ref"], "needs one value"),
     ("stage", ["--ref", "a", "--ref", "b"], "needs one value"),
-    ("prod-deploy", ["--abandon"], "SSH review"),
     ("promote", [], "Nothing is staged"),
 ])
 def test_what_the_arguments_cannot_ask(paths, prod, form, args, says):
     assert says in _refused(paths, form, *args)
 
 
+FORMS = ("stage", "prod-deploy", "promote", "rollback")
+OWNER_ONLY = [(form, flag) for form in FORMS for flag in sorted(FLAGS[form].owner_only)]
+
+
+@pytest.mark.parametrize(("form", "flag"), [
+    *OWNER_ONLY, *((form, flag) for form in FORMS
+                   for flag in ("--unknown", "--reason=x", "--dry", "--reaso", "-"))])
+def test_a_flag_the_preset_does_not_allow(paths, prod, form, flag):
+    assert OWNER_ONLY
+    place_bundle(paths, timestamp=V2)
+    refusal = _refused(paths, form, flag)
+    assert f"with {flag} is not open to project keys and needs an SSH review" in refusal
+
+
+def test_the_flags_the_preset_allows(paths, prod):
+    place_bundle(paths, timestamp=V2)
+    _checked(paths, "stage", "--ref", V2, "--reason", "--public-staging", "--no-pull", "--dry-run")
+    assert "with --ref is not open" in _refused(paths, "promote", "--ref", V2)
+
+
+@pytest.mark.parametrize("preset", [None, "observe"])
+def test_a_key_whose_grant_has_no_releases(paths, prod, preset):
+    place_bundle(paths, timestamp=V2)
+    refusal = prepare(paths, "stage", "myapp", ["myapp"], _key(KEY_ID, preset)).refusal
+    assert "may not run 'stage' for 'myapp'" in refusal
+
+
+def test_a_git_project_with_an_inbox_bundle_releases_its_commit(paths, tmp_path):
+    pdir, work = git_project(paths, tmp_path)
+    place_bundle(paths, timestamp=V2, files={"VERSION": "v2\n"})
+    for form, version in (("stage", "B\n"), ("prod-deploy", "C\n")):
+        sha = commit(work, {"VERSION": version}, version.strip())
+        prepared = _checked(paths, form)
+        assert (prepared.pin.kind, prepared.pin.ref) == ("git", sha)
+        assert _run(paths, form, prepared) == 0
+    assert (pdir / "repo" / "VERSION").read_text() == "C\n"
+
+
+def test_a_repo_link_that_leads_nowhere_is_no_git_project(paths, prod):
+    """The cores then take the inbox bundle, so that is what is checked."""
+    (prod / "repo").symlink_to(prod / "gone")
+    for form in ("stage", "prod-deploy"):
+        place_bundle(paths, timestamp=V2, files={"VERSION": "v2\n"})
+        prepared = _checked(paths, form)
+        assert prepared.pin.kind == "bundle"
+        assert _run(paths, form, prepared) == 0
+
+
 # An owner's command, and the pin's way into the core.
+
+@pytest.mark.parametrize(("form", "flags"), [*((form, ()) for form in FORMS),
+                                             ("prod-deploy", ("--abandon",))])
+def test_a_project_session_without_a_pin_is_refused(paths, monkeypatch, capsys, form, flags):
+    _releasable(paths, form)
+    before = tree_snapshot(paths.project_dir("myapp"))
+    monkeypatch.setenv(SESSION_VAR, "1")
+    _command(paths, monkeypatch, form, *flags, rc=1)
+    assert "a project key's release needs one" in capsys.readouterr().err
+    assert SESSION_VAR not in os.environ
+    assert tree_snapshot(paths.project_dir("myapp")) == before
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_a_project_session_with_its_pin_runs_without_the_marker(paths, monkeypatch, form):
+    _releasable(paths, form)
+    monkeypatch.setenv(SESSION_VAR, "1")
+    monkeypatch.setenv(ENV_VAR, _checked(paths, form).env[ENV_VAR])
+    seen, real = [], release_pin.holds
+    monkeypatch.setattr(release_pin, "holds", lambda *a, **k: seen.append(
+        {SESSION_VAR, ENV_VAR} & set(os.environ)) or real(*a, **k))
+    _command(paths, monkeypatch, form)
+    assert seen and not any(seen)
+
+
+def test_only_an_owner_abandons_an_install(paths, prod, monkeypatch, capsys):
+    ran = []
+    monkeypatch.setattr(install_abandon, "run_abandon", lambda *a: ran.append(a) or 0)
+    place_bundle(paths, timestamp=V2)
+    monkeypatch.setenv(ENV_VAR, _checked(paths, "prod-deploy").env[ENV_VAR])
+    _command(paths, monkeypatch, "prod-deploy", "--abandon", rc=1)
+    assert "The release check was made for 'prod-deploy myapp'" in capsys.readouterr().err
+    assert not ran
+    _command(paths, monkeypatch, "prod-deploy", "--abandon")
+    assert ran == [("myapp", paths)]
+
 
 def test_an_owner_is_not_checked(paths, monkeypatch):
     monkeypatch.setattr(release_check, "_CHECKS", {})
@@ -315,7 +425,7 @@ def test_a_command_takes_its_pin_from_the_environment(paths, monkeypatch, capsys
     for module in (deploy, rollback):
         monkeypatch.setattr(module, "BoxPaths", lambda: paths)
     kind = {"promote": "staged", "rollback": "previous"}.get(form, "git")
-    pin = ReleasePin(form, "myapp", kind, "x", "stale")
+    pin = ReleasePin(form, "myapp", kind, "x", "stale", KEY_ID)
     seen = []
     real = release_pin.holds
 
@@ -340,12 +450,74 @@ def test_a_command_takes_its_pin_from_the_environment(paths, monkeypatch, capsys
         assert "release check cannot be used" in capsys.readouterr().err
 
 
+# Who a release is recorded under.
+
+RELEASES = ("prod-deploy", "promote", "rollback")
+
+
+def _releasable(paths, form: str) -> None:
+    """myapp with something for `form` to release."""
+    prod_and_stage(paths)
+    if form in ("stage", "prod-deploy"):
+        place_bundle(paths, timestamp=V3, files={"VERSION": "v3\n"})
+    if form == "rollback":
+        with staging_docker_off():
+            assert promote_cmd.run_promote("myapp", paths) == 0
+
+
+@pytest.mark.parametrize("form", RELEASES)
+@pytest.mark.parametrize(("root", "by"), [(False, "operator:ssh"), (True, "operator:supervisor")])
+def test_an_owners_command_is_recorded_as_the_operators(paths, monkeypatch, form, root, by):
+    _releasable(paths, form)
+    monkeypatch.setattr(deploy_meta, "running_as_root", lambda: root)
+    for name, value in prepare(paths, form, "myapp", ["myapp"], OWNER).env.items():
+        monkeypatch.setenv(name, value)
+    _command(paths, monkeypatch, form)
+    assert _recorded_by(paths) == by
+
+
+@pytest.mark.parametrize("form", RELEASES)
+def test_a_pinned_command_is_recorded_under_the_key(paths, monkeypatch, form):
+    _releasable(paths, form)
+    monkeypatch.setenv(ENV_VAR, _checked(paths, form).env[ENV_VAR])
+    _command(paths, monkeypatch, form)
+    assert _recorded_by(paths) == KEY_ID
+
+
+@pytest.mark.parametrize("form", RELEASES)
+def test_a_pinned_core_in_process_is_recorded_under_the_key(paths, form):
+    """MCP names its own agent around or inside the pin; the key comes first."""
+    _releasable(paths, form)
+    with deploy_meta.agent():
+        assert _run(paths, form, _checked(paths, form)) == 0
+    assert _recorded_by(paths) == KEY_ID
+    with _pinned(form), deploy_meta.agent():
+        assert deploy_meta.build(form, 0, None)["by"] == KEY_ID
+    with deploy_meta.agent():
+        assert deploy_meta.build(form, 0, None)["by"] == "agent:mcp(mcp-serve)"
+
+
+def _pinned(form: str):
+    kind = {"promote": "staged", "rollback": "previous"}.get(form, "git")
+    return release_pin.applied(ReleasePin(form, "myapp", kind, "x", "state", KEY_ID))
+
+
+@pytest.mark.parametrize("id", ["", None])
+def test_a_key_without_a_principal_id_is_refused(paths, prod, id):
+    place_bundle(paths, timestamp=V2)
+    refusal = prepare(paths, "stage", "myapp", ["myapp"], _key(id)).refusal
+    assert "no principal id" in refusal
+    nameless = SimpleNamespace(is_owner=False, grant_for=KEY.grant_for)
+    assert prepare(paths, "stage", "myapp", ["myapp"], nameless).refusal
+
+
 @pytest.mark.parametrize("change", [
     {"form": "resume"}, {"kind": "staged"}, {"ref": ""}, {"state": ""}, {"slot": 1},
+    {"requester": ""}, {"requester": None},
     {"kind": "bundle"}])
 def test_a_malformed_pin(change):
     with pytest.raises(PinError):
-        replace(ReleasePin("stage", "myapp", "git", "a" * 40, "state"), **change)
+        replace(ReleasePin("stage", "myapp", "git", "a" * 40, "state", KEY_ID), **change)
 
 
 def test_a_tree_fingerprint_sees_every_change(tmp_path):

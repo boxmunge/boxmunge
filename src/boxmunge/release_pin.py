@@ -9,13 +9,18 @@ core holds the project lock, compares, and refuses when anything differs, so
 only what was checked is ever installed or run. A refused command changes
 nothing; running it again checks what is there now.
 
+The pin also names who asked, and the release is recorded under that id
+(deploy_meta), whatever route the core was called by.
+
 An owner's command has no pin, and then every function here leaves the core
 exactly as it is.
 
 The pin travels in ENV_VAR to a `boxmunge-server` subprocess (cmd_* reads it
 with from_environment) or, for a caller in the same process, through
 applied(). The login shell clears its client's environment before it adds
-anything, so a client cannot set it.
+anything, so a client cannot set it. The shell also sets SESSION_VAR for a
+project key's subprocess; a release command that finds it without a pin was
+never checked, and refuses.
 """
 from __future__ import annotations
 
@@ -44,6 +49,7 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 ENV_VAR = "BOXMUNGE_RELEASE_PIN"
+SESSION_VAR = "BOXMUNGE_PROJECT_SESSION"   # set for a project key's subprocess, never the owner's
 
 # The commands that install or run a release, and what each may be pinned to.
 KINDS = {
@@ -65,6 +71,7 @@ class ReleasePin:
     kind: str
     ref: str              # bundle name, commit sha, or the release's own ref
     state: str            # api.plans.state_token at the check
+    requester: str        # the API principal id of the key that asked
     bundle_sha256: str = ""
     slot: str = ""        # the staged release's id
     code: str = ""        # tree_fingerprint of the staged or previous release
@@ -76,8 +83,8 @@ class ReleasePin:
                 raise PinError(f"{name} is not text")
         if self.kind not in KINDS.get(self.form, frozenset()):
             raise PinError(f"{self.form!r} cannot be pinned to {self.kind!r}")
-        if not (self.project and self.ref and self.state):
-            raise PinError("the project, release or state is missing")
+        if not (self.project and self.ref and self.state and self.requester):
+            raise PinError("the project, release, state or requester is missing")
         if self.kind == "bundle" and not self.bundle_sha256:
             raise PinError("the bundle's sha256 is missing")
 
@@ -107,16 +114,25 @@ def applied(pin: ReleasePin) -> Iterator[None]:
         _ACTIVE.reset(token)
 
 
+def requester() -> str | None:
+    """The principal id the pin in force was made for; None without a pin."""
+    pin = _ACTIVE.get()
+    return None if pin is None else pin.requester
+
+
 @contextmanager
 def from_environment(form: str, project: str) -> Iterator[None]:
-    """applied() with the pin in ENV_VAR, or nothing when there is none. The
-    variable is removed, so nothing the command starts inherits it. Exits 1
-    for a pin that cannot be read or was made for another command."""
-    text = os.environ.pop(ENV_VAR, None)
-    if text is None:
+    """applied() with the pin in ENV_VAR, or nothing when there is none. Both
+    variables are removed, so nothing the command starts inherits them. Exits
+    1 for a pin that cannot be read or was made for another command, and for
+    a project key's session without one."""
+    text, session = os.environ.pop(ENV_VAR, None), os.environ.pop(SESSION_VAR, None)
+    if text is None and session is None:
         yield
         return
     try:
+        if text is None:
+            raise PinError("there is none, and a project key's release needs one")
         pin = from_json(text)
         if (pin.form, pin.project) != (form, project):
             raise PinError(f"it was made for '{pin.form} {pin.project}'")
