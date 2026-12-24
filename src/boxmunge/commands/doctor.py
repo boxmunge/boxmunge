@@ -162,6 +162,9 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
     if config:
         if config.get("backup_remote"):
             check("Backup remote configured", True)
+            from boxmunge.recovery.evidence import schedule_on
+            if not schedule_on(paths):
+                info("Weekly backup rehearsal", "Off: `boxmunge rehearse schedule on` turns it on")
         else:
             warn("Backup remote configured", "Not set — off-box sync won't work")
 

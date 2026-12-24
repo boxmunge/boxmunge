@@ -34,6 +34,7 @@ from boxmunge.commands.rollback import cmd_rollback
 from boxmunge.commands.stage_cmd import cmd_stage
 from boxmunge.commands.status import cmd_status
 from boxmunge.commands.test_alert import cmd_test_alert
+from boxmunge.commands.rehearse_cmd import cmd_rehearse
 from boxmunge.commands.test_restore_cmd import cmd_test_restore
 from boxmunge.commands.tls_log_cmd import cmd_tls_log
 from boxmunge.commands.diff_cmd import cmd_diff
@@ -125,6 +126,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "tls-log": cmd_tls_log,
     "certs": cmd_certs,
     "test-restore": cmd_test_restore,
+    "rehearse": cmd_rehearse,
     "console": cmd_console,
     "add-git-project": cmd_add_git_project,
     "stage": cmd_stage,
@@ -195,7 +197,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
 UNWIND_ON_SIGTERM = frozenset({
     "prod-deploy", "stage", "promote", "unstage", "rollback", "project-delete", "data",
     "add-git-project", "pause", "resume", "recover", "staging-teardown-all",
-    "backup", "backup-all", "restore", "test-restore", "self-test",
+    "backup", "backup-all", "restore", "test-restore", "rehearse", "self-test",
     "check", "check-all", "security", "container-update", "upgrade", "auto-update", "userns",
     "docker-patch",
     "_run-job", "_plugin-runner", "plugin-layouts", "certs", "supply-chain",

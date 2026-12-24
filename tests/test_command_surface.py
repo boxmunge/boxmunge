@@ -44,6 +44,7 @@ BASE_ARGS: dict[str, list[str]] = {
     "stage": ["myapp"],
     "stash": ["list"],
     "test-restore": ["myapp"],
+    "rehearse": ["myapp"],
     "tls-log": ["myapp"],
     "certs": ["retry", "myapp"],
     "unstage": ["myapp"],
@@ -221,6 +222,8 @@ def test_check_all_read_only_reaches_read_only_mode(
     ["unstage", "--dry-run"],
     ["diff", "../../etc"],
     ["test-restore", "../../etc"],
+    ["rehearse", "../../etc"],
+    ["rehearse", "schedule", "never"],
     ["backup-sync", "../../etc"],
 ])
 def test_bad_input_is_a_usage_error_not_a_traceback(

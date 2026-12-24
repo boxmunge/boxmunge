@@ -66,7 +66,7 @@ ALLOWED_COMMANDS: set[str] = {
     # operator_only_reason below (and by the command itself when not root).
     "backup-remote",
     "restore", "validate",
-    "caddy-status", "test-restore",
+    "caddy-status", "test-restore", "rehearse",
     # Domains and certificates (read-only; tls-log shows one project's entries)
     "domains", "domain", "tls-log",
     # `certs retry <project>`: a forced Caddy reload, once per 15 minutes on the box

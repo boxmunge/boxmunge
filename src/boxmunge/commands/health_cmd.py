@@ -393,6 +393,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("backup-freshness", _in("backup_freshness", "check_backup_freshness", paths)),
         ("offsite-backup", _in("offsite_backup", "check_offsite_backup", paths)),
         ("offsite-retention", _in("offsite_retention", "check_offsite_retention", paths)),
+        ("recovery-rehearsal", _in("recovery", "check_recovery", paths)),
         ("retention-bounds", _in("retention_bounds", "check_retention_bounds", paths)),
         ("retention-holds", _in("retention_holds", "check_retention_holds", paths)),
         ("container-updates", _in("container_updates", "check_container_updates", paths)),

@@ -32,6 +32,7 @@ def _ours(name: str, label: str) -> Job:
 JOBS = (
     _ours("backup", "Nightly backups"),
     _ours("backup-sync", "Off-site backup copy"),
+    _ours("rehearsal", "Backup rehearsal"),
     _ours("maintenance", "Security scan and container updates"),
     _ours("kev-watch", "Watch for newly exploited flaws"),
     _ours("auto-update", "boxmunge security updates"),
