@@ -23,7 +23,7 @@ from typing import Any, Container, Mapping
 from boxmunge import plugin_store
 from boxmunge.access import edit, plugin_grants
 from boxmunge.access.ids import IdKind, PublicKey, format_time, mint, parse_public_key, parse_time
-from boxmunge.access.presets import PRESETS
+from boxmunge.access.presets import CLASSES, PRESETS
 from boxmunge.access.requests import Request, RequestError
 from boxmunge.access.schema import TIERS, AgentPrincipal, Credential, PresetGrant
 from boxmunge.access.view import AccessView
@@ -37,11 +37,29 @@ NO_LEVEL = "none"
 _FIELDS = {"key": {"project", "preset", "label", "public_key", "expires_at"},
            "project": {"project", "preset", "expires_at"},
            "plugin": {"plugin", "project", "level"}}
-PRESET_WORDS = {
-    "observe": "read its status, logs, jobs and backup list. It changes nothing",
-    "maintain": "deploy, promote, roll back, pause, back up, test-restore and rehearse it, "
-                "and read and set its secrets",
+# What each class of a preset lets a key do to its project, by its heading. Whoever adds a
+# form to a class checks that these words still name what matters to an owner
+# (tests/test_access_presets.py).
+CLASS_WORDS = {
+    "session": ("Access", "see what this key may do, and ask the owner for more. No key can approve a request."),
+    "read": ("Reading", "read its status, logs, domains, jobs, backup list, uploads, sign-in setup, and image and "
+                        "scan results. This changes nothing, except that a health check runs the project's own "
+                        "smoke tests in its containers."),
+    "release": ("Releases", "upload new versions and deploy them to staging and production, with the code, images "
+                            "and settings they name; and undo the last deploy, which also puts the project's data "
+                            "back to just before it."),
+    "operate": ("Running", "pause it, which takes it offline, bring it back, and take backups."),
+    "supply-chain": ("Images", "hold a service at its current image, release that hold, put a newer image live once "
+                               "boxmunge's checks allow it, and end the project's trust in an image signer. Trusting "
+                               "a new signer stays with the owner. It may also scan the images, and a scan can take "
+                               "the project offline, as the nightly one can."),
+    "data": ("Data, secrets", "read, set and remove its secrets; replace its identity secret, and sign everyone out; "
+                              "change which user owns a service's data, which stops the service until the next "
+                              "deploy; and copy a service's data into a named volume, which stops it meanwhile."),
+    "recovery": ("Restore tests", "test-restore a backup, and rehearse it by restoring it into a separate copy. The "
+                                  "live project is only read."),
 }
+NOT_EVERY_COMMAND = "These are the kinds of thing it may do, not a list of every command."
 _LEVEL_WORDS = {"observe": "read the app's data", "operate": "read the app's data and run its actions",
                 "manage": "read the app's data, run its actions, and run boxmunge's own actions on the project"}
 
@@ -188,6 +206,15 @@ def unfit(view: AccessView, params: Mapping[str, Any], principal: str, now: date
     return None
 
 
+def preset_words(preset: str) -> list[tuple[str, str]]:
+    """What a preset lets a key do, as (heading, words), one for each of its classes."""
+    return [CLASS_WORDS[name] for name in CLASSES if name in PRESETS[preset].classes]
+
+
+def _may(preset: str) -> list[tuple[str, str | Quoted]]:
+    return [("What it may do", f"{preset} allows what follows. {NOT_EVERY_COMMAND}"), *preset_words(preset)]
+
+
 def _until(end: str | None) -> str:
     return f"It ends at {end}." if end else "It has no end date."
 
@@ -207,18 +234,17 @@ def describe(view: AccessView, request: Request, plugins: Container[str]) -> lis
         ("Project", params["project"])]
     if params["change"] == "key":
         lines += [
-            ("Change", f"a new key gets access to {params['project']}: it may {PRESET_WORDS[params['preset']]}."),
+            ("Change", f"a new key gets access to {params['project']}."),
             ("New key's name", Quoted.of(params["label"])),
             ("New key", public_key(params["public_key"]).fingerprint),
-            ("Preset", params["preset"]), ("End", _until(params["expires_at"]))]
+            ("Preset", params["preset"]), ("End", _until(params["expires_at"])), *_may(params["preset"])]
     elif params["change"] == "project":
         held = _grant(view, request.principal, params["project"])
         lines += [
-            ("Change", f"every key of the one who asks gets access to {params['project']}: it may "
-                       f"{PRESET_WORDS[params['preset']]}."),
+            ("Change", f"every key of the one who asks gets access to {params['project']}."),
             ("Preset", params["preset"]),
             ("Before", f"{held.preset}. {_until(held.expires_at)}" if held else "no access to this project"),
-            ("End", _until(params["expires_at"]))]
+            ("End", _until(params["expires_at"])), *_may(params["preset"])]
     else:
         level, held = params["level"], plugin_grants.find(access, params["project"], params["plugin"])
         lines += [

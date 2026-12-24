@@ -10,6 +10,7 @@ import sys
 import pytest
 
 import boxmunge.commands
+from boxmunge.access import request_kinds
 from boxmunge.access.presets import ACTION_SCOPES, CLASSES, FLAGS, HELP_FLAGS, PRESETS, UPLOAD, FormFlags
 
 
@@ -42,6 +43,45 @@ def test_what_the_two_presets_allow():
     for action in ("supply_chain.trust", "supply_chain.trust_host", "identity.invite", "settings.set", "app.action",
                    "access.approve"):
         assert not maintain.allows_action(action)
+
+
+# --- the words an owner reads -------------------------------------------------
+
+# Words that must stand in the text of a form's class; None for a routine form the text need not name.
+NAMED = {
+    "session": {"access whoami": "what this key may do", "access request": "ask the owner for more",
+                **dict.fromkeys(("help", "agent-help", "version", "handshake", "mcp-serve", "access requests"))},
+    "read": {"status": "status", "check": "smoke tests", "log": "logs", "logs": "logs", "domains": "domains",
+             "domain": "domains", "jobs": "jobs", "job show": "jobs", "security": "scan results",
+             "supply-chain": "image", "inbox": "uploads", "identity status": "sign-in setup",
+             **dict.fromkeys(("project-list", "tls-log"))},
+    "release": {"stage": "staging", "promote": "production", "prod-deploy": "production", UPLOAD: "upload",
+                "rollback": "undo the last deploy, which also puts the project's data back",
+                **dict.fromkeys(("unstage", "validate", "inbox clean", "job run"))},
+    "operate": {"pause": "pause it, which takes it offline", "resume": "bring it back", "backup": "take backups",
+                "certs retry": None},
+    "supply-chain": {"security scan": "scan the images", "supply-chain approve": "put a newer image live",
+                     "supply-chain pin": "hold a service", "supply-chain unpin": "release that hold",
+                     "supply-chain untrust": "end the project's trust in an image signer"},
+    "data": {**{f"secrets {verb}": "read, set and remove its secrets" for verb in ("list", "get", "set", "unset")},
+             "data adopt": "copy a service's data", "data chown": "change which user owns a service's data",
+             "identity rotate-secret": "replace its identity secret"},
+    "recovery": {"test-restore": "test-restore", "rehearse": "rehearse"},
+}
+
+
+def test_the_owner_is_told_every_kind_of_thing_a_preset_allows(monkeypatch):
+    """A new class needs words, and a new form is either named in them or listed here as routine."""
+    assert set(request_kinds.CLASS_WORDS) == set(NAMED) == set(CLASSES)
+    for name, forms in NAMED.items():
+        assert set(forms) == CLASSES[name].commands, name
+        for form, words in forms.items():
+            assert words is None or words in request_kinds.CLASS_WORDS[name][1], form
+    for preset in PRESETS.values():
+        assert len(request_kinds.preset_words(preset.name)) == len(preset.classes)
+    monkeypatch.delitem(request_kinds.CLASS_WORDS, "data")
+    with pytest.raises(KeyError):
+        request_kinds.preset_words("maintain")
 
 
 # --- flags ------------------------------------------------------------------

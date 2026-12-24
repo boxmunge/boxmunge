@@ -41,7 +41,9 @@ def whoami(args: list[str], paths) -> None:
         _holder(holder, seen["key"])
     if not actor.owner:
         for preset in sorted({grant["preset"] for grant in seen["projects"]}):
-            print(f"\n{preset} may {request_kinds.PRESET_WORDS[preset]}.")
+            print(f"\nWhat {preset} allows. {request_kinds.NOT_EVERY_COMMAND}")
+            for name, words in request_kinds.preset_words(preset):
+                print(f"  {name}: {words}")
         print(f"\n{SCOPED}\n{SECRETS}")
     for note in seen["notices"]:
         print(f"NOTE: {escape_controls(note)}")

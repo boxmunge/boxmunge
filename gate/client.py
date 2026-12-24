@@ -10,6 +10,9 @@ APID_TIMEOUT = 5.0
 # A decision on a request for access can wait for a lock (15 s), for the SSH keys to
 # be written (10 s) and for two notices (10 s each) before apid answers.
 ACCESS_TIMEOUT = 50.0
+REPLY_MAX = 128 * 1024
+# The list of requests for access says in full what each one allows.
+ACCESS_REPLY_MAX = 512 * 1024
 
 
 class ApidRefused(OSError):
@@ -51,9 +54,9 @@ class Apid:
     def __call__(self, operation, params):
         if operation == 'themes.asset':
             return self.theme_asset(params['id'], params['asset'])
-        connection = UnixConnection(self.path)
+        connection, reply_max = UnixConnection(self.path), REPLY_MAX
         if operation.startswith('access.'):
-            connection.timeout = ACCESS_TIMEOUT
+            connection.timeout, reply_max = ACCESS_TIMEOUT, ACCESS_REPLY_MAX
         try:
             body = json.dumps(params).encode()
             if operation == 'themes.list':
@@ -62,8 +65,8 @@ class Apid:
                 connection.request("POST", "/v1/gate/" + operation, body,
                                    {"Content-Type": "application/json"})
             response = connection.getresponse()
-            raw = response.read(131073)
-            if len(raw) > 131072:
+            raw = response.read(reply_max + 1)
+            if len(raw) > reply_max:
                 raise ValueError("Apid response is too large. Inspect the apid log over SSH.")
             try:
                 doc = json.loads(raw)

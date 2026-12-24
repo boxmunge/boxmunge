@@ -383,6 +383,19 @@ def test_the_words_of_whoever_asks_stay_in_quotes(box):
     assert not isinstance(lines["Change"], request_kinds.Quoted)
 
 
+@pytest.mark.parametrize("preset", ["observe", "maintain"])
+@pytest.mark.parametrize("change", ["key", "project"])
+def test_the_owner_sees_every_kind_of_thing_the_preset_allows(box, change, preset):
+    from boxmunge.access import request_kinds
+    values = (key_values() if change == "key" else BLOG) | {"preset": preset}
+    asked = asking.ask(box, agent(box), change, values)
+    lines = approving.show(box, asked["id"]).lines
+    words = request_kinds.preset_words(preset)
+    assert lines[-len(words) - 1:] == [
+        ("What it may do", f"{preset} allows what follows. {request_kinds.NOT_EVERY_COMMAND}"), *words]
+    assert len({name for name, _ in lines}) == len(lines)       # each heading once
+
+
 @pytest.mark.parametrize("change,values", [
     ("owner", {}), (None, {}), ("key", {}), ("project", BLOG | {"principal": OWNER}),
     ("project", BLOG | {"preset": "owner"}), ("project", BLOG | {"project": "../x"}),

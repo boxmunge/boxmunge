@@ -119,8 +119,9 @@ def test_whoami_says_what_a_project_keys_access_covers_and_no_ones_notices(box, 
         f"grants: x of {AGENT_KEY} is kept but not in force\x1b[2J", "credentials: cr_other is kept but not in force")))
     box.key = AGENT_KEY
     said = run(capsys, "whoami")
-    assert f"maintain may {request_kinds.PRESET_WORDS['maintain']}." in said and "observe may" not in said
-    assert "rehearse it" in said and "schedule" not in said and "rehearse" not in request_kinds.PRESET_WORDS["observe"]
+    assert f"What maintain allows. {request_kinds.NOT_EVERY_COMMAND}" in said and "What observe allows" not in said
+    assert all(f"  {name}: {words}\n" in said for name, words in request_kinds.preset_words("maintain"))
+    assert "rehearse it" in said and "schedule" not in said
     assert "It cannot run a host hook" in said and "the box's audit log records who" in said
     assert "is kept but not in force\\x1b[2J" in said and "\x1b" not in said and "cr_other" not in said
     assert len(json.loads(run(capsys, "whoami", "--json"))["notices"]) == 1
@@ -310,7 +311,7 @@ def test_a_label_cannot_look_like_the_terminal_or_the_question(box, capsys, monk
     typed(monkeypatch, None)
     with pytest.raises(SystemExit):
         access_cmd.cmd_access(["approve", row.id])
-    (label,) = [line for line in capsys.readouterr().out.splitlines() if "ok" in line]
+    (label,) = [line for line in capsys.readouterr().out.splitlines() if '"ok' in line]
     assert not re.search(r'ok" project', label), label
 
 

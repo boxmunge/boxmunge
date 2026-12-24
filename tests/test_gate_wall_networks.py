@@ -152,3 +152,16 @@ def test_only_a_decision_on_access_may_take_longer_than_the_usual_limit(monkeypa
         with pytest.raises(OSError, match="stop"):
             client.Apid("/unused")(operation, {})
     assert limits == [client.ACCESS_TIMEOUT, client.APID_TIMEOUT] and client.ACCESS_TIMEOUT > 45
+
+
+def test_only_the_list_of_requests_for_access_may_be_longer_than_the_usual_reply(monkeypatch):
+    class Response:
+        status = 200
+
+        def read(self, most):
+            return b'{"ok": true, "data": "' + b"x" * (most - 30) + b'"}' if most > client.REPLY_MAX + 1 else b"x" * most
+    monkeypatch.setattr(client.UnixConnection, "request", lambda *a, **k: None)
+    monkeypatch.setattr(client.UnixConnection, "getresponse", lambda self: Response())
+    assert len(client.Apid("/unused")("access.list", {})) > client.REPLY_MAX
+    with pytest.raises(ValueError, match="too large"):
+        client.Apid("/unused")("login.start", {})

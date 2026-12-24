@@ -29,7 +29,9 @@ whoami shows the key you are using and what it may do; for the owner, every
 key on the box with its id. request asks the owner for a new key, for access
 to a project, or for a plugin's level on a project. It changes nothing until
 the owner approves it, and it expires after 7 days. The access is the
-maintain preset (deploy, back up, rehearse, secrets), or --observe: reading only.
+maintain preset (releases, pausing and backups, images and the signers trusted,
+data, secrets and restore tests), or --observe: reading only. whoami and the
+request the owner sees say what each covers.
 requests lists what you asked for and what became of it; the owner sees all.
 
 The owner:

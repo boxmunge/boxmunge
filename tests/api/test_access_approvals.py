@@ -2,11 +2,12 @@
 """The Approvals page, from the passkey that opens it to the change on the box."""
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
 
-from boxmunge.access import approving, asking, requests, store
+from boxmunge.access import approving, asking, request_kinds, requests, store
 from boxmunge.api import access_approvals, access_approvers
 from boxmunge.api.passkeys import PasskeyStore
 from boxmunge.api.principal import Principal
@@ -16,6 +17,7 @@ from boxmunge.api.ui_api import CLAIM_GATED, UiService
 from boxmunge.api.webauthn import VerificationError, decode, encode
 from boxmunge.plugin_access import BoxConsent
 from boxmunge.state import StateError
+from gate.client import ACCESS_REPLY_MAX
 from gate.security import OPERATIONS, WITH_ADDRESS
 from tests.access_helpers import (
     AGENT, AGENT_KEY, OWNER, make_document,
@@ -317,3 +319,13 @@ def test_an_unreadable_access_file_stops_passkey_changes(system, box):
     with pytest.raises(ActionError) as refused:
         operator(system[1], box, DEPLOY, "enroll", "laptop")
     assert refused.value.code is ErrorCode.UNAVAILABLE
+
+
+def test_a_full_list_of_the_longest_requests_fits_in_one_reply_to_the_gate(box):
+    wide = "\U0001f511" * request_kinds.LABEL_MAX               # twelve bytes each in the reply
+    document = make_document()
+    document["principals"][AGENT]["label"] = document["credentials"][AGENT_KEY]["label"] = wide
+    make_box(box, document)
+    id = asking.ask(box, agent(box), "key", key_values(label=wide, preset="maintain"))["id"]
+    wire = access_approvals._wire(approving.show(box, id))
+    assert len(json.dumps(wire)) * requests.PENDING_MAX < ACCESS_REPLY_MAX * 3 // 4
