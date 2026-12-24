@@ -54,8 +54,9 @@ def file_owner() -> tuple[int, int]:
 
 
 @contextmanager
-def consent_lock(paths, name="plugin-access.lock"):
-    """Use the same private directory and flock pattern as box appearance."""
+def consent_lock(paths, name="plugin-access.lock", *, timeout: float | None = None):
+    """Use the same private directory and flock pattern as box appearance.
+    With *timeout*, raise TimeoutError after that many seconds."""
     if os.geteuid() != plugin_policy.OWNER:
         raise PermissionError("Plugin access changes need root. Run sudo boxmunge-server plugin access.")
     parent = plugin_policy._open_config(paths)
@@ -81,7 +82,14 @@ def consent_lock(paths, name="plugin-access.lock"):
 
     file = paths.config / "ui-state" / name
     with LockFile(file, create_dir=False, setup=setup) as held:
-        held.acquire(fcntl.LOCK_EX)
+        if timeout is None:
+            held.acquire(fcntl.LOCK_EX)
+        else:
+            until = time.monotonic() + timeout
+            while not held.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
+                if time.monotonic() >= until:
+                    raise TimeoutError(f"{file} was held by another change for {timeout:g} seconds.")
+                time.sleep(0.1)
         yield
 
 
@@ -348,10 +356,12 @@ def change(paths, mutate) -> AccessView:
     """
     with consent_lock(paths):
         existing = None
-        if migrated(paths):
+        moved = migrated(paths)
+        # A consent file beside the marker is newer than the access file, or the move is not finished.
+        if moved and not os.path.lexists(paths.config / V1_FILES[0]):
             existing = read_access(paths)
-        elif os.path.lexists(paths.access_file) or v1_files(paths):
-            raise AccessFileError(f"This box's plugin access has not been moved to {paths.access_file} yet. "
+        elif moved or os.path.lexists(paths.access_file) or v1_files(paths):
+            raise AccessFileError(f"This box's plugin access is not, or not fully, in {paths.access_file} yet. "
                                   f"Nothing was changed. Run: {MIGRATE_COMMAND}")
         view = apply(paths, existing, mutate)
         if existing is None:

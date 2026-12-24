@@ -201,6 +201,7 @@ upgrade_to() {
         plugins_guard_target "$version"
         source_plugins_guard_target "$version"
         identity_guard_target "$version"
+        access_guard_target "$version"
     fi
     cmd_install_sudoers
     seed_slot_docs "$ACTIVE_SLOT"
@@ -325,6 +326,10 @@ upgrade_to() {
     log "$stash_out"
     local stash_problem
     stash_problem="$(record_stash "$version" "$stash_out")" || stash_failed "$version" "$stash_problem"
+
+    if [[ "$mode" == "force" ]] && semver_lt "$version" "$(installed_version)"; then
+        access_downgrade "$version"
+    fi
 
     # 3a. Refresh tree-level templates that aren't shipped in the venv.
     # Today: the canary project, used by `boxmunge self-test`. Without this,

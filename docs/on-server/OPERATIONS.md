@@ -4865,7 +4865,15 @@ blocklist it, so auto-update retries; a second one does. Promotion and `clear-bl
 count. Interrupted before the swap, the previous release simply stays live. A rollback that is
 itself interrupted is finished by the next health-timer run.
 
-Before a rollback swaps back, the release being rolled back from tears down every project's
+Before a rollback to a release before 0.14.1 swaps back, the release being rolled back from
+writes that release's files from the access now in force: plugin access, and the owner's keys
+in `~deploy/.ssh/authorized_keys`. What you revoked stays revoked. Project keys are removed and
+one alert says how many; issue them again after the next upgrade. If the files cannot be
+written, an alert says so and plugins have no access on the older release until you grant it
+again with `sudo boxmunge-server plugin access add`. `force-target` to such a release does the
+same, but refuses before it starts when the files cannot be written.
+
+Before a rollback swaps back, the release being rolled back from also tears down every project's
 staged release (`boxmunge-server staging-teardown-all --reason platform-rollback`, run by the
 shim; an older release does not know `.releases/staged/`) and sends one high-priority alert
 per project: "staged release discarded by the platform rollback; re-stage it". A staged release

@@ -437,7 +437,8 @@ See `agent-help writable` and `PROJECT_CONVENTIONS.md` for the schema reference.
   project's links into `repo/`), so a rollback's `stash restore` cannot abort on them: it writes a verified copy
   beside the original and renames it over it, and on any failure leaves the original and alerts. Before a
   rollback swaps back, the release being rolled back from tears down every staged release
-  (`staging-teardown-all`), since an older release does not know `.releases/staged/`.
+  (`staging-teardown-all`), since an older release does not know `.releases/staged/`. The same command first
+  writes the access files a release before 0.14.1 reads (`access/downgrade.py`).
 
 ## CVE Policy Module
 
