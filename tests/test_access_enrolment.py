@@ -323,7 +323,7 @@ def test_enrolling_stops_early_and_leaves_room_for_keys_and_grants(box, monkeypa
     before = box.access_file.read_bytes()
     assert add_project("blog", box) is False
     said = capsys.readouterr().err
-    assert "80%" in said and "project-delete" in said
+    assert "80%" in said and "1 project, 0 keys and 0 grants" in said and "project-delete" in said
     assert box.access_file.read_bytes() == before
     assert add_project("shop", box) is True                       # an enrolled one is not refused
     (box.state / "projects.txt").write_text("")

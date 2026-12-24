@@ -12,10 +12,14 @@ import os
 
 from boxmunge.access import plugin_grants, store
 from boxmunge.access.ids import AccessFileError
-from boxmunge.access.schema import ACCESS_MAX_BYTES, Project, render_access
+from boxmunge.access.schema import ACCESS_MAX_BYTES, AccessFile, Project, render_access
 
 ORIGIN = "registered on this box"
 FULL_PERCENT = 80                              # the rest of the access file is kept for keys and grants
+
+
+def _count(n: int, what: str) -> str:
+    return f"{n} {what}{'s' * (n != 1)}"
 
 
 def live(paths, project: str) -> Project | None:
@@ -28,16 +32,24 @@ def live(paths, project: str) -> Project | None:
     return row if row and (view.ledger.fault or view.revocation(row.id) is None) else None
 
 
+def room(access: AccessFile) -> int:
+    """How many bytes new projects may still add; negative when they are over their share."""
+    return ACCESS_MAX_BYTES * FULL_PERCENT // 100 - len(render_access(access))
+
+
 def enrol(paths, project: str) -> None:
     """Enrol *project* if it is not. No grant is written and no enrolment changed.
     Refused when the access file would be over FULL_PERCENT of its limit."""
     def add(work):
         plugin_grants.project_id(work, project, ORIGIN)
-        if len(render_access(work.access)) * 100 > ACCESS_MAX_BYTES * FULL_PERCENT:
+        if room(work.access) < 0:
+            held = ", ".join((_count(len(work.access.projects) - 1, "project"),
+                              f"{_count(len(work.access.credentials), 'key')} and {_count(len(work.access.grants), 'grant')}"))
             raise AccessFileError(
                 f"{project} was not enrolled: {paths.access_file} would be over {FULL_PERCENT}% of its limit of "
-                f"{ACCESS_MAX_BYTES // 1024} KiB, and the rest is kept for keys and grants. It lists "
-                f"{len(work.access.projects) - 1} projects. Remove those no longer needed with: project-delete PROJECT")
+                f"{ACCESS_MAX_BYTES // 1024} KiB, and the rest is kept for keys and grants. Projects, keys or grants "
+                f"may be what fills it: it holds {held}. Remove what is no longer needed; for a project, with: "
+                "project-delete PROJECT")
     if live(paths, project) is None:
         store.change(paths, add)
 

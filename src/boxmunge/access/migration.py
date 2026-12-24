@@ -12,9 +12,18 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-from boxmunge.access import edit, plugin_grants, store, version1
+from boxmunge.access import edit, enrolment, plugin_grants, store, version1
 from boxmunge.access.ids import AccessFileError, IdKind, format_time, mint
-from boxmunge.access.schema import ACCESS_MAX_BYTES, ALL_PROJECTS, AccessFile, Credential, Project, render_access
+from boxmunge.access.schema import (
+    ALL_PROJECTS,
+    AccessFile,
+    Credential,
+    OwnerPrincipal,
+    PluginPrincipal,
+    Project,
+    parse_access,
+)
+from boxmunge.access.view import AccessView
 from boxmunge.crashpoint import crash_point
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import read_bytes_nofollow
@@ -44,18 +53,26 @@ def earlier_copy(paths):
     return paths.access_state / "downgraded.yml"
 
 
-def _reinstated(paths) -> dict[str, str]:
-    """{public key: the revocation it was reinstated against}, for the owner's keys on
-    this box's last access file. An authorized_keys file cannot say it."""
-    from boxmunge.access.schema import parse_access
+def _earlier(paths) -> AccessView | None:
+    """This box's last access file, if it had one."""
     file = paths.access_file if store.migrated(paths) else earlier_copy(paths)
     try:
         access = parse_access(read_bytes_nofollow(file))
     except FileNotFoundError:
-        return {}
-    if store.ledger_for(paths, access.head).fault:
+        return None
+    ledger = store.ledger_for(paths, access.head)
+    if ledger.fault:
         raise AccessFileError(f"{paths.access_tombstones} no longer holds every revocation that {file} knows of. "
                               f"Put back a copy of it, or remove {file} to go on without them.")
+    return AccessView(access, ledger)
+
+
+def _reinstated(earlier: AccessView | None) -> dict[str, str]:
+    """{public key: the revocation it was reinstated against}, for the owner's keys on
+    the last access file. An authorized_keys file cannot say it."""
+    if earlier is None:
+        return {}
+    access = earlier.access
     return {row.public_key: row.reinstates for row in access.credentials.values()
             if row.principal == access.owner and row.reinstates}
 
@@ -88,7 +105,7 @@ def import_owner_keys(paths) -> list[str]:
         existing = store.read_access(paths) if os.path.lexists(paths.access_file) else None
         if existing is None and store.migrated(paths):
             store.read_access(paths)           # raises, with what to do
-        reinstated = _reinstated(paths)
+        reinstated = _reinstated(_earlier(paths))
         store.apply(paths, existing, lambda work: added.append(_enrol_keys(work, keys, reinstated)))
     return [*keys.notices, f"Access: {added[0]} owner key{'s' * (added[0] != 1)} enrolled."]
 
@@ -101,10 +118,9 @@ def _registered(paths) -> set[str]:
 
 
 def _enrol_projects(work, projects) -> list[str]:
-    """Enrol those that are not and that the file has room for, whatever the limit
-    for new projects says. Returns a line about the others: a box with more
-    projects than fit must still upgrade."""
-    room, rows, left = ACCESS_MAX_BYTES - len(render_access(work.access)), {}, []
+    """Enrol those that are not, up to the limit for new projects. Returns a line about
+    the others: a box with more projects than fit must still upgrade."""
+    room, rows, left = enrolment.room(work.access), {}, []
     for project in sorted(projects - set(work.access.projects)):
         room -= _PROJECT_ROW + len(project)
         if room < 0:
@@ -112,9 +128,13 @@ def _enrol_projects(work, projects) -> list[str]:
         else:
             rows[project] = Project(mint(IdKind.PROJECT), format_time(work.now), PROJECT_ORIGIN)
     work.access = edit.add_projects(work.access, rows)
-    return [f"WARNING: {len(left)} projects not enrolled, from {left[0]} to {left[-1]}: the access file is full. They "
-            "work as before, but no project key can be given access to them. Remove projects no longer needed with: "
-            "project-delete PROJECT"] if left else []
+    if not left:
+        return []
+    names = left[0] if len(left) == 1 else f"{left[0]} to {left[-1]}"
+    return [f"WARNING: {len(left)} project{'s' * (len(left) != 1)} not enrolled: {names}. The access file would be over "
+            f"{enrolment.FULL_PERCENT}% of its limit, and the rest is kept for keys and grants. What is not enrolled "
+            "works as before, but no project key can be given access to it. Projects, keys or grants may be what fills "
+            "the file. Remove what is no longer needed; for a project, with: project-delete PROJECT"]
 
 
 def _carry_over(work, paths, box: BoxConsent, flags: RootFlags, registered: set[str]) -> None:
@@ -138,6 +158,15 @@ def _same(view, box: BoxConsent, flags: RootFlags) -> bool:
                  for project, plugins in flags.sensitive.items() for plugin, reads in plugins.items() if reads},
                 flags.security)
     return said(BoxConsent.in_force(view), RootFlags.in_force(view)) == said(box, flags)
+
+
+def _holds_more(earlier: AccessView, view: AccessView, box: BoxConsent, flags: RootFlags) -> bool:
+    """Whether the earlier file says anything that *view*, made from the version 1 files, does not."""
+    old, new = earlier.access, view.access
+    return (not _same(earlier, box, flags) or bool(old.inert or old.extra or old.pairings)
+            or any(not isinstance(row, OwnerPrincipal | PluginPrincipal) for row in old.principals.values())
+            or not {row.public_key for row in old.credentials.values()}
+            <= {row.public_key for row in new.credentials.values()})
 
 
 def _file_v1(paths) -> None:
@@ -170,7 +199,8 @@ def migrate(paths) -> list[str]:
         if consent is None:
             _require_consent_file(paths, plugin_store.installed(paths))
         flags, keys = version1.read_flags(paths), _owner_keys()
-        box, reinstated = consent or BoxConsent(), _reinstated(paths)
+        box, earlier = consent or BoxConsent(), _earlier(paths)
+        reinstated = _reinstated(earlier)
         lines = list(keys.notices)
 
         def fill(work):
@@ -179,6 +209,13 @@ def migrate(paths) -> list[str]:
             lines.extend(_enrol_projects(work, projects))
             if not _same(work.view, box, flags):
                 raise AccessFileError("The plugin access could not be carried over exactly. Nothing was changed.")
+            # After a stop between the marker and the drop below, the earlier file says the same.
+            # Printed now: once the file is written, a stop would leave nothing to tell it from.
+            if store.migrated(paths) and earlier and _holds_more(earlier, work.view, box, flags):
+                print(f"WARNING: {paths.access_file} is replaced: an older release ran since, and its "
+                      f"{paths.config / version1.CONSENT_FILE} is used instead. Access and keys that only the replaced "
+                      "file held are not carried over. See what plugins have with: boxmunge-server plugin access show",
+                      flush=True)
 
         view = store.apply(paths, None, fill)
         crash_point("access-migration-written")

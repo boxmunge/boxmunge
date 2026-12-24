@@ -133,7 +133,8 @@ def test_going_forward_after_a_rollback_that_wrote_nothing_needs_no_consent_file
 
 @pytest.mark.parametrize("moved", [False, True])
 def test_more_projects_than_the_file_holds_do_not_stop_the_upgrade(box, moved):
-    """Every grant and key is moved; the projects without one that do not fit are named."""
+    """Every grant and key is moved. Projects without one go in up to the limit for new
+    projects, which leaves room for keys and grants; the upgrade names the others."""
     if moved:
         before = migration.migrate(box) and access_of(box)
     else:
@@ -142,11 +143,11 @@ def test_more_projects_than_the_file_holds_do_not_stop_the_upgrade(box, moved):
     (box.state / "projects.txt").write_text("".join(f"{name}\n" for name in [*names, "shop", "blog"]))
     (line, *_) = migration.migrate(box)
     view = store.load_view(box)
-    assert line.startswith("WARNING: ") and "not enrolled" in line and "2999" not in view.access.projects
+    assert line.startswith("WARNING: ") and "not enrolled" in line and "80%" in line and "2999" not in view.access.projects
     assert access_of(box) == before and "shop" in view.access.projects
     assert len(view.access.credentials) == 1 and store.migrated(box)
     size = box.access_file.stat().st_size
-    assert 0.9 * store.ACCESS_MAX_BYTES < size <= store.ACCESS_MAX_BYTES
+    assert 0.75 * store.ACCESS_MAX_BYTES < size <= 0.8 * store.ACCESS_MAX_BYTES
     BoxConsent.remove(box, "shop", "optimus")
     assert box.access_file.stat().st_size < size
 
@@ -198,6 +199,60 @@ def test_a_consent_file_an_older_release_wrote_since_is_the_newer(box):
     consent, flags = access_of(box)
     assert consent.entries["shop"]["optimus"].tier == "manage" and flags == RootFlags()
     assert store.v1_files(box) == []
+
+
+def test_projects_with_access_are_moved_past_the_limit_for_new_ones(box, monkeypatch):
+    """shop has a grant; blog, only registered, has to wait."""
+    write(box, CONSENT, {"version": 1, "entries": {"shop": {"optimus": {"tier": "manage", "origin": "root"}}}})
+    write(box, FLAGS, {"version": 1, "sensitive": {}, "security": []})
+    monkeypatch.setattr("boxmunge.access.enrolment.FULL_PERCENT", 0)
+    (line, _) = migration.migrate(box)
+    assert "1 project not enrolled: blog" in line
+    assert set(store.load_view(box).access.projects) == {"shop"}
+
+
+REPLACED = "is replaced"
+
+
+def _agent(work):
+    from boxmunge.access.ids import IdKind, format_time, mint
+    from boxmunge.access.schema import AgentPrincipal
+    work.access = edit.add_principal(work.access, mint(IdKind.PRINCIPAL), AgentPrincipal(
+        "ci", format_time(work.now), work.access.owner, None))
+
+
+@pytest.mark.parametrize("since", [
+    lambda paths: BoxConsent.add(paths, "blog", "optimus", "observe", "root"),
+    lambda paths: RootFlags.set_security(paths, "other", True),
+    lambda paths: store.change(paths, _agent),
+    lambda paths: version1.authorized_keys().write_text(f"{make_key(2).line} desk\n"),
+], ids=["grant", "flag", "agent", "key"])
+def test_replacing_a_file_that_holds_more_is_said(box, capsys, since):
+    """The rollback wrote nothing, and the owner gave the plugin its access on the older release."""
+    originals = {name: (box.config / name).read_bytes() for name in store.V1_FILES}
+    migration.migrate(box)
+    since(box)
+    for name, body in originals.items():
+        (box.config / name).write_bytes(body)
+    migration.migrate(box)
+    said = capsys.readouterr().out
+    assert said.startswith("WARNING: ") and REPLACED in said and str(box.access_file) in said
+    assert "not carried over" in said and "plugin access show" in said
+
+
+@pytest.mark.parametrize("step", STEPS)
+def test_finishing_an_interrupted_move_does_not_speak_of_replacing(box, capfd, step):
+    assert crash_at(step, lambda: migration.migrate(box)) == 137
+    migration.migrate(box)
+    assert REPLACED not in capfd.readouterr().out
+
+
+def test_replacing_is_said_before_the_file_is_written(box, capfd):
+    """A stop right after the write leaves nothing to compare with on the next run."""
+    migration.migrate(box)
+    write(box, CONSENT, consent_document("manage", "granted on the older release"))
+    assert crash_at("access-migration-written", lambda: migration.migrate(box)) == 137
+    assert REPLACED in capfd.readouterr().out
 
 
 def test_a_revoked_owner_key_is_not_enrolled_again(box, keys):
