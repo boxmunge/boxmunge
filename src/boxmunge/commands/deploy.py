@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+from boxmunge import release_pin
 from boxmunge.deploy_meta import build as release_meta, commit_info, owner
 from boxmunge.consent_snapshot_client import update as update_consent_snapshot
 from boxmunge.admin_startup import warn_unstable_admin
@@ -89,7 +90,8 @@ def _run_deploy_inner(
 
     missing: SourceError | None = None
     try:
-        bundle_path = None if redeploy else resolve_bundle_source(project_name, paths, ref=ref)
+        bundle_path = None if redeploy else resolve_bundle_source(
+            project_name, paths, ref=release_pin.bundle_name(ref))
     except SourceError as e:
         bundle_path, missing = None, e
     if bundle_path is not None:
@@ -110,8 +112,9 @@ def _deploy_bundle(
     from boxmunge.commands.deploy_tree import TreeDeploy, deploy_tree_locked
     new_ref = bundle_ref(bundle_path)
     try:
-        with incoming_workspace(paths, project_name) as workspace:
-            tree = extract_candidate(bundle_path, workspace)
+        with (release_pin.checked_bundle(bundle_path) as checked,
+              incoming_workspace(paths, project_name) as workspace):
+            tree = extract_candidate(checked, workspace)
             manifest = validate_release_tree(tree, project_name, paths, component)
             check_installable(tree, paths.project_dir(project_name))
             if not release_ready(paths, project_name, manifest, command="prod-deploy"):
@@ -191,6 +194,7 @@ def _deploy_repo(
         print(f"  Fetching {wanted}...")
         fetch(repo_dir)
         sha = resolve_ref(repo_dir, wanted)
+        release_pin.check_commit(sha, wanted)
         require_target_files(repo_dir, sha, git_target, wanted)
         print_commit_notices(repo_dir.parent, sha, git_target)
         target = manifest_at(repo_dir, sha, git_target)
@@ -496,6 +500,8 @@ def deploy_locked(
     `component` labels log entries for the CLI verb that asked (promote,
     rollback).
     """
+    if not release_pin.holds(paths, project_name, "prod-deploy", redeploy=redeploy):
+        return 1
     if not deploy_eligible(project_name, paths):
         return 1
     return _run_deploy_inner(
@@ -540,9 +546,14 @@ def cmd_deploy(args: list[str]) -> None:
         if parsed.options or any(parsed.has(f) for f in others):
             usage_error("prod-deploy", "--abandon takes no other options")
         from boxmunge.commands import install_abandon
-        sys.exit(install_abandon.run_abandon(project, BoxPaths()))
+        with release_pin.from_environment("prod-deploy", project):
+            # No pin is ever made for --abandon, so any pin refuses it.
+            if not release_pin.holds(BoxPaths(), project, "prod-deploy --abandon"):
+                sys.exit(1)
+            sys.exit(install_abandon.run_abandon(project, BoxPaths()))
     paths, reason = BoxPaths(), guard.override_reason("prod-deploy", parsed)
-    with (owner(), dns_pending(parsed.has(DNS_PENDING)),
+    with (release_pin.from_environment("prod-deploy", project),
+          owner(), dns_pending(parsed.has(DNS_PENDING)),
           prod_deploy_acceptance(paths, project, parsed.has(ACCEPT_FLAG)),
           guard.regression_override(paths, project, reason)):
         sys.exit(run_deploy(project, paths, ref=parsed.get("--ref"),

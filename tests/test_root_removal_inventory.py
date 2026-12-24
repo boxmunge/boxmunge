@@ -166,6 +166,8 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "commands/deploy_window_git.py:commit_tree": (1, "mkdtemp in /var/tmp, as "
                                                   "bundle.extract_bundle's; the commit is "
                                                   "materialised below it by descriptors"),
+    "release_pin.py:private_copy": (2, "mkdtemp in /var/tmp, as bundle.extract_bundle's, and "
+                                       "the copy created in it"),
     "bundle.py:extract_bundle": (2, "mkdtemp in /var/tmp (root's sticky directory: an "
                                     "unpredictable 0700 directory no other user can rename "
                                     "or enter), and tarfile's extractall into it; the tree "

@@ -227,6 +227,8 @@ RAW_READS: dict[str, int] = {
     # Writes the build worker's id files into its own new mkdtemp (0700) directory;
     # reads the kernel's /proc/meminfo for the worker's memory cap
     "project_builder.py": 2,
+    # Writes a bundle's private copy into its own new mkdtemp (0700) directory
+    "release_pin.py": 1,
 }
 
 
