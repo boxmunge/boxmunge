@@ -19,6 +19,20 @@ services:
     # security.published_ports (published on 127.0.0.1, with a reason).
     volumes:
       - ./data/frontend:/app/data
+    # Recommended: a healthcheck. After a start, boxmunge waits (up to 90 s)
+    # for services that declare one before it runs the smoke test, so a slow
+    # start is not reported as a failure. Without one, a failing smoke test
+    # is retried for about a minute instead. It runs inside the container and
+    # can use only what the image has: pick a tool it contains (wget on
+    # Alpine and busybox images, curl where installed, or the language's own
+    # HTTP client) and an address your app answers on. Uncomment once it works:
+    # healthcheck:
+    #   test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
+    #   interval: 10s
+    #   timeout: 5s
+    #   retries: 3
+    #   start_period: 30s     # failures while the app boots are not counted
+    #   start_interval: 2s    # how often it is checked during start_period
 
   # backend:
   #   build: ./repo/backend
@@ -49,3 +63,5 @@ services:
   #     interval: 10s
   #     timeout: 5s
   #     retries: 3
+  #     start_period: 30s
+  #     start_interval: 2s

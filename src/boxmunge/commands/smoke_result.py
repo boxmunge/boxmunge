@@ -23,6 +23,8 @@ SMOKE_MESSAGE_LIMIT = 300
 class SmokeResult:
     status: str  # "ok", "warning", "critical"
     message: str
+    # The smoke was never started (see cannot_run): no verdict on the app.
+    could_not_run: bool = False
 
 
 # The first line of stdout of a smoke whose script was started. The script's
@@ -62,6 +64,7 @@ def cannot_run(message: str) -> SmokeResult:
     return SmokeResult(
         status="warning",
         message=f"smoke could not run (infrastructure, not app): {message}",
+        could_not_run=True,
     )
 
 

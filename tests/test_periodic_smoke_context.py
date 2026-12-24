@@ -17,7 +17,7 @@ import yaml
 
 from boxmunge.commands.check import PERIODIC_ENV, run_check
 from boxmunge.commands.check_all import run_check_all
-from boxmunge.commands.smoke_result import smoke_command
+from boxmunge.commands.smoke_result import STARTED, smoke_command
 from boxmunge.paths import BoxPaths
 from tests.deploy_helpers import mark_deployed
 
@@ -86,3 +86,33 @@ def test_the_variable_is_named_in_the_conventions():
     text = (Path(__file__).parent.parent / "docs" / "on-server" /
             "PROJECT_CONVENTIONS.md").read_text()
     assert PERIODIC_ENV in text
+
+
+class _Failing(_Exec):
+    """A smoke script that ran and failed, every time."""
+
+    def __call__(self, cmd, **_kw):
+        self.cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1, stdout=STARTED + "\n", stderr="not up\n")
+
+
+def _never_waits():
+    return patch("boxmunge.smoke_ready.smoke_when_ready",
+                 side_effect=AssertionError("a check must not wait"))
+
+
+def test_check_all_runs_the_smoke_once_and_does_not_wait(paths) -> None:
+    run = _Failing()
+    with _never_waits(), patch("boxmunge.service_exec.run_bounded", run), \
+         patch("boxmunge.alert_channels.pushover.send_notification", MagicMock(return_value=True)), \
+         patch("time.sleep", side_effect=AssertionError("a check must not sleep")):
+        run_check_all(paths, read_only=False)
+    assert len(run.cmds) == 1
+
+
+def test_check_runs_the_smoke_once_and_does_not_wait(paths) -> None:
+    run = _Failing()
+    with _never_waits(), patch("boxmunge.service_exec.run_bounded", run), \
+         patch("time.sleep", side_effect=AssertionError("a check must not sleep")):
+        assert run_check(NAME, paths, verbose=False) != 0
+    assert len(run.cmds) == 1

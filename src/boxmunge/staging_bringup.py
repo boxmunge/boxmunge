@@ -273,9 +273,10 @@ def _bring_up(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
         print("  Running smoke tests in containers...")
         from boxmunge.commands.check import run_smoke_in_container
         target = staging_target(paths, project)
-        result = run_smoke_in_container(
+        from boxmunge.smoke_ready import smoke_when_ready
+        result = smoke_when_ready(target.project_name, lambda: run_smoke_in_container(
             release, manifest, [], project_name=target.project_name, logs_target=target,
-            hint=lambda svc: default_user_hint(paths, project, svc, staging=True))
+            hint=lambda svc: default_user_hint(paths, project, svc, staging=True)))
         if result.status == "ok":
             print("  Smoke tests passed.")
         else:

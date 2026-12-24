@@ -13,7 +13,8 @@ from boxmunge.paths import BoxPaths
 
 
 def run_smoke(project_name: str, paths: BoxPaths) -> tuple[bool, str]:
-    """Run the per-project smoke test inside the container.
+    """Run the per-project smoke test inside the container, after a start,
+    once the app has had time to come up (smoke_ready).
 
     Returns (passed, message). When the manifest declares no smoke test,
     returns (True, "no smoke test configured") — callers treat that as a
@@ -34,7 +35,8 @@ def run_smoke(project_name: str, paths: BoxPaths) -> tuple[bool, str]:
     override = paths.project_compose_override(project_name)
     if override.exists():
         compose_files.append("compose.boxmunge.yml")
-    result = run_smoke_in_container(
+    from boxmunge.smoke_ready import smoke_when_ready
+    result = smoke_when_ready(project_name, lambda: run_smoke_in_container(
         project_dir, manifest, compose_files, project_name=project_name,
-    )
+    ))
     return result.status == "ok", result.message
