@@ -251,6 +251,16 @@ def test_a_copy_that_does_not_start_could_not_run(world: World, error, cause) ->
     ends(world, COULD_NOT_RUN, cause)
 
 
+@pytest.mark.parametrize("error", [
+    "all predefined address pools have been fully subnetted",
+    "could not find an available, non-overlapping IPv4 address pool among the defaults"])
+def test_no_free_address_range_names_the_setting(world: World, error) -> None:  # noqa: F811
+    world.add()
+    world.on["create"] = fails(DockerError(f"Error response from daemon: {error}"))
+    reason = ends(world, COULD_NOT_RUN, "network")["reason"]
+    assert "default-address-pools" in reason and error in reason
+
+
 def test_the_copy_runs_the_images_production_had_when_it_was_made(world: World, monkeypatch) -> None:  # noqa: F811
     world.add()
     asked_under_lock = []

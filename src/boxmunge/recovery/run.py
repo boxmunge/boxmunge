@@ -59,6 +59,8 @@ LOCK_WAIT = 60   # for the project's lock: a health check may be holding it
 NO_WAY_OUT = ("the copy had no way out, so nothing the app does with other services was tried")
 EMPTY_DATA = "data the backup does not hold started empty"
 NO_CHECKS = "the app has no smoke test, so nothing beyond the restore was shown"
+NO_ADDRESSES = ("Docker has no free address range for the copy's network; remove networks nothing "
+                "uses, or give Docker more with default-address-pools in /etc/docker/daemon.json")
 NO_LOGIN = "the identity realm was not restored, and signing in was not tried"
 
 
@@ -291,7 +293,10 @@ class _Run:
             self._up(copy, services=[service])
             wait_ready(copy.project, service)
         except (DockerError, RemapError, RestoreError) as e:
-            gone = "no such image" in str(e).lower()
+            said = str(e).lower()
+            if "address pool" in said:   # Docker's two wordings for none free
+                raise could_not_run("network", f"{NO_ADDRESSES}: {e}") from e
+            gone = "no such image" in said
             raise could_not_run("image" if gone else "start",
                                 f"the copy could not be started: {e}") from e
 
