@@ -85,7 +85,8 @@ def test_an_unknown_key_is_told_a_verb_that_exists(box, capsys):
     (("project", "blog", "--observe"), "blog"),
     (("key", "blog", "--label", "ci two", "--public-key", KEY, "--expires", "30d"), "ci two"),
     (("plugin", "starter", "--project", "shop", "--level", "operate"), "starter")])
-def test_any_key_asks_and_sees_only_its_own_requests(box, capsys, args, change):
+def test_any_key_asks_and_sees_only_its_own_requests(box, capsys, monkeypatch, args, change):
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda paths: {"starter"})
     asker, other = (OWNER_KEY, AGENT_KEY) if args[0] == "plugin" else (AGENT_KEY, None)
     box.key = asker
     before = box.access_file.read_bytes()

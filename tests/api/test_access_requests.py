@@ -107,29 +107,69 @@ def test_a_unit_that_fails_leaves_the_change_and_names_the_command(box, monkeypa
     assert sent(box) == ["boxmunge: SSH keys not written", "boxmunge: access request approved"]
 
 
-def test_a_plugin_level_is_set_and_taken_away_by_request(box):
+@pytest.fixture
+def plugins(monkeypatch):
+    """The plugins on the box."""
+    names = {"starter"}
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda paths: names)
+    return names
+
+
+def ask_plugin(paths, by=agent, **changes):
+    return asking.ask(paths, by(paths), "plugin", {"plugin": "starter", "project": "shop", "level": "manage"} | changes)["id"]
+
+
+def test_a_plugin_level_is_set_and_taken_away_by_request(box, plugins):
     def level():
         from boxmunge.access.plugin_grants import find
         held = find(store.read_access(box), "shop", "starter")
         return held and held.tier
     for wanted, expected in (("manage", "manage"), ("none", None)):
-        id = asking.ask(box, agent(box), "plugin", {"plugin": "starter", "project": "shop", "level": wanted})["id"]
+        id = ask_plugin(box, level=wanted)
         assert decide(box, id)[0].state == "used" and level() == expected
     assert box.keys == []
 
 
-def test_the_owner_sees_the_sensitive_reads_that_stay_and_a_plugin_that_is_not_there(box, monkeypatch):
+def test_a_level_is_only_for_a_plugin_that_is_there(box, plugins):
+    from boxmunge.access import plugin_grants
+    shown_first = approving.show(box, ask_plugin(box))
+    assert shown_first.refusal is None
+    plugins.clear()                                        # removed after the owner saw the request
+    with pytest.raises(RequestError, match="starter is not installed"):
+        approving.approve(box, shown_first.request.id, SUPERVISOR, hash=shown_first.hash, revision=shown_first.revision)
+    held = plugin_grants.find(store.read_access(box), "shop", "starter")
+    assert (held and held.tier) is None and state(box, shown_first.request.id) == "pending"
+    # The project key gets no hint, also on a project it holds. The owner is told.
+    row = next(row for row in asking.seen(box, agent(box)) if row["id"] == shown_first.request.id)
+    assert "installed" not in str(row)
+    for project in ("shop", "blog"):
+        answer = asking.ask(box, agent(box), "plugin", {"plugin": "later", "project": project, "level": "observe"})
+        assert answer["state"] == "pending" and "installed" not in str(answer)
+        assert "later is not installed" in approving.show(box, answer["id"]).refusal
+    with pytest.raises(RequestError, match="later is not installed"):
+        ask_plugin(box, owner, plugin="later")
+
+
+def test_the_level_of_a_plugin_that_is_gone_can_be_taken_away(box, plugins):
+    from boxmunge.access import plugin_grants
+    store.change(box, lambda work: plugin_grants.set_tier(work, box, "shop", "starter", "manage", "test"))
+    plugins.clear()
+    assert decide(box, ask_plugin(box, owner, level="none"))[0].state == "used"
+    held = plugin_grants.find(store.read_access(box), "shop", "starter")
+    assert (held and held.tier) is None
+
+
+def test_the_owner_sees_the_sensitive_reads_that_stay_and_a_plugin_that_is_not_there(box, plugins):
     from boxmunge.access import plugin_grants
     store.change(box, lambda work: plugin_grants.set_tier(work, box, "shop", "starter", "manage", "test"))
     store.change(box, lambda work: plugin_grants.set_read(work, box, "shop", "starter", "project.logs", True))
-    id = asking.ask(box, agent(box), "plugin", {"plugin": "starter", "project": "shop", "level": "none"})["id"]
+    plugins.clear()
+    id = ask_plugin(box, level="none")
     lines = dict(approving.show(box, id).lines)
     assert lines["Sensitive reads"] == "logs. These stay as they are."
     assert lines["Not installed"] == "There is no plugin starter on this box now."
-    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda paths: {"starter": object()})
+    plugins.add("starter")
     assert "Not installed" not in dict(approving.show(box, id).lines)
-    other = asking.ask(box, agent(box), "plugin", {"plugin": "later", "project": "shop", "level": "observe"})["id"]
-    assert "installed later under this name gets this level" in dict(approving.show(box, other).lines)["Not installed"]
 
 
 def test_the_store_is_private_and_only_root_writes_it(box):

@@ -49,6 +49,9 @@ def ask(paths, actor: Actor, change: object, values: object) -> dict[str, Any]:
         may_know = actor.owner or params["project"] in _projects(view, actor.principal, held.now)
         if may_know and (why := request_kinds.unfit(view, params, actor.principal, held.now)):
             raise RequestError(why)
+        # Which plugins are on the box is the owner's to know, whatever project the key holds.
+        if actor.owner and (why := request_kinds.not_installed(params, request_kinds.installed(paths, params))):
+            raise RequestError(why)
         known = {row.id for row in held.rows}
         row = held.add(kind, params, actor.principal, actor.credential, bounded=not actor.owner)
         if new := row.id not in known:
