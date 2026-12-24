@@ -2286,7 +2286,9 @@ A rehearsal
    service runs the image ID production's tag names at that moment, nothing is pulled or built, and
    the IDs are in the record. What Docker Compose makes of it is
    compared with production and staging before anything starts;
-4. starts the backup service on empty data, runs the manifest's `restore_command`, then starts the
+4. starts the backup service on empty data, waits until it is ready (healthy if it has a
+   healthcheck, and listening on a port other services can reach if its image or Compose file
+   exposes one; for up to about two minutes), runs the manifest's `restore_command`, then starts the
    services that have a smoke test, and those they depend on, afresh on the restored data;
 5. runs each smoke test, and looks at each container's state and healthcheck.
 
@@ -2394,6 +2396,10 @@ non-empty, a gzip stream must decompress to the end, and a tar archive must list
 safety snapshot of the current data, named `myapp-<timestamp>-prerestore.tar.gz.age` (the three newest are kept). If either
 step fails, production is left running and untouched. Only then does it stop the project, restore
 the data (the `restore_command` is limited to 10 minutes), and start every service again. The
+`restore_command` runs once the backup service is ready: healthy if it has a healthcheck, and
+listening on a port other services can reach if it exposes one. A database on an empty volume first
+sets itself up on a temporary server, and `restore` waits for the real one. A service that exposes a
+port but opens none is restored into after about two minutes, and the output says so. The
 backup service, which ran the `restore_command`, is recreated rather than left running, so an
 application that holds its data open (SQLite, say) starts over on the restored files. The
 services are started again whether the restore succeeded or failed. When it fails, the error names

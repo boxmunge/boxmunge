@@ -131,7 +131,7 @@ def _restore(box, monkeypatch, while_restoring=lambda: None) -> tuple[int, Docke
     def answer(cmd, stdout=None, **_kw):
         if cmd[:2] == ["docker", "inspect"]:
             while_restoring()
-            return "running healthy"
+            return "running healthy 0"
         if "exec" in cmd and hasattr(stdout, "write"):
             stdout.write(b"current data")   # the safety snapshot's dump
         return None

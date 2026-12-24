@@ -74,7 +74,7 @@ def test_registered_prefix_project_deploys_stages_backs_up_and_restores(
     def docker_inspect(command, *args, **kwargs):
         if command[:2] == ["docker", "inspect"]:
             assert command[-1] == PROJECT + "-web-1"
-            return subprocess.CompletedProcess(command, 0, stdout="running healthy", stderr="")
+            return subprocess.CompletedProcess(command, 0, stdout="running healthy 0", stderr="")
         return REAL_RUN(command, *args, **kwargs)
     monkeypatch.setattr(restore.subprocess, "run", docker_inspect)
     stopped = []
