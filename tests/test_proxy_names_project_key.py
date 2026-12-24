@@ -9,6 +9,7 @@ are its keys' whoever ran the command.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from unittest.mock import patch
@@ -372,3 +373,58 @@ def test_a_refused_start_in_a_jobs_result(box, clashing, principal, credential):
     assert record["state"] == "failed" and ANOTHER in error
     assert _names_it(error) is owner
     assert _told_in_full_first(error.split(" / ")) is owner
+
+
+# str() of a ToldError is worded for whoever asks at that moment, so the job
+# worker must turn one into text while it still knows whose job it runs.
+
+def _raise_refused_start(paths) -> None:
+    check_start(paths, "x", component="deploy", compose_files=["compose.yml"], record=True, strict=True)
+
+
+def _raise_intake_error(paths) -> None:
+    validate_release_tree(paths.project_dir("x"), "x", paths, "deploy")
+
+
+@pytest.mark.parametrize("principal,credential", [(AGENT, AGENT_KEY), (OWNER, OWNER_KEY)],
+                         ids=["project key", "owner"])
+@pytest.mark.parametrize("refuse,error", [(_raise_refused_start, ComposeRefused), (_raise_intake_error, IntakeError)],
+                         ids=["refused start", "intake error"])
+def test_a_refusal_a_jobs_handler_raises(box, clashing, refuse, error, principal, credential):
+    raised = []
+
+    def handler(params, ctx):
+        try:
+            refuse(box)
+        except Exception as e:
+            raised.append(type(e))
+            raise
+
+    _identity_job(box, principal, credential)
+    record = _run_as(box, handler, _view())
+    assert raised == [error] and record["state"] == "failed"
+    events = "".join(path.read_text() for path in box.jobs_dir.glob("*.events.jsonl"))
+    audit = box.audit_log.read_text()
+    # Entries of a project are what `log` shows its keys, `detail` included.
+    logged = [entry for entry in query_log(box).entries if entry["project"] is not None]
+    details = [json.dumps(entry["detail"]) for entry in logged if "detail" in entry]
+    assert any("Traceback" in detail for detail in details), "the worker logs what the handler raised"
+    if principal == OWNER:
+        assert _names_it(events)
+    else:
+        assert ANOTHER in json.dumps(record) and ANOTHER in "".join(details)
+        for text in (json.dumps(record), events, audit):
+            assert not _names_it(text), text
+    assert not _names_it(json.dumps(logged)), logged
+
+
+@pytest.mark.parametrize("principal,credential", [(AGENT, AGENT_KEY), (OWNER, OWNER_KEY)],
+                         ids=["project key", "owner"])
+def test_a_refusal_raised_outside_the_jobs_handler(box, clashing, monkeypatch, principal, credential):
+    monkeypatch.setattr("boxmunge.api.job_worker._Worker._call",
+                        lambda self, job, ctx, events: _raise_intake_error(box))
+    _identity_job(box, principal, credential)
+    error = _run_as(box, lambda params, ctx: None, _view())["error"]["message"]
+    assert "Nothing was run" in error and _names_it(error) is (principal == OWNER)
+    logged = json.dumps([e for e in query_log(box).entries if e["project"] is not None])
+    assert "Traceback" in logged and not _names_it(logged), logged

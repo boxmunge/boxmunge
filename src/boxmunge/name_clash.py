@@ -9,18 +9,25 @@ the general one, and each place that hands it on picks by reader:
 
 - told: what is printed or raised, to whoever asked for this run.
 - log_told: the box's log, where a project's own entries are its keys'.
+- worded_for_keys: a project's log entry made from an exception, whose
+  traceback is formatted by str().
 - an alert, its de-duplication and a cached check take the text as it is,
   which is the full one.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 from boxmunge.log import log_file_only, no_log_file
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
+
+
+_FOR_KEYS: ContextVar[bool] = ContextVar("boxmunge_worded_for_keys", default=False)
 
 
 class Clash(str):
@@ -43,7 +50,18 @@ def told(text: str) -> str:
     if not isinstance(text, Clash):
         return text
     from boxmunge.access.caller import for_project_key   # it imports the release core
-    return text.general if for_project_key() else str(text)
+    return text.general if _FOR_KEYS.get() or for_project_key() else str(text)
+
+
+@contextmanager
+def worded_for_keys() -> Iterator[None]:
+    """Word every message made in here as a project key may read it, whoever
+    asked for this run."""
+    token = _FOR_KEYS.set(True)
+    try:
+        yield
+    finally:
+        _FOR_KEYS.reset(token)
 
 
 def reworded(build: Callable[[Callable[[str], str]], str]) -> str:

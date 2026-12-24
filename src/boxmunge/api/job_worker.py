@@ -64,6 +64,7 @@ from boxmunge.api.worker_identity import PROC, current
 from boxmunge.fileutil import LockError, LockWaitTimeout, project_lock_wait
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
 from boxmunge.log import log_error, log_operation, log_warning
+from boxmunge.name_clash import worded_for_keys
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -298,20 +299,19 @@ class _Worker:
                             after_release=job.after.append, plan=job.plan, job_id=self._id)
         outcome: _Outcome | None = None
         captured: CaptureResult | None = None
-        try:
-            with caller.running_job_of(job.principal), capture_output(on_line) as captured:
-                try:
-                    outcome = self._call(job, ctx, events)
-                finally:
-                    self._after_release(job.after, events)
-        except Exception as e:  # noqa: BLE001 - outside the handler; the job must finish
-            log_error(COMPONENT, f"job {self._id} ({self._name}): {type(e).__name__}: {e}",
-                      self._paths, project=self._project,
-                      detail={"traceback": traceback.format_exc()})
-            if outcome is None:
-                ran = "" if job.started else " Nothing was run."
-                outcome = _failed(ErrorCode.FAILED,
-                                  f"internal error: {type(e).__name__}: {e}.{ran}")
+        with caller.running_job_of(job.principal):
+            try:
+                with capture_output(on_line) as captured:
+                    try:
+                        outcome = self._call(job, ctx, events)
+                    finally:
+                        self._after_release(job.after, events)
+            except Exception as e:  # noqa: BLE001 - outside the handler; the job must finish
+                self._log_raised(f"job {self._id} ({self._name})", e)
+                if outcome is None:
+                    ran = "" if job.started else " Nothing was run."
+                    outcome = _failed(ErrorCode.FAILED,
+                                      f"internal error: {type(e).__name__}: {e}.{ran}")
         outcome = self._core_failure(job, outcome)
         if captured is not None and captured.cut_off:
             self._log(events, CUT_OFF)
@@ -375,10 +375,16 @@ class _Worker:
         except PROJECT_INPUT_ERRORS as e:
             return _failed(ErrorCode.FAILED, str(e))
         except Exception as e:  # noqa: BLE001 - a bug; the job must still finish
-            log_error(COMPONENT, f"job {self._id} ({self._name}) raised "
-                      f"{type(e).__name__}: {e}", self._paths, project=self._project,
-                      detail={"traceback": traceback.format_exc()})
+            self._log_raised(f"job {self._id} ({self._name}) raised", e)
             return _failed(ErrorCode.FAILED, f"internal error: {type(e).__name__}: {e}")
+
+    def _log_raised(self, what: str, error: Exception) -> None:
+        """Log *error* with its traceback. The entry is the project's, so its
+        keys read it, whoever asked for the job."""
+        with worded_for_keys():
+            log_error(COMPONENT, f"{what}: {type(error).__name__}: {error}", self._paths,
+                      project=self._project,
+                      detail={"traceback": "".join(traceback.format_exception(error))})
 
     @contextmanager
     def _project_lock(self, project: str, events: EventLog) -> Iterator[None]:
@@ -410,9 +416,7 @@ class _Worker:
             try:
                 call()
             except Exception as e:  # noqa: BLE001 - reported, the others still run
-                log_error(COMPONENT, f"job {self._id}: an after-release step failed: "
-                          f"{type(e).__name__}: {e}", self._paths, project=self._project,
-                          detail={"traceback": traceback.format_exc()})
+                self._log_raised(f"job {self._id}: an after-release step failed", e)
                 self._step(events, "after_release", "failed", f"{type(e).__name__}: {e}")
 
     def _checked(self, action: Action, outcome: _Outcome) -> _Outcome:
