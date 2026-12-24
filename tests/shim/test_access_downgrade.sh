@@ -57,7 +57,7 @@ expect 1 "said why" "a failed write stops the downgrade and says why"
 drop_root
 
 # The write comes after the stash and before anything of the older release.
-order="$(grep -nE '^ +access_guard_target |^    cmd_install_sudoers|record_stash |^ +access_downgrade |^    self_update_shim |^    swap_to "\$standby"' "$SHIM" \
+order="$(grep -nE '^ +access_guard_target |^    cmd_install_sudoers|^[^#]*record_stash |^ +access_downgrade |^    self_update_shim |^    swap_to "\$standby"' "$SHIM" \
     | sed -E 's/^[0-9]+: *//; s/[ (].*//' | tr '\n' ' ')"
 [[ "$order" == 'access_guard_target cmd_install_sudoers stash_problem="$ access_downgrade self_update_shim swap_to ' ]] \
     && pass "the guard and the write are in their places" || fail "order: $order"
