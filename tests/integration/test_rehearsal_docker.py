@@ -69,9 +69,9 @@ services:
 """
 SMOKE = """\
 #!/bin/sh
-[ "$(cat /tmp/loaded)" = original ] || { echo "loaded $(cat /tmp/loaded)"; exit 2; }
-ip route | grep -q default && { echo "there is a way out"; exit 2; }
-[ -z "$(ls /uploads)" ] || { echo "the live uploads are here"; exit 2; }
+[ "$(cat /tmp/loaded)" = original ] || { echo "loaded $(cat /tmp/loaded)" >&2; exit 2; }
+ip route | grep -q default && { echo "there is a way out" >&2; exit 2; }
+[ -z "$(ls /uploads)" ] || { echo "the live uploads are here" >&2; exit 2; }
 touch /uploads/written || exit 2
 """
 
@@ -184,7 +184,7 @@ def test_the_off_site_backup_is_restored_beside_the_running_project(shop: Shop) 
 
     # A check that fails is named, and the pass before it stands.
     (shop.dir / "boxmunge-scripts" / "smoke.sh").write_text(
-        "#!/bin/sh\necho 'no orders table'\nexit 2\n")
+        "#!/bin/sh\necho 'no orders table' >&2\nexit 2\n")
     last = shop.rehearse()
     assert last["outcome"] == FAILED and "app smoke test failed: no orders table" in last["reason"]
     record = evidence.load(shop.paths, shop.name)

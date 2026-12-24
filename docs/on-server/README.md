@@ -46,6 +46,7 @@ backup <project>     run encrypted backup
 restore <project>    restore from a backup snapshot
 validate <project>   validate project config
 test-restore <p>     check the latest backup decrypts
+rehearse <project>   restore the off-site backup into a separate copy and check it
 self-test            exercise deploy, backup and restore on a canary project
 
 security [<project>] container security and CVE state
@@ -65,7 +66,8 @@ upgrade-check        is the box ready for the upgrade? (PASS/BLOCKED/CAN'T VERIF
 - A staging environment lets you verify changes at `staging.<host>` (each manifest host) before promoting to production
 - Secrets are managed via the CLI (`secrets`), not by editing files
 - Backups are encrypted (age); `test-restore` checks the latest one decrypts, and `self-test`
-  exercises the whole backup and restore pipeline on a canary project
+  exercises the whole backup and restore pipeline on a canary project. With an off-site remote set,
+  one project a week has its off-site backup restored into a separate copy and checked (`rehearse`)
 - Health checks run on a schedule and send alerts via Pushover on failure
 - The host applies unattended security patches automatically, and alerts you when they stop
   arriving

@@ -1,0 +1,12 @@
+{
+ "id": "0.14.1-rehearse-off-site-backups",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Off-site backups are restored into a separate copy each week, and the result is recorded",
+ "change": "On a box with backup_remote set, boxmunge-rehearsal.timer takes one project each Thursday between 13:30 and 14:30, reads its newest off-site snapshot, restores it into a separate Compose project (<project>-rehearsal: internal networks and new volumes only, no ports, no proxy), runs the project's smoke tests on it, records the result and removes the copy. The running project is only read. It needs free disk of three times the snapshot plus 1 GB and 256 MB of memory for each service plus as much again, or it is deferred. A failed result is a health warning (recovery-rehearsal) and one alert. It reads one snapshot a week from the remote, which some storage providers charge for. `rehearse <project>` runs one now; `rehearse schedule off` stops the weekly run. A smoke test that needs a service outside the project fails in a rehearsal, because the copy has no way out.",
+ "verify": "`rehearse <project>` ends with PASSED and names what was not shown; `rehearse schedule` shows whether the weekly run is on and which project is next.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
