@@ -27,6 +27,13 @@ The owner may have given you a **project key**: it covers the projects `access w
 only what its preset allows. An owner key covers the whole box. The rest of this document lists
 commands for both, so with a project key some of them are refused.
 
+- **Only with an owner key:** `diff`, `doctor`, `health`, `check-all`, `caddy-status`, `recover`,
+  `restore`, `add-git-project`, `project-delete`, `supply-chain trust`, `upgrade` and its checks, the
+  `plugin` commands, and `secrets ... --host`. With a project key, use `stage <project> --dry-run` in
+  place of `diff`, and `status` and `check <project>` in place of `doctor` and `health`. For the rest,
+  ask the owner to run the command.
+- **Only with `maintain`:** everything that changes the project, `validate`, `--dry-run` and reading
+  secrets included. An `observe` key only looks.
 - **A refusal is an answer.** Never work around one: no other route, no other key, no release changed
   to hide what was refused, no second project. Report it, with its text, and say what you wanted to do.
 - **Need more access? Ask for it.** `access request project <project> [--observe]` asks for a project,
@@ -35,7 +42,7 @@ commands for both, so with a project key some of them are refused.
   `access_request`). Ask for the least that does the job, once, and tell the owner why in your reply.
 - **Then wait.** `access requests` shows what became of it. Only the owner can approve, with a passkey
   or from the supervisor account; no key can, so do not look for a way. A request lasts 7 days; 16 of
-  yours can wait at a time.
+  yours can wait at a time, over all your keys.
 - **"needs an SSH review"** means that the release changes something only the owner changes: any
   manifest field except `ref`, ports, volumes, networks, limits, a host hook, and so on. If the change
   is not needed, take it out. If it is, hand the release to the owner with the reason.
@@ -95,7 +102,8 @@ https://boxmunge.dev/#privacy.
 
 ## What You Can Do
 
-These operations are safe to run without human confirmation, where your key allows them:
+These operations are safe to run without human confirmation, where your key allows them
+([Your Key and Its Limits](#your-key-and-its-limits) names those that need an owner key):
 
 | Goal | Command |
 |---|---|
@@ -317,10 +325,10 @@ trust back, `supply-chain untrust <project> <decision id>` (MCP: `supply_chain_u
 
 ## Safe Practices
 
-- Use `diff <project>` before deploying to preview changes
+- Use `diff <project>` before deploying to preview changes (with a project key: `stage <project> --dry-run`)
 - Use `stage` + `promote` instead of `prod-deploy` when you want to verify first
 - Run `validate <project>` before deploying -- it catches config errors early
-- Run `doctor` if anything seems wrong or unexpected
+- Run `doctor` if anything seems wrong or unexpected (with a project key: `status` and `check <project>`)
 - Read error messages carefully -- boxmunge gives clear, actionable errors; do not skip them
 - Check `status` before and after making changes, and always before deploying: a project it shows as `patched` runs images autofix patched on the box, and its next deploy is refused until the fix is in the repo (see "Autofix" below)
 - Do not retry a failed operation blindly -- understand why it failed first
@@ -381,7 +389,7 @@ What each autofix alert means, and the one step for it:
 ### Updating an existing project
 
 1. `inbox` -- confirm new bundle arrived (or use git)
-2. `diff <project>` -- preview changes (bundle projects)
+2. `diff <project>` -- preview changes (bundle projects; with a project key, `stage <project> --dry-run`)
 3. `stage <project>` -- stage the update
 4. Verify the staging site at `https://staging.<host>` (stage prints it)
 5. `promote <project>` -- promote to production

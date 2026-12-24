@@ -5410,14 +5410,19 @@ The key signs in like yours, as `deploy` on the same port, over SSH, `scp` or MC
 | Read status, logs, domains, jobs, the backup list, and image and scan results | yes | yes |
 | Upload, stage, promote, deploy, and undo the last deploy | no | yes |
 | Pause, resume, back up | no | yes |
-| Hold, release and approve images; run a scan | no | yes |
-| Read and set the project's secrets; move a service's data | no | yes |
+| Hold, release and approve images; end the project's trust in an image signer; run a scan | no | yes |
+| Read and set the project's secrets; replace its sign-in secret | no | yes |
+| Move a service's data into a named volume, or change who owns it | no | yes |
 | Test and rehearse a backup | no | yes |
 
-`access whoami`, run with the key, says what each of these covers. Three effects are easy to miss:
-`check` runs the project's smoke tests in its containers, for `observe` too; a scan can take the
-project offline, as the nightly one can; and undoing a deploy also puts the project's data back to
-just before it.
+`access whoami`, run with the key, says what each of these covers. Some effects are easy to miss:
+
+- `check` runs the project's smoke tests in its containers, for `observe` too.
+- A scan can take the project offline, as the nightly one can.
+- Undoing a deploy also puts the project's data back to just before it.
+- `data adopt` stops the service while it copies the data. `data chown` leaves the service stopped
+  until the next deploy.
+- `identity rotate-secret --revoke-sessions` signs out everyone who is signed in to the project.
 
 These stay with you: `restore`, `recover`, `diff`, `doctor`, `health`, adding or deleting a project,
 upgrades, plugins, trusting an image signer, and the flags that set a check aside, such as
@@ -5485,8 +5490,8 @@ No key can approve a request, yours included, because an agent may be holding it
 still use `access add` and `access revoke` directly. If anyone's access changes while you are
 looking at a request, the approval is refused: read the request again.
 
-A request lasts 7 days. At most 64 wait on the box, and 16 for one project key. Requests are not
-part of any backup, and no restore or rollback changes them.
+A request lasts 7 days. At most 64 wait on the box, and 16 for one key holder, however many keys they
+have. Requests are not part of any backup, and no restore or rollback changes them.
 
 ### End a key
 
@@ -5496,8 +5501,10 @@ access revoke cr_... --reason "contract ended"
 ```
 
 With an owner key, `access whoami` lists every key and its id. `cr_` ends one key, `pr_` a holder
-with all its keys, and `gr_` a holder's access to one project. Plugins on the box can read the
-reason, so put nothing private in it.
+with all its keys, and `gr_` a holder's access to one project. Whoever holds the key
+sees the reason the next time they use it. If a job they had queued is refused because of the
+revocation, the job's error repeats the reason, and plugins on the box can read that too. Put nothing
+private in it.
 
 The key is revoked at the next request. An SSH connection that is open stays open but can do nothing
 new. A command or job that is already running finishes; a queued job is refused when it starts. The

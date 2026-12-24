@@ -38,7 +38,8 @@ The scope is a rule about requests. These are outside it:
 
 - **Code running as the deploy account.** Every key signs in to that one account. It is in the `docker` group, which is root-equivalent, and it can read every project's files and `backup.key`. The restricted shell gives no key a way to run code there; a release's host hook would be one, so a project key's release with a hook is refused.
 - **Code in the project's containers.** A key with `maintain` deploys its own code, which runs with whatever the project's containers can reach. That includes the project's secrets, its volumes and the shared `boxmunge-proxy` network. This is why `maintain` also covers `secrets get`: the key could read them through a release anyway.
-- **A connection that is already open.** A key is revoked at the next request. The connection stays, and a command or job that is running finishes.
+- **A connection that is already open.** A key is revoked at the next request. The connection stays, and a command or job that is running finishes. After a downgrade to a release before 0.14.1, such a connection gets the ordinary deploy shell, for every project, until you close it: [Upgrading the Platform](OPERATIONS.md#upgrading-the-platform) gives the command.
+- **How much of the box it uses.** There is no limit per key on uploads, builds, jobs or disk space. A key with `maintain` can fill the disk or keep the job queue busy, and every project on the box shares both.
 
 **The record of secret reads.** When a project key reads or lists secrets (`secrets get`, `secrets list`), the action audit log keeps who asked, with which key, for which project and secret name, and how it ended. A refused `secrets` command is recorded too, and so is one with a revoked or expired key. The record holds names only, never a value. A successful `secrets set` or `unset` is not part of it. A read is recorded before it runs, and does not run when it cannot be recorded.
 
