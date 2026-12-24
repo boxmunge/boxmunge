@@ -150,6 +150,51 @@ def test_a_link_in_the_way_is_refused(live, tmp_path):
     assert not (tmp_path / "elsewhere").exists()
 
 
+def _files(paths):
+    return paths.deploy_keys, paths.root / "env-b" / keys_file.PROJECT_KEYS
+
+
+def _seen(file):
+    st = file.lstat()
+    return st.st_ino, st.st_mtime_ns, st.st_ctime_ns
+
+
+def test_a_file_that_is_already_right_is_left_alone(live):
+    owner, project = _files(live)
+    before = _seen(owner), _seen(project)
+    keys_file.refresh(live)
+    assert (_seen(owner), _seen(project)) == before
+    revoke_key(live, 2)                                   # a project key: only its own file changes
+    keys_file.refresh(live)
+    assert _seen(owner) == before[0] and _seen(project) != before[1] and accepted(live) == {1}
+
+
+@pytest.mark.parametrize("harm", ["content", "same length", "mode", "hard link"])
+def test_anything_else_is_written_again(live, tmp_path, harm):
+    file, body = live.deploy_keys, live.deploy_keys.read_bytes()
+    if harm == "content":
+        file.write_bytes(body + b"#\n")
+    elif harm == "same length":
+        file.write_bytes(body[:-2] + b"x\n")
+    elif harm == "mode":
+        file.chmod(0o600)
+    else:
+        os.link(file, tmp_path / "other")
+    before = file.stat().st_ino
+    keys_file.refresh(live)
+    st = file.stat()
+    assert st.st_ino != before and st.st_mode & 0o777 == 0o644 and st.st_nlink == 1 and file.read_bytes() == body
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_another_owner_or_group_is_not_right(live, which):
+    owner = [os.geteuid(), live.deploy_keys.stat().st_gid]
+    body = live.deploy_keys.read_bytes()
+    assert keys_file._is_right(live.deploy_keys, body, tuple(owner))
+    owner[which] += 1
+    assert not keys_file._is_right(live.deploy_keys, body, tuple(owner))
+
+
 # --- expiry, and what health asks -------------------------------------------
 
 def test_sshd_ends_an_expiring_key_itself(live, monkeypatch):

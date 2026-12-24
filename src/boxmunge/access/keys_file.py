@@ -16,7 +16,9 @@ do nothing here: the drop-in's ForceCommand is used instead of it.
 """
 from __future__ import annotations
 
+import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -25,7 +27,7 @@ from boxmunge.access import store, version1
 from boxmunge.access.ids import AccessFileError, IdKind, parse_public_key, parse_time
 from boxmunge.access.view import AccessView
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import read_bytes_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow, read_bytes_nofollow
 from boxmunge.paths import DEFAULT_ROOT
 
 PROJECT_KEYS = "project.keys"
@@ -89,11 +91,25 @@ def parse(data: bytes, where) -> list[str]:
     return found
 
 
+def _is_right(file: Path, body: bytes, owner: tuple[int, int]) -> bool:
+    """Whether *file* is a plain file with this content, owner and mode. What cannot be
+    read that way is not, and the write that follows then says why."""
+    try:
+        fd = open_regular_nofollow(file, os.O_RDONLY)
+    except OSError:
+        return False
+    with open(fd, "rb") as held:
+        st = os.fstat(fd)
+        return ((st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode), st.st_size) == (*owner, MODE, len(body))
+                and held.read() == body)
+
+
 def _write(paths, owner: bytes, others: bytes) -> None:
     root = plugin_policy.OWNER, plugin_policy.GROUP
     store.ensure_root_directory(paths.deploy_keys.parent, 0o755, root)
     for file, body in ((paths.deploy_keys, owner), (running_slot(paths) / PROJECT_KEYS, others)):
-        atomic_write_bytes(file, body, mode=MODE, owner=root, refuse_link=True)
+        if not _is_right(file, body, root):    # a file that changes stands in the next integrity report
+            atomic_write_bytes(file, body, mode=MODE, owner=root, refuse_link=True)
 
 
 def render(paths, view: AccessView) -> None:
