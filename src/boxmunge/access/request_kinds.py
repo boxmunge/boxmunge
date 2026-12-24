@@ -37,7 +37,7 @@ NO_LEVEL = "none"
 _FIELDS = {"key": {"project", "preset", "label", "public_key", "expires_at"},
            "project": {"project", "preset", "expires_at"},
            "plugin": {"plugin", "project", "level"}}
-_PRESET_WORDS = {
+PRESET_WORDS = {
     "observe": "read its status, logs, jobs and backup list. It changes nothing",
     "maintain": "deploy, promote, roll back, pause, back up and test-restore it, and read and set its secrets",
 }
@@ -67,6 +67,12 @@ def public_key(value: object) -> PublicKey:
     if len(words) < 2:
         raise ValueError('The public key must be one line such as "ssh-ed25519 AAAA...", as in the .pub file.')
     return parse_public_key(words[0], words[1], "The public key")
+
+
+def level(text: Any) -> str:
+    if text not in (*TIERS, NO_LEVEL):
+        raise RequestError(f"The level must be one of: {', '.join((*TIERS, NO_LEVEL))}.")
+    return text
 
 
 def label(value: object) -> str:
@@ -110,8 +116,7 @@ def check(change: object, values: object, now: datetime) -> tuple[str, dict[str,
         out["label"], out["public_key"] = label(out["label"]), public_key(out["public_key"]).line
     if change == "plugin":
         validate_project_name(out["plugin"])
-        if out["level"] not in (*TIERS, NO_LEVEL):
-            raise RequestError(f"The level must be one of: {', '.join((*TIERS, NO_LEVEL))}.")
+        level(out["level"])
     return CHANGES[change], {"change": change, **out}
 
 
@@ -201,7 +206,7 @@ def describe(view: AccessView, request: Request, plugins: Container[str]) -> lis
         ("Project", params["project"])]
     if params["change"] == "key":
         lines += [
-            ("Change", f"a new key gets access to {params['project']}: it may {_PRESET_WORDS[params['preset']]}."),
+            ("Change", f"a new key gets access to {params['project']}: it may {PRESET_WORDS[params['preset']]}."),
             ("New key's name", Quoted.of(params["label"])),
             ("New key", public_key(params["public_key"]).fingerprint),
             ("Preset", params["preset"]), ("End", _until(params["expires_at"]))]
@@ -209,7 +214,7 @@ def describe(view: AccessView, request: Request, plugins: Container[str]) -> lis
         held = _grant(view, request.principal, params["project"])
         lines += [
             ("Change", f"every key of the one who asks gets access to {params['project']}: it may "
-                       f"{_PRESET_WORDS[params['preset']]}."),
+                       f"{PRESET_WORDS[params['preset']]}."),
             ("Preset", params["preset"]),
             ("Before", f"{held.preset}. {_until(held.expires_at)}" if held else "no access to this project"),
             ("End", _until(params["expires_at"]))]

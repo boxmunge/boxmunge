@@ -92,7 +92,7 @@ def _key(view: AccessView, id: str, now: datetime) -> dict[str, Any]:
 
 
 def whoami(view: AccessView, actor: Actor, now: datetime) -> dict[str, Any]:
-    """The caller, its key and what it may do. For the owner also every key on the box."""
+    """The caller, its key, what it may do, and what a newer boxmunge wrote about it. For the owner, about everyone."""
     access = view.access
 
     def holder(principal: str) -> dict[str, Any]:
@@ -106,4 +106,6 @@ def whoami(view: AccessView, actor: Actor, now: datetime) -> dict[str, Any]:
         me["keys"] = [key for key in me["keys"] if key["id"] == actor.credential]
     holders = [holder(id) for id in dict.fromkeys(row.principal for row in access.credentials.values())
                ] if actor.owner else []
-    return {**me, "key": actor.credential, "route": actor.via, "holders": holders}
+    mine = {actor.principal, actor.credential, *(grant["id"] for grant in me["projects"])}
+    notices = [note for note in access.notices if actor.owner or any(id and id in note for id in mine)]
+    return {**me, "key": actor.credential, "route": actor.via, "holders": holders, "notices": notices}

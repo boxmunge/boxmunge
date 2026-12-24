@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from boxmunge import access_client
 from boxmunge.access.authority import require_owner
-from boxmunge.commands.access_requests_cmd import key_values, preset_values
+from boxmunge.commands.access_requests_cmd import key_values, options_given, preset_values
 from boxmunge.commands.argv import parse_args, usage_error
 
 COMMAND = "access"
@@ -19,7 +19,8 @@ def add(args: list[str], paths) -> str | None:
                              "machine also takes --new, and makes the key there")
     actor = access_client.caller(paths)
     require_owner(actor, "add a key")
-    values = preset_values(parsed.positional[0], parsed) | key_values(parsed)
+    given = options_given(parsed)
+    values = preset_values(parsed.positional[0], given) | key_values(given)
     made = access_client.issue(paths, actor, values, reinstate=parsed.has("--reinstate"))
     print(f"Added key {made['credential']}: {values['preset']} on {values['project']}"
           + (f", until {values['expires_at']}." if values["expires_at"] else ".")

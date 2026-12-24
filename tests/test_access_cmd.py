@@ -4,7 +4,6 @@ import re
 
 import pytest
 
-from boxmunge import access_client
 from boxmunge.access import keys_file, migration, store
 from boxmunge.commands import access_cmd as cmd, access_verify_cmd
 from tests.access_helpers import make_key
@@ -18,7 +17,8 @@ def root(box, monkeypatch):  # noqa: F811
         (box.root / name).mkdir()
     monkeypatch.setattr(keys_file.sys, "prefix", str(box.root / "env-b"))
     monkeypatch.setattr(access_verify_cmd, "running_as_root", lambda: True)
-    monkeypatch.setattr(access_client, "running_as_root", lambda: True)
+    for name in ("caller", "session"):
+        monkeypatch.setattr(f"boxmunge.access.{name}.running_as_root", lambda: True)
     monkeypatch.setattr(cmd, "BoxPaths", lambda: box)
     monkeypatch.setattr("boxmunge.notify.notify", lambda *args, **options: None)
     box.audit_log.parent.mkdir(parents=True, exist_ok=True)

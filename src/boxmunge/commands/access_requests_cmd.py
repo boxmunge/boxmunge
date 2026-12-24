@@ -7,18 +7,23 @@ without control characters (request_kinds.Quoted).
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Mapping
 
 from boxmunge import access_client
 from boxmunge.access import approving, asking, request_kinds, store
 from boxmunge.access.request_kinds import Quoted
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.fs_walk import running_as_root
+from boxmunge.terminal_text import escape_controls
 
 COMMAND = "access"
 # What each kind of request takes besides its target.
 _NEEDS = {"key": {"--label", "--public-key"}, "project": set(), "plugin": {"--project", "--level"}}
 _TAKES = {"key": {"--observe", "--expires"}, "project": {"--observe", "--expires"}, "plugin": set()}
+SCOPED = ("A project key is scoped for every request the key makes: the restricted shell, MCP and the action API "
+          "each check its project on the server. It cannot run a host hook, change the project's governed policy, "
+          "or act on another project, even if it names one.")
+SECRETS = "Each time this key reads a secret, or tries to, the box's audit log records who, which secret and when."
 
 
 def whoami(args: list[str], paths) -> None:
@@ -34,6 +39,12 @@ def whoami(args: list[str], paths) -> None:
     for holder in seen["holders"] or [seen]:
         print()
         _holder(holder, seen["key"])
+    if not actor.owner:
+        for preset in sorted({grant["preset"] for grant in seen["projects"]}):
+            print(f"\n{preset} may {request_kinds.PRESET_WORDS[preset]}.")
+        print(f"\n{SCOPED}\n{SECRETS}")
+    for note in seen["notices"]:
+        print(f"NOTE: {escape_controls(note)}")
 
 
 def _end(row: dict[str, Any]) -> str:
@@ -58,29 +69,42 @@ def request(args: list[str], paths) -> None:
     if len(parsed.positional) != 2 or parsed.positional[0] not in _NEEDS:
         usage_error(COMMAND, "ask for one of: key <project>, project <project>, plugin <plugin>")
     change, target = parsed.positional
-    given = {*parsed.flags, *parsed.options}
-    if missing := _NEEDS[change] - given:
-        usage_error(COMMAND, f"access request {change} needs {', '.join(sorted(missing))}")
-    if extra := given - _NEEDS[change] - _TAKES[change]:
-        usage_error(COMMAND, f"access request {change} does not take {', '.join(sorted(extra))}")
-    if change == "plugin":
-        values = {"plugin": target, "project": parsed.get("--project"), "level": parsed.get("--level")}
-    else:
-        values = preset_values(target, parsed)
-        if change == "key":
-            values |= key_values(parsed)
-    row = access_client.request(paths, access_client.caller(paths), change, values)
+    given = options_given(parsed)
+    if problem := misfit(change, given):
+        usage_error(COMMAND, problem)
+    row = access_client.request(paths, access_client.caller(paths), change, request_values(change, target, given))
     print(f"Request {row['id']}: {row['next']}")
 
 
-def preset_values(project: str, parsed) -> dict[str, Any]:
-    return {"project": project, "preset": "observe" if parsed.has("--observe") else "maintain",
-            "expires_at": request_kinds.expiry(parsed.get("--expires"), store.now())}
+# --- the same request, from the command or the MCP tool: options by name -------
+
+def options_given(parsed) -> dict[str, Any]:
+    return {**parsed.options, **dict.fromkeys(parsed.flags, True)}
 
 
-def key_values(parsed) -> dict[str, Any]:
-    return {"label": request_kinds.label(parsed.get("--label")),
-            "public_key": request_kinds.public_key(parsed.get("--public-key")).line}
+def misfit(change: str, given: Mapping[str, Any]) -> str | None:
+    """Which option this kind of request lacks, or does not take."""
+    if missing := _NEEDS[change] - given.keys():
+        return f"access request {change} needs {', '.join(sorted(missing))}"
+    if extra := given.keys() - _NEEDS[change] - _TAKES[change]:
+        return f"access request {change} does not take {', '.join(sorted(extra))}"
+    return None
+
+
+def request_values(change: str, target: str, given: Mapping[str, Any]) -> dict[str, Any]:
+    if change == "plugin":
+        return {"plugin": target, "project": given["--project"], "level": request_kinds.level(given["--level"])}
+    return preset_values(target, given) | (key_values(given) if change == "key" else {})
+
+
+def preset_values(project: str, given: Mapping[str, Any]) -> dict[str, Any]:
+    return {"project": project, "preset": "observe" if given.get("--observe") else "maintain",
+            "expires_at": request_kinds.expiry(given.get("--expires"), store.now())}
+
+
+def key_values(given: Mapping[str, Any]) -> dict[str, Any]:
+    return {"label": request_kinds.label(given["--label"]),
+            "public_key": request_kinds.public_key(given["--public-key"]).line}
 
 
 def requests(args: list[str], paths) -> None:

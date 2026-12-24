@@ -76,7 +76,8 @@ FORMS: Mapping[str, FormScope] = MappingProxyType({
     # Any session
     "help": _SESSION, "agent-help": _SESSION, "version": _SESSION, "handshake": _SESSION,
     "mcp-serve": _SESSION,
-    "access whoami": _SESSION, "access request": _SESSION, "access requests": _SESSION,
+    "access whoami": _SESSION, "access requests": _SESSION,
+    "access request": FormScope(SESSION, frozenset("--label --public-key --expires --project --level".split())),
     # Reads
     "status": _filtered(), "project-list": _filtered(),
     "check": _project(), "logs": _project("--tail"), "tls-log": _project("--domain --since"),

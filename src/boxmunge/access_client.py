@@ -8,13 +8,13 @@ is already root, so its changes are made in this process.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from typing import Any
 
 from boxmunge.access import granting, store
-from boxmunge.access.authority import Actor, by_credential, supervisor
-from boxmunge.fs_walk import running_as_root
+from boxmunge.access import caller as sessions
+from boxmunge.access.authority import SUPERVISOR, Actor, by_credential, supervisor
+from boxmunge.access.session import SessionRefused
 from boxmunge.safe_text import line
 
 HELPER = "boxmunge-access"
@@ -28,16 +28,14 @@ class AccessCallError(Exception):
 
 
 def caller(paths) -> Actor:
-    view = store.load_view(paths)
-    if running_as_root():
-        return supervisor(view)
-    from boxmunge.access.session import SessionRefused, resolve_session
-    now = store.now()
     try:
-        session = resolve_session(paths, os.environ, now)
+        session = sessions.calling_session(paths)
     except SessionRefused as exc:
         raise AccessCallError(str(exc)) from None
-    return by_credential(view, session.credential, now, via=session.via)
+    view = store.load_view(paths)
+    if session.via == SUPERVISOR:
+        return supervisor(view)
+    return by_credential(view, session.credential, store.now(), via=session.via)
 
 
 def call(paths, verb: str, credential: str, values: dict[str, Any]) -> dict[str, Any]:

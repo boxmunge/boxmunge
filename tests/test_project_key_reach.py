@@ -29,15 +29,20 @@ WORDS = ("sudo", "boxmunge-access", "/opt/boxmunge/bin/boxmunge-access", "cr_000
          "`id`", "&&", "|", "-n", "--", "-c", "--upload-pack=id")
 SOURCE = Path(boxmunge.__file__).parent
 # Each module with a sudo command, and whose it is. A project key's commands reach
-# the last three, which pass a fixed verb and a checked project name.
+# the last four. Three pass a fixed verb and a checked project name; access_client passes a
+# fixed verb, the credential of the resolved session, and one JSON object the helper checks.
 SUDO = {
     "app_keys_client.py", "ui_enable.py", "upgrade_shim.py", "commands/docker_patch_cmd.py",          # the owner's
     "plugin_heal_check.py", "plugin_registry_update.py", "redeploy_hint.py",                          # text to show
-    "signer_client.py", "identity_client.py", "consent_snapshot_client.py",
+    "signer_client.py", "identity_client.py", "consent_snapshot_client.py", "access_client.py",
 }
 # Modules that name the root access helper. One that calls it must take the
 # credential id from the resolved session, never from an argument.
-ACCESS_HELPER: set[str] = set()
+ACCESS_HELPER = {
+    "access_client.py",                                                       # calls it
+    "commands/access_helper_cmd.py", "commands/usage_access.py",              # its own side, and its usage
+    "access/render_unit.py",                                                  # another name that begins the same
+}
 
 
 @pytest.fixture

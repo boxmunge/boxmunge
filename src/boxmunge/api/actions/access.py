@@ -85,7 +85,8 @@ def _approve(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 ACTIONS = (
     Action("access.whoami", Tier.OBSERVE, SCOPE_FILTERED,
            "Show the key this session uses, the projects it may work on and until when.",
-           obj({}), obj({**_HOLDER, "key": NULLABLE_STRING, "route": STRING, "holders": arr(obj(_HOLDER))}),
+           obj({}), obj({**_HOLDER, "key": NULLABLE_STRING, "route": STRING, "holders": arr(obj(_HOLDER)),
+                              "notices": arr(STRING)}),
            _whoami, cli="access", mcp=True, kinds=_KINDS),
     Action("access.requests", Tier.OBSERVE, SCOPE_FILTERED,
            "List the requests for access this key's holder made, and what became of them.",
