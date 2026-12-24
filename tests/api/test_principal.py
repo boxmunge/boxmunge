@@ -4,15 +4,31 @@ from __future__ import annotations
 
 import pytest
 
-from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
+from boxmunge.access.schema import PluginGrant
+from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal, supervisor_refusal
+from tests.access_helpers import AGENT, AGENT_KEY, OWNER, OWNER_KEY, make_document, parse_document
 
 O, P, G, X = Tier.OBSERVE, Tier.OPERATE, Tier.GOVERN, Tier.PLATFORM
+
+GRANTS = tuple(g for g in parse_document(make_document()).grants if g.principal == AGENT)
+
+
+def project_agent(via="ssh", credential=AGENT_KEY, grants=GRANTS, client=None, pid=AGENT):
+    return Principal.project_agent(pid, via, credential, grants, client)
+
 
 # (principal, agent_allowed, tiers it may use)
 GRANT_MATRIX = [
     (Principal.operator("ssh"), False, {O, P, G}),
     (Principal.operator("supervisor"), False, {O, P, G}),
     (Principal.operator("upgrade-shim"), False, {O, P, G, X}),
+    (Principal.owner(OWNER, "ssh", OWNER_KEY), False, {O, P, G}),
+    (Principal.owner(OWNER, "supervisor", None), False, {O, P, G}),
+    # Over MCP the owner keeps the limits every MCP agent has.
+    (Principal.owner(OWNER, "mcp", OWNER_KEY), False, {O, P}),
+    (Principal.owner(OWNER, "mcp", OWNER_KEY), True, {O, P, G}),
+    (project_agent(), False, {O, P}),
+    (project_agent("mcp"), True, {O, P}),
     (Principal.agent("claude-code"), False, {O, P}),
     (Principal.agent("claude-code"), True, {O, P, G}),
     (Principal.timer("boxmunge-health", O), False, {O}),
@@ -66,6 +82,23 @@ def test_ids() -> None:
     assert Principal.plugin("webui").id == "plugin:webui"
     assert Principal.assistant("assist").id == "assistant:assist"
     assert Principal.gate().id == "gate"
+    assert Principal.owner(OWNER, "ssh", OWNER_KEY).id == OWNER
+    assert project_agent().id == AGENT
+
+
+def test_an_identity_carries_its_route_credential_and_client() -> None:
+    agent = project_agent("mcp", client="claude-code")
+    assert (agent.via, agent.credential, agent.client, agent.grants) == ("mcp", AGENT_KEY, "claude-code", GRANTS)
+    assert Principal.owner(OWNER, "supervisor", None).credential is None
+    assert Principal.operator("ssh").via is None
+
+
+def test_only_the_supervisor_route_runs_supervisor_only_actions() -> None:
+    def refused(principal):
+        return supervisor_refusal(principal, "project.abandon_install", {}) is not None
+    assert not refused(Principal.owner(OWNER, "supervisor", None))
+    assert refused(Principal.owner(OWNER, "ssh", OWNER_KEY))
+    assert refused(project_agent())
 
 
 @pytest.mark.parametrize("make", [
@@ -76,6 +109,22 @@ def test_ids() -> None:
     lambda: Principal.agent("bad client name"),
     lambda: Principal(PrincipalKind.OPERATOR, "ssh", Tier.OBSERVE),
     lambda: Principal(PrincipalKind.GATE, "x"),
+    lambda: Principal.operator("mcp"),
+    lambda: Principal.owner("owner", "ssh", OWNER_KEY),
+    lambda: Principal.owner(OWNER, "upgrade-shim", OWNER_KEY),
+    lambda: Principal.owner(OWNER, "ssh", None),
+    lambda: Principal.owner(OWNER, "mcp", None),
+    lambda: Principal(PrincipalKind.OPERATOR, "ssh", pid=OWNER, credential=OWNER_KEY, grants=GRANTS),
+    lambda: Principal(PrincipalKind.OPERATOR, "ssh", credential=OWNER_KEY),
+    lambda: Principal(PrincipalKind.PLUGIN, "webui", pid=AGENT, credential=AGENT_KEY),
+    lambda: Principal(PrincipalKind.PROJECT_AGENT, "ssh"),
+    lambda: project_agent("supervisor"),
+    lambda: project_agent(credential=None),
+    lambda: project_agent(credential="cr_x"),
+    lambda: project_agent(client="bad name"),
+    lambda: project_agent(pid=OWNER),
+    lambda: project_agent(grants=tuple(g for g in parse_document(make_document()).grants
+                                       if isinstance(g, PluginGrant))),
 ])
 def test_malformed_principals_are_refused(make) -> None:
     with pytest.raises(ValueError):
