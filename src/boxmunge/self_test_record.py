@@ -190,13 +190,37 @@ def scheduled_began(paths: BoxPaths, invocation: str) -> None:
         scheduled={"at": stamp(now_utc()), "invocation": invocation}))
 
 
-def ended_by_box(paths: BoxPaths, step: str, reason: str) -> None:
-    """Keep, once, the result of the `scheduled` run, which the box ended. It
-    takes the place of the run's own "interrupted" one, and leaves a verdict
-    that run reached, or a later run's result, alone."""
+def scheduled_unwritten(paths: BoxPaths, invocation: str, at: datetime) -> None:
+    """Enter a run that ended before it could write its own entry. The entry
+    of a run that began meanwhile stays."""
+    _update(paths, lambda data: data.setdefault(
+        "scheduled", {"at": stamp(at), "invocation": invocation}))
+
+
+def settle_older(paths: BoxPaths, invocation: str, ended: datetime) -> bool:
+    """Whether that start of the service ended before the record began. It is
+    then settled: nobody was to be told of it."""
+    old = False
+
     def change(data: dict[str, Any]) -> None:
-        entry, last = data["scheduled"], data.get("result")
-        if entry.get("recorded"):
+        nonlocal old
+        old = "settled" not in data and ended < when(data["first_at"])
+        if old:
+            data["settled"] = invocation
+    _update(paths, change)
+    return old
+
+
+def ended_by_box(paths: BoxPaths, invocation: str, step: str, reason: str) -> bool:
+    """Keep, once, the result of that `scheduled` run, which the box ended. It
+    takes the place of the run's own "interrupted" one, and leaves a verdict
+    that run reached, or a later run's result, alone. Whether the last result
+    is the one kept here, now or by an earlier call."""
+    text = line(reason, REASON_LIMIT)
+
+    def change(data: dict[str, Any]) -> None:
+        entry, last = data.get("scheduled", {}), data.get("result")
+        if entry.get("invocation") != invocation or entry.get("recorded"):
             return
         entry["recorded"] = True
         since = last is not None and when(last["at"]) >= when(entry["at"])
@@ -205,8 +229,11 @@ def ended_by_box(paths: BoxPaths, step: str, reason: str) -> None:
         if not (since and last["step"] == "interrupted"):
             data["not_run_count"] = data.get("not_run_count", 0) + 1
         data["result"] = {"outcome": COULD_NOT_RUN, "at": stamp(now_utc()), "step": step,
-                          "reason": line(reason, REASON_LIMIT), "trigger": SCHEDULED}
-    _update(paths, change)
+                          "reason": text, "trigger": SCHEDULED}
+    data = _update(paths, change)
+    result = data.get("result", {})
+    return (data.get("scheduled", {}).get("invocation") == invocation
+            and (result.get("step"), result.get("reason")) == (step, text))
 
 
 def scheduled_over(paths: BoxPaths, invocation: str) -> None:

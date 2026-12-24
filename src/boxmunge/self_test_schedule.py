@@ -40,6 +40,7 @@ from boxmunge.fs_walk import running_as_root
 from boxmunge.host_config_alert import load_for_job
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.paths import BoxPaths
+from boxmunge.scheduled_jobs.systemd import when as systemd_time
 from boxmunge.self_test_stop import stopped_for_upgrade
 from boxmunge.state import StateError
 from boxmunge.upgrade_state import UpgradeInProgress, UpgradeStateError, upgrade_lock
@@ -55,7 +56,9 @@ REBOOT_MARGIN = timedelta(minutes=90)   # above the service's TimeoutStartSec
 SCHEDULED_SHUTDOWN = Path("/run/systemd/shutdown/scheduled")
 
 SERVICE = "boxmunge-self-test.service"
-SHOW = ["systemctl", "show", SERVICE, "-p", "ActiveState", "-p", "InvocationID", "-p", "Result"]
+PROPERTIES = ("ActiveState", "InvocationID", "Result", "ExecMainStartTimestamp",
+              "InactiveEnterTimestamp")
+SHOW = ["systemctl", "show", SERVICE, "--timestamp=unix", "-p", ",".join(PROPERTIES)]
 SHOW_TIMEOUT = 10
 # The results that say the box ended the run, not its owner: the step to name
 # and what happened.
@@ -200,13 +203,26 @@ def _clear_dead_run(paths: BoxPaths) -> None:
 
 
 def _service_state() -> dict[str, str]:
-    """The service's ActiveState, InvocationID and Result."""
+    """The service's PROPERTIES."""
     shown = subprocess.run(SHOW, capture_output=True, text=True, timeout=SHOW_TIMEOUT, check=False)
     state = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
-    if shown.returncode != 0 or not {"ActiveState", "InvocationID", "Result"} <= state.keys():
+    if shown.returncode != 0 or not set(PROPERTIES) <= state.keys():
         raise RuntimeError(f"`{' '.join(SHOW)}` did not report the service's state "
                            f"(exit {shown.returncode}): {shown.stderr.strip()[:300]}")
     return state
+
+
+def _time(state: dict[str, str], name: str) -> datetime:
+    """That time of a start the box ended. systemd has both of one that ran:
+    without it the run cannot be placed before or after what the record
+    holds, so none is made up; the tick reports it, and asks again."""
+    try:
+        at = systemd_time(state[name])
+    except ValueError as e:
+        raise RuntimeError(f"systemd's {name} of {SERVICE} cannot be read: {e}") from e
+    if at is None:
+        raise RuntimeError(f"systemd gave no {name} for the failed {SERVICE}")
+    return rec.when(at)
 
 
 def alert_time_limit(paths: BoxPaths) -> None:
@@ -214,18 +230,27 @@ def alert_time_limit(paths: BoxPaths) -> None:
     itself ended (ENDED_BY_BOX), one that ended while it was still starting
     included. One the owner, an upgrade or a shutdown stopped is
     forgotten quietly; after a reboot systemd no longer knows the run's
-    invocation. An alert no channel took is sent again at the next tick, for
-    ALERT_RETRY, unless there is no channel to take it."""
-    state = _service_state()
+    invocation. So is one from before the record began. A run whose own
+    verdict stands, or that a later run's result follows, is only logged. An
+    alert no channel took is sent again at the next tick, for ALERT_RETRY,
+    unless there is no channel to take it."""
+    # The record first: a run that begins in between is then not taken for one
+    # systemd no longer knows.
     record = rec.load(paths)
+    state = _service_state()
     stopped = record.get("scheduled")
     if stopped is None:
         if (state["ActiveState"] != "failed" or state["Result"] not in ENDED_BY_BOX
                 or state["InvocationID"] in ("", record.get("settled"))):
             return
-        # It wrote nothing, so it is dated by the first tick after it.
-        rec.scheduled_began(paths, state["InvocationID"])
-        stopped = rec.load(paths)["scheduled"]
+        began, ended = (_time(state, name) for name in
+                        ("ExecMainStartTimestamp", "InactiveEnterTimestamp"))
+        if rec.settle_older(paths, state["InvocationID"], ended):
+            return
+        rec.scheduled_unwritten(paths, state["InvocationID"], began)
+        stopped = rec.load(paths).get("scheduled")
+        if stopped is None or stopped["invocation"] != state["InvocationID"]:
+            return   # a new run has begun, and the next tick judges that one
     same = state["InvocationID"] == stopped["invocation"]
     if same and state["ActiveState"] not in ("inactive", "failed"):
         return   # still running, or still cleaning up
@@ -235,8 +260,8 @@ def alert_time_limit(paths: BoxPaths) -> None:
     if same and state["Result"] in ENDED_BY_BOX:
         step, ended = ENDED_BY_BOX[state["Result"]]
         why = f"the run of {stopped['at']} {ended}"
-        rec.ended_by_box(paths, step, why)
-        if (not alerts.alert_failure(paths, rec.COULD_NOT_RUN, step, why)
+        if (rec.ended_by_box(paths, stopped["invocation"], step, why)
+                and not alerts.alert_failure(paths, rec.COULD_NOT_RUN, step, why)
                 and alerts.has_channel(paths)):
             if rec.now_utc() - rec.when(stopped["at"]) < ALERT_RETRY:
                 log_warning(COMPONENT, f"Alert not delivered ({why}); retrying on the next tick",

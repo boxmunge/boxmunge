@@ -60,7 +60,9 @@ START_TIMEOUT = 120
 # 900 seconds the auto-update timer waits for upgrade.lock (locks.sh).
 STEPS_LIMIT = 600
 TEARDOWN_LIMIT = 240
-UPGRADE_WAIT = 900    # an upgrade's self-test waits this long for a running one
+# How long the self-test that ends a directly run `boxmunge upgrade` or a
+# user-namespace migration (trigger UPGRADE) waits for a running one.
+UPGRADE_WAIT = 900
 # The steps that judge the backup system. A failure of any other means the
 # test did not get that far.
 JUDGING_STEPS = frozenset({"backup", "restore"})
@@ -160,7 +162,8 @@ def _least_free(paths: BoxPaths) -> tuple[int, Path]:
 
 def _step_preflight(report: SelfTestReport, paths: BoxPaths, trigger: str) -> bool:
     """What a run needs before it starts: the backup signer, disk space, the
-    port. An upgrade, which fails with its self-test, checked its own space."""
+    port. Low disk space does not stop the self-test that ends a directly run
+    `boxmunge upgrade` or a user-namespace migration (trigger UPGRADE)."""
     print("  [1/8] Checking the signer, disk space and port...")
     try:
         signer_client.check(paths)
@@ -549,10 +552,11 @@ def _run(paths: BoxPaths, trigger: str) -> SelfTestReport:
 
 
 def _not_judged(paths: BoxPaths, e: rec.AlreadyRunning) -> int:
-    """An upgrade that never got the run lock: nothing is known against the
-    new release, so the upgrade goes on (0)."""
-    message = (f"the upgrade's self-test did not run: {e} (waited {UPGRADE_WAIT // 60} minutes). "
-               f"The upgrade goes on; run `boxmunge self-test` later to check backup and restore")
+    """The self-test that ends a directly run `boxmunge upgrade` or a
+    user-namespace migration never got the run lock: nothing is known against
+    either, so it goes on (0)."""
+    message = (f"the closing self-test did not run: {e} (waited {UPGRADE_WAIT // 60} minutes). "
+               f"That fails nothing; run `boxmunge self-test` later to check backup and restore")
     print(f"WARNING: {message}", file=sys.stderr)
     log_warning("self-test", message, paths)
     not_started(paths, "run-lock", str(e), rec.UPGRADE)

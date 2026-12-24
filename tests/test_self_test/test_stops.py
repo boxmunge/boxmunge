@@ -37,6 +37,10 @@ def _log(paths) -> str:
 
 # -- the box or its owner ends a run -----------------------------------------------
 
+def _stop(*_a, **_k):
+    raise Stopped
+
+
 def _stopped_run(paths, box, monkeypatch, where="attempt") -> None:
     def stop(*_a):
         raise Stopped
@@ -171,6 +175,103 @@ def test_a_later_runs_result_is_not_replaced(paths, box, root, sent, unit, monke
     sched.alert_time_limit(paths)
     record = rec.load(paths)
     assert record["result"]["outcome"] == "passed" and record["not_run_count"] == 0
+    assert sent == [] and "scheduled" not in record
+
+
+def test_a_verdict_the_run_recorded_is_not_contradicted(paths, box, root, sent, unit, monkeypatch):
+    """Killed after its result was kept, before it ended."""
+    monkeypatch.setattr(sched.self_test_cmd, "show", _stop)
+    with pytest.raises(Stopped):
+        sched.run_scheduled(paths)
+    assert "scheduled" in rec.load(paths)
+    sched.alert_time_limit(paths)
+    record = rec.load(paths)
+    assert record["result"]["outcome"] == "passed" and "scheduled" not in record
+    assert sent == [] and "Weekly self-test not finished" in _log(paths)
+
+
+def test_a_pass_before_the_alert_was_delivered_ends_the_retries(paths, box, root, unit,
+                                                                monkeypatch):
+    tried = []
+    monkeypatch.setattr(self_test_alerts, "has_channel", lambda _paths: True)
+    monkeypatch.setattr(self_test_alerts, "notify", lambda *a, **_k: tried.append(a))
+    _stopped_run(paths, box, monkeypatch)
+    sched.alert_time_limit(paths)
+    assert len(tried) == 1 and "scheduled" in rec.load(paths)
+    box.healthy, box.rows = [True, True], [3, 0, 3]
+    assert st.run_self_test(paths) == 0
+    sched.alert_time_limit(paths)
+    assert len(tried) == 1 and "scheduled" not in rec.load(paths)
+
+
+def test_a_run_that_wrote_no_entry_is_dated_by_its_start(paths, box, root, sent, unit,
+                                                         monkeypatch):
+    began = rec.now_utc().replace(microsecond=0) - timedelta(minutes=4)
+    write_state(paths.self_test_state, {"first_at": rec.stamp(began - timedelta(days=1))})
+    unit["ExecMainStartTimestamp"] = f"@{int(began.timestamp())}"
+    _killed(paths)
+    sched.tick(paths)            # keeps "interrupted", a moment before the entry is made
+    monkeypatch.setattr(rec, "now_utc", lambda at=rec.now_utc() + timedelta(seconds=2): at)
+    sched.alert_time_limit(paths)
+    record = rec.load(paths)
+    assert (record["result"]["step"], record["not_run_count"]) == ("time-limit", 1)
+    (_, body, _), = sent
+    assert f"the run of {rec.stamp(began)} was still going" in body
+
+
+@pytest.mark.parametrize("name", ["ExecMainStartTimestamp", "InactiveEnterTimestamp"])
+@pytest.mark.parametrize("value", ["", "Tue 2026-12-22 13:40:00 UTC"])
+def test_a_start_systemd_cannot_date_is_an_error_and_asked_again(paths, root, sent, unit,
+                                                                 name, value):
+    known, unit[name] = unit[name], value
+    rec.begin_watch(paths)
+    before = rec.load(paths)
+    with pytest.raises(RuntimeError, match=name):   # check-all reports it
+        sched.alert_time_limit(paths)
+    assert rec.load(paths) == before and sent == []
+    unit[name] = known
+    sched.alert_time_limit(paths)
+    assert len(sent) == 1
+
+
+def test_a_failure_from_before_the_record_began_is_settled_quietly(paths, root, sent, unit):
+    an_hour_ago = int(rec.now_utc().timestamp()) - 3600
+    unit.update(ExecMainStartTimestamp=f"@{an_hour_ago - 60}",
+                InactiveEnterTimestamp=f"@{an_hour_ago}")
+    for _ in range(2):
+        sched.tick(paths)
+        sched.alert_time_limit(paths)
+    record = rec.load(paths)
+    assert sent == [] and record.keys() == {"first_at", "settled"} and record["settled"] == ONE
+
+
+@pytest.mark.parametrize("entry", [None, "two"])
+def test_the_result_of_one_run_is_never_kept_for_another(paths, entry):
+    if entry:
+        rec.scheduled_began(paths, entry)
+    else:
+        rec.begin_watch(paths)
+    before = rec.load(paths)
+    assert rec.ended_by_box(paths, ONE, "time-limit", "why") is False
+    assert rec.load(paths) == before
+
+
+@pytest.mark.parametrize("ends", [False, True])
+def test_a_run_that_begins_during_the_tick_is_left_alone(paths, root, sent, unit, monkeypatch,
+                                                         ends):
+    enter = rec.scheduled_unwritten
+
+    def and_a_new_run_begins(*args):
+        enter(*args)
+        rec.scheduled_began(paths, "two")
+        if ends:
+            rec.scheduled_over(paths, "two")
+    monkeypatch.setattr(rec, "scheduled_unwritten", and_a_new_run_begins)
+    rec.begin_watch(paths)
+    sched.alert_time_limit(paths)
+    record = rec.load(paths)
+    assert record.get("scheduled", {}).get("invocation") == (None if ends else "two")
+    assert "result" not in record and sent == []
 
 
 def test_a_retried_alert_counts_the_run_once(paths, box, root, unit, monkeypatch):
@@ -355,7 +456,7 @@ def test_an_upgrade_goes_on_when_another_run_never_lets_go(paths, box, monkeypat
     with rec.run_lock(paths):
         rec.started(paths, rec.MANUAL)
         assert st.run_self_test(paths, trigger=rec.UPGRADE) == 0
-    assert "WARNING: the upgrade's self-test did not run" in capsys.readouterr().err
+    assert "WARNING: the closing self-test did not run" in capsys.readouterr().err
     record = rec.load(paths)
     result = record["result"]
     assert (result["outcome"], result["step"], result["trigger"]) == (

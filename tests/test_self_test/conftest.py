@@ -3,6 +3,7 @@
 here needs Docker."""
 from __future__ import annotations
 
+import time
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -79,14 +80,20 @@ def root(paths, monkeypatch, sent):
     monkeypatch.setattr(sched, "SCHEDULED_SHUTDOWN", paths.state / "no-shutdown")
 
 
+def _unix(seconds: int) -> str:
+    """A time from now, as `systemctl show --timestamp=unix` prints it."""
+    return f"@{int(time.time()) + seconds}"
+
+
 @pytest.fixture
 def unit(monkeypatch):
     """What systemd says of the service; the run's own invocation is "one"."""
     monkeypatch.setenv("INVOCATION_ID", "one")
-    unit = {"ActiveState": "failed", "InvocationID": "one", "Result": "timeout"}
+    unit = {"ActiveState": "failed", "InvocationID": "one", "Result": "timeout",
+            "ExecMainStartTimestamp": _unix(0), "InactiveEnterTimestamp": _unix(60)}
 
     def show(cmd, **_kwargs):
-        assert cmd[:3] == ["systemctl", "show", "boxmunge-self-test.service"]
+        assert cmd[:4] == ["systemctl", "show", "boxmunge-self-test.service", "--timestamp=unix"]
         return SimpleNamespace(returncode=0, stderr="",
                                stdout="".join(f"{k}={v}\n" for k, v in unit.items()))
     monkeypatch.setattr(sched, "subprocess", SimpleNamespace(run=show))
