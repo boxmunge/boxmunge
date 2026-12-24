@@ -109,9 +109,14 @@ def later_chain(*records):
     return data, prev
 
 
+def key_fields(n):
+    """The two values a credential's tombstone keeps."""
+    return {"fingerprint": make_key(n).fingerprint, "public_key": make_key(n).line}
+
+
 def next_entry(ledger, kind="credential", id=AGENT_KEY, key=2, by=OWNER, reason="lost laptop"):
     return next_tombstone(ledger, kind=kind, id=id, by=by, reason=reason, revoked_at=NOW,
-                          fingerprint=make_key(key).fingerprint if kind == "credential" else None)
+                          **key_fields(key) if kind == "credential" else {})
 
 
 def make_chain(*revocations):

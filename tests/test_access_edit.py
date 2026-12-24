@@ -196,7 +196,7 @@ def test_a_fingerprint_of_a_later_form_is_revoked_as_it_is_written():
     assert (ledger.fault, ledger.entries) == (None, entries)
     # The file as a later release would have it again: the same words, so the same key.
     document["credentials"] = {OWNER_KEY: credential_row(OWNER, 1), make_id("cr", 9): _later_key(OWNER)}
-    assert AccessView(_access(document), ledger).newest_for_key("SHA3:later form") == next(
+    assert AccessView(_access(document), ledger).newest_for_key("SHA3:later form", "ssh-ed448 AAAA") == next(
         entry for entry in entries if entry.id == SECOND)
 
 

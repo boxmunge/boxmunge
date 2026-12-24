@@ -121,7 +121,7 @@ def add_credential(access: AccessFile, ledger: Ledger, credential_id: str, crede
     view = AccessView(access, ledger)
     if holder := view.credential_for_key(credential.fingerprint):
         raise AccessFileError(f"This key is already in {ACCESS_FILE}, as {holder}.")
-    newest = view.newest_for_key(credential.fingerprint)
+    newest = view.newest_for_key(credential.fingerprint, credential.public_key)
     if newest and credential.reinstates is None:
         raise AccessFileError(f"This key was revoked at {newest.revoked_at}: {newest.reason}. "
                               "Adding it again must say that it is reinstated.")
@@ -228,8 +228,10 @@ def _revoked(access, ledger, section, id, along, by, reason, now) -> Revoked:
     for entry in (first, *(entry for entry in gone if entry.section in along)):
         if entry.id in known:
             continue
+        known.add(entry.id)                    # two rows kept but not in force may share an id
+        key = {name: entry.row[name] for name in ("fingerprint", "public_key")} \
+            if entry.section == "credentials" else {}
         new.append(next_tombstone(ledger, kind=_KINDS[entry.section], id=entry.id, by=by, reason=reason,
-                                  revoked_at=now, fingerprint=entry.row["fingerprint"]
-                                  if entry.section == "credentials" else None))
+                                  revoked_at=now, **key))
         ledger = replace(ledger, entries=(*ledger.entries, new[-1]))
     return _checked(replace(left, head=ledger.head)), tuple(new)

@@ -246,6 +246,11 @@ def _unknown_value(row) -> str | None:
     return None
 
 
+# What no two rows of a section may share when either is in force.
+_TAKEN = (("projects", "id"), ("credentials", "fingerprint"), ("credentials", "public_key"),
+          ("grants", "id"), ("pairings", "id"))
+
+
 @dataclass(frozen=True)
 class AccessFile:
     owner: str
@@ -263,8 +268,16 @@ class AccessFile:
     def notices(self) -> tuple[str, ...]:
         envelopes = (f"{grant.id}: approvals: envelope needs 0.14.4; treated as confirm until then"
                      for grant in self.grants if isinstance(grant, PluginGrant) and grant.approvals == "envelope")
+        shared = (f"{section}: {len(keys)} rows kept but not in force have the same {name}: {', '.join(keys)}"
+                  for section, name in _TAKEN for keys in self._inert_by(section, name).values() if len(keys) > 1)
         return (*envelopes, *(f"{row.section}: {row.key} is kept but not in force: {row.reason}"
-                              for row in self.inert))
+                              for row in self.inert), *shared)
+
+    def _inert_by(self, section: str, name: str) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for row in self.inert_in(section):
+            found.setdefault(row.raw[name], []).append(row.key)
+        return found
 
     def inert_in(self, section: str) -> tuple[InertRow, ...]:
         return tuple(row for row in self.inert if row.section == section)
@@ -466,12 +479,12 @@ def _check_references(access: AccessFile) -> None:
         if value not in projects:
             raise ValueError(f"{path} names a project that is not enrolled in this file.")
 
-    def unique(rows, section, name):
-        """An inert row counts too: a later release will use it again."""
-        _unique([*(getattr(row, name) for row in rows), *(row.raw[name] for row in access.inert_in(section))],
-                section, name)
-
-    unique(access.projects.values(), "projects", "id")
+    for section, name in _TAKEN:
+        # An inert row takes its values too: a later release will use it again. Two inert
+        # rows that share one are only in the notices, since neither is in force.
+        rows = getattr(access, section)
+        live = [getattr(row, name) for row in (rows.values() if isinstance(rows, Mapping) else rows)]
+        _unique([*live, *{row.raw[name] for row in access.inert_in(section)}], section, name)
     principal(access.owner, "owner", OwnerPrincipal)
     if sum(isinstance(row, OwnerPrincipal) for row in kinds.values()) != 1:
         raise ValueError("principals must hold exactly one owner.")
@@ -481,16 +494,12 @@ def _check_references(access: AccessFile) -> None:
             project(row.project, f"principals.{key}.project")
     for key, row in access.credentials.items():
         principal(row.principal, f"credentials.{key}.principal", OwnerPrincipal, AgentPrincipal)
-    unique(access.credentials.values(), "credentials", "fingerprint")
-    unique(access.credentials.values(), "credentials", "public_key")      # an inert row may write the first otherwise
-    unique(access.grants, "grants", "id")
     _unique([f"{grant.principal} on {grant.project}" for grant in access.grants], "grants", "principal")
     for n, grant in enumerate(access.grants):
         if grant.project != ALL_PROJECTS:
             project(grant.project, f"grants[{n}].project")
     for key in access.flags:
         principal(key, f"flags.{key}", PluginPrincipal)
-    unique(access.pairings, "pairings", "id")
     for n, row in enumerate(access.pairings):
         path = f"pairings[{n}]"
         project(row.consumer.project, f"{path}.consumer.project")

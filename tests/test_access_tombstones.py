@@ -8,12 +8,12 @@ from datetime import timedelta
 
 import pytest
 
-from boxmunge.access import ids, tombstones
+from boxmunge.access import edit, ids, tombstones
 from boxmunge.access.ids import AccessFileError, parse_time
 from boxmunge.access.tombstones import GENESIS, next_tombstone, read_ledger
 from tests.access_helpers import (
     AGENT, AGENT_GRANT, AGENT_KEY, BLOG, BOX_GRANT, NOW, OWNER, OWNER_KEY, PLUGIN, PLUGIN_GRANT, SHOP, T, changed,
-    credential_row, make_chain, make_document, make_id, make_key, make_view, next_entry,
+    credential_row, later_chain, make_chain, make_document, make_id, make_key, make_view, next_entry, key_fields,
 )
 
 # --- tombstones -------------------------------------------------------------
@@ -38,7 +38,7 @@ def test_a_line_is_canonical_json_with_every_field():
     data, entries = make_chain(*THREE)
     lines = [json.loads(line) for line in data.splitlines()]
     assert [line["seq"] for line in lines] == [1, 2, 3]
-    assert lines[0] == {"seq": 1, "kind": "credential", "id": AGENT_KEY, "fingerprint": make_key(2).fingerprint,
+    assert lines[0] == {"seq": 1, "kind": "credential", "id": AGENT_KEY, **key_fields(2),
                         "revoked_at": "2026-06-01T12:00:00Z", "by": OWNER, "reason": "lost laptop",
                         "prev": GENESIS, "hash": entries[0].hash}
     assert "fingerprint" not in lines[1] and lines[1]["prev"] == lines[0]["hash"]
@@ -132,13 +132,15 @@ def test_a_wrong_revocation_is_refused(options, message):
         next_entry(read_ledger(None, GENESIS), **options)
 
 
-def test_a_fingerprint_belongs_to_a_credential_only():
+def test_the_key_belongs_to_a_credential_only():
     ledger = read_ledger(None, GENESIS)
     common = {"by": OWNER, "reason": "x", "revoked_at": NOW}
-    with pytest.raises(ValueError, match="fingerprint"):
-        next_tombstone(ledger, kind="credential", id=AGENT_KEY, **common)
-    with pytest.raises(ValueError, match="fingerprint"):
-        next_tombstone(ledger, kind="grant", id=AGENT_GRANT, fingerprint=make_key(2).fingerprint, **common)
+    for name, value in key_fields(2).items():
+        rest = {other: kept for other, kept in key_fields(2).items() if other != name}
+        with pytest.raises(ValueError, match=name):
+            next_tombstone(ledger, kind="credential", id=AGENT_KEY, **rest, **common)
+        with pytest.raises(ValueError, match="belong to a credential only"):
+            next_tombstone(ledger, kind="grant", id=AGENT_GRANT, **{name: value}, **common)
 
 
 def test_nothing_is_added_twice_or_behind_a_fault():
@@ -170,6 +172,17 @@ def test_a_revoked_owner_key_stays_revoked_even_behind_a_fault():
 def test_a_revoked_key_under_a_new_id_is_refused():
     data, entries = make_chain({"id": make_id("cr", 9)})
     assert "this key was revoked" in make_view(data, entries[0].hash).credential_refusal(AGENT_KEY, NOW)
+
+
+@pytest.mark.parametrize("other", [{"fingerprint": "SHA3:later form"}, {"public_key": "ssh-ed25519-v2 AAAA"}])
+def test_either_the_fingerprint_or_the_key_text_is_enough_to_refuse_a_key(other):
+    data, head = later_chain({"kind": "credential", "id": make_id("cr", 9)} | key_fields(2) | other)
+    view = make_view(data, head)
+    assert "this key was revoked" in view.credential_refusal(AGENT_KEY, NOW)
+    assert view.credential_refusal(OWNER_KEY, NOW) is None
+    left = edit.remove_credential(view.access, AGENT_KEY)
+    with pytest.raises(AccessFileError, match="must say that it is reinstated"):
+        edit.add_credential(left, view.ledger, make_id("cr", 8), view.access.credentials[AGENT_KEY])
 
 
 # --- reinstating ------------------------------------------------------------

@@ -21,9 +21,11 @@ class AccessView:
     def revocation(self, id: str) -> Tombstone | None:
         return next((entry for entry in reversed(self.ledger.entries) if entry.id == id), None)
 
-    def newest_for_key(self, fingerprint: str) -> Tombstone | None:
-        """The tombstone a reinstated credential must name."""
-        return next((entry for entry in reversed(self.ledger.entries) if entry.fingerprint == fingerprint), None)
+    def newest_for_key(self, fingerprint: str, public_key: str) -> Tombstone | None:
+        """The tombstone a reinstated credential must name. Either value finds it: a later
+        release may write one of them in another form."""
+        return next((entry for entry in reversed(self.ledger.entries)
+                     if entry.fingerprint == fingerprint or entry.public_key == public_key), None)
 
     def credential_for_key(self, fingerprint: str) -> str | None:
         """The credential id holding this key, active or not; credential_refusal says why not."""
@@ -48,7 +50,7 @@ class AccessView:
         for id in (credential_id, row.principal):
             if entry := self.revocation(id):
                 return _revoked(id, entry)
-        newest = self.newest_for_key(row.fingerprint)
+        newest = self.newest_for_key(row.fingerprint, row.public_key)
         if row.reinstates is None:
             if newest:
                 return _revoked("this key", newest)

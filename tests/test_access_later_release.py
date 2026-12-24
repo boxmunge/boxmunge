@@ -2,18 +2,20 @@
 """What a later release may leave in the access files: kept, reported, never in force."""
 from __future__ import annotations
 
+import copy
 import logging
 
 import pytest
 import yaml
 
+from boxmunge.access import edit
 from boxmunge.access.ids import AccessFileError
 from boxmunge.access.schema import parse_access, render_access, replace
 from boxmunge.access.tombstones import GENESIS, next_tombstone, read_ledger
 from boxmunge.access.view import AccessView
 from tests.access_helpers import (
     AGENT, AGENT_GRANT, AGENT_KEY, BLOG, BOX_GRANT, NOW, OWNER, OWNER_KEY, PAIRING, PLUGIN, PLUGIN_GRANT, SHOP,
-    WORKLOAD, changed, credential_row, document_bytes, later_chain, make_document, make_id, make_key, make_view,
+    WORKLOAD, changed, credential_row, document_bytes, key_fields, later_chain, make_document, make_id, make_key, make_view,
     parse_document,
 )
 
@@ -210,6 +212,39 @@ def test_the_key_and_ids_of_an_inert_row_stay_taken():
         parse_document(document)
 
 
+@pytest.mark.parametrize("first, second, name", [
+    (["projects", "shop"], ["projects", "blog"], "id"),
+    (["credentials", AGENT_KEY], ["credentials", make_id("cr", 7)], "fingerprint"),
+    (["credentials", AGENT_KEY], ["credentials", make_id("cr", 7)], "public_key"),
+    (["grants", 0], ["grants", 1], "id"), (["pairings", 0], ["pairings", 1], "id")])
+def test_two_rows_that_are_not_in_force_may_share_a_value(first, second, name):
+    document = make_document()
+    document["credentials"][make_id("cr", 7)] = credential_row(AGENT, 7)
+    document["pairings"].append(copy.deepcopy(document["pairings"][0]) | {"id": make_id("pa", 7)})
+    rows = [document[section][key] for section, key in (first, second)]
+    if first[0] == "credentials":
+        rows[0] |= {"kind": "ssh-ed448", "public_key": "ssh-ed448 AAAA", "fingerprint": "SHA3:one"}
+        rows[1] |= {"kind": "ssh-ed448", "public_key": "ssh-ed448 BBBB", "fingerprint": "SHA3:two"}
+    rows[0]["colour"] = rows[1]["colour"] = 1
+    rows[1][name] = rows[0][name]
+    access = _kept(document)
+    assert any("not in force have the same " + name in notice for notice in access.notices)
+    if first[0] != "credentials":
+        del rows[1]["colour"]
+        with pytest.raises(AccessFileError, match=f"{first[0]} has {name} .* twice"):
+            parse_document(document)
+
+
+def test_rows_that_share_an_id_are_revoked_together():
+    document = make_document()
+    for grant in document["grants"][:2]:
+        grant |= {"id": AGENT_GRANT, "colour": 1}
+    access, entries = edit.revoke_project(parse_document(document), read_ledger(None, GENESIS), SHOP, by=OWNER,
+                                          reason="ended", now=NOW)
+    assert [entry.id for entry in entries] == [SHOP, AGENT_GRANT]
+    assert not any(row.key == AGENT_GRANT for row in access.inert)
+
+
 def test_an_inert_row_that_would_change_is_not_written():
     access = parse_document(changed(["grants", 0, "colour"], 1))
     row = access.inert[0]
@@ -248,8 +283,10 @@ def test_fields_a_later_release_added_are_kept_in_the_chain(fields):
 
 @pytest.mark.parametrize("fields", [{"id": 5}, {"kind": ""}, {"revoked_at": "now"}, {"by": "root"}, {"reason": None},
                                     {"kind": "credential", "id": AGENT_KEY},
-                                    {"kind": "credential", "id": AGENT_KEY, "fingerprint": "a\nb"},
-                                    {"kind": "credential", "id": AGENT_KEY, "fingerprint": "x" * 501}, {"kind": "grant", "id": "dv_1"}])
+                                    {"kind": "credential", "id": AGENT_KEY} | key_fields(2) | {"fingerprint": "a\nb"},
+                                    {"kind": "credential", "id": AGENT_KEY} | key_fields(2) | {"fingerprint": "x" * 501},
+                                    {"kind": "credential", "id": AGENT_KEY} | key_fields(2) | {"public_key": " "},
+                                    {"kind": "grant", "id": "dv_1"}])
 def test_a_wrong_value_that_every_line_has_is_a_fault(fields):
     data, head = later_chain(fields)
     assert "corrupt at line 1" in read_ledger(data, head).fault
