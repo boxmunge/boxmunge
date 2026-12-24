@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -150,6 +151,31 @@ def test_health_records_a_refusal_without_warning(box, paths) -> None:
     box(report(), rc=17)
     status, detail = mod.health_row(paths)
     assert status == "warn" and detail.startswith("the AIDE check failed") and "sudo" not in detail
+
+
+def test_what_a_running_system_rewrites_does_not_stop_the_rebuild(box) -> None:
+    """The 0.14.0 -> 0.14.1 upgrade on a VM listed these and was refused."""
+    churn = ["/run/ufw.lock", "/run/udev/rules.d/90-netplan.rules", "/dev/char", "/var/log/audit/audit.log.1",
+             "/var/log/aide/aideinit.errors", "/var/lib/systemd/timers/stamp-boxmunge-auto-update.timer"]
+    status, message = box(report(added=["/etc/boxmunge/ssh/deploy.keys"], changed=churn), rc=5)
+    assert status == "rebuilt", message
+    status, _ = box(report(added=["/var/lib/cloud/scripts/per-boot/x.sh"], changed=churn), rc=5)
+    assert status == "refused" and box.record()["examples"] == ["/var/lib/cloud/scripts/per-boot/x.sh"]
+
+
+@pytest.mark.parametrize("text, rc, status", [(report(changed=["/etc/passwd"]), 4, "ok"), (report(), 17, "warn")])
+def test_a_database_the_owner_made_since_ends_what_health_says_of_the_rebuild(box, paths, monkeypatch, text, rc, status) -> None:
+    monkeypatch.setattr(mod, "DEFAULT_DB", box.db)
+    os.utime(box.db, (1, 1))   # an old database: the record is newer
+    box(text, rc=rc)
+    row = mod.health_row(paths)
+    assert row is not None and row[0] == status
+    if status == "ok":
+        assert mod.ACCEPT in row[1]
+    box.db.unlink()
+    assert mod.health_row(paths) == row   # no database at all: still said
+    box.db.write_text("made by aideinit")
+    assert mod.health_row(paths) is None
 
 
 def test_the_command_is_root_only_and_registered() -> None:

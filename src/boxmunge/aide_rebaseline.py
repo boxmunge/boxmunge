@@ -10,8 +10,9 @@ hiding anything: `aide --check` runs with the NEW rules against the old
 database, and the database is rebuilt (`aide --init`, then moved into place,
 as Debian's aideinit does) only when every difference it reports is under a
 path the new rules exclude, under boxmunge's own root, a file the installer
-writes (aide_paths: the upgrade itself changes those), or a package's own
-unmodified file or directory (aide_packages: dpkg vouches for it). Any other
+writes (aide_paths: the upgrade itself changes those), what a running system
+rewrites by itself (aide_paths.RUNTIME_*), or a package's own unmodified file or
+directory (aide_packages: dpkg vouches for it). Any other
 difference might be a real change that rebuilding would bless, so the database
 is left alone and the root record says so (the health row's detail repeats it);
 AIDE's daily report stays the signal.
@@ -43,7 +44,7 @@ from pathlib import Path
 from boxmunge import root_record
 from boxmunge.aide_audit import blessed as audit_blessed
 from boxmunge.aide_packages import unmodified
-from boxmunge.aide_paths import installer_writes
+from boxmunge.aide_paths import installer_writes, runtime_state
 from boxmunge.paths import BoxPaths
 from boxmunge.printable_text import one_line
 
@@ -52,6 +53,8 @@ CONFIG = Path(os.environ.get("BOXMUNGE_AIDE_CONFIG", "/etc/aide/aide.conf"))
 RULES = Path(os.environ.get("BOXMUNGE_AIDE_RULES", "/etc/aide/aide.conf.d/90_boxmunge"))
 # Debian's aide.conf, when it does not say (aideinit uses the same default).
 DEFAULT_DB = Path("/var/lib/aide/aide.db")
+# Debian's own command for taking the box as it is now as the new starting point.
+ACCEPT = "sudo aideinit -y -f"
 # The rebuild's own output, beside the database (same filesystem, so the move is atomic).
 PRIVATE_NAME = "aide.db.boxmunge-new"
 CHECK_TIMEOUT = 3 * 3600
@@ -109,11 +112,12 @@ def _exclusions() -> list[re.Pattern[str]]:
 
 def outside(paths_found: list[str], root: Path) -> list[str]:
     """The paths neither excluded by the new rules, nor under boxmunge's root, nor
-    files the installer writes, nor a package's own unmodified files and directories."""
+    files the installer writes, nor what a running system rewrites by itself, nor a
+    package's own unmodified files and directories."""
     exclusions = _exclusions()
     left = [p for p in paths_found
             if not any(rx.match(p) for rx in exclusions) and p != str(root) and not p.startswith(f"{root}/")
-            and not installer_writes(p)]
+            and not installer_writes(p) and not runtime_state(p)]
     vouched = (unmodified(left) | audit_blessed(left)) if left else set()
     return [p for p in left if p not in vouched]
 
@@ -307,7 +311,7 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
             # A database that was not accepted must not linger: health would count it as present.
             db_out.unlink(missing_ok=True)
     return _done(paths, "rebuilt", f"the AIDE database was rebuilt under boxmunge's rules ({len(found)} "
-                                  "difference(s) from the old one, all in Docker data or boxmunge's own files)")
+                                  "difference(s) from the old one, all in Docker data, boxmunge's own files or runtime state)")
 
 
 def _done(paths: BoxPaths, status: str, message: str, examples: list[str] | None = None) -> tuple[str, str]:
@@ -333,14 +337,25 @@ def first_build_row(paths: BoxPaths, running: bool) -> tuple[str, str]:
                     "Build it with: sudo boxmunge-server _aide-rebaseline")
 
 
+def _database_since(at: object) -> bool:
+    """Whether AIDE's database was made after `at`, a record's time: the owner has run
+    aideinit, so the record is history. (A rebuild keeps the old database's time.)"""
+    try:
+        return DEFAULT_DB.stat().st_mtime > datetime.fromisoformat(str(at)).timestamp()
+    except (FileNotFoundError, ValueError):
+        return False
+
+
 def health_row(paths: BoxPaths) -> tuple[str, str] | None:
     """(status, detail) for the AIDE health row from root's record. Only a rebuild
     that FAILED warns. A refused one leaves AIDE exactly as it was before this
     release and AIDE's own daily report stays the tamper signal, so the row stays
-    OK and says why the database was not rebuilt. None when it was rebuilt, was
-    current, or never ran (PermissionError from root_record is for the caller to
+    OK and says why the database was not rebuilt and how to accept the changes. None
+    when it was rebuilt, was current, was made anew since, or never ran (PermissionError from root_record is for the caller to
     treat as 'cannot see')."""
     doc = root_record.read_json(paths, paths.aide_rebaseline, "the AIDE rebaseline record")
+    if doc.get("status") in ("failed", "refused") and _database_since(doc.get("at")):
+        return None
     examples = ", ".join(one_line(str(e), 200) for e in (doc.get("examples") or [])[:3])
     if doc.get("status") == "failed":
         message = doc.get("message")
@@ -350,5 +365,6 @@ def health_row(paths: BoxPaths) -> tuple[str, str] | None:
     if doc.get("status") == "refused":
         return "ok", (f"AIDE installed with database; database not rebuilt under boxmunge's rules: "
                       f"{doc.get('count', 0)} change(s) outside boxmunge's paths, e.g. {examples}. "
-                      "AIDE's daily report lists them")
+                      "AIDE's daily report lists them. Once you have looked through it, take the box as it "
+                      f"is now as the new starting point with: {ACCEPT}")
     return None

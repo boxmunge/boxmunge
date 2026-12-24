@@ -125,10 +125,48 @@ CACHES: tuple[str, ...] = (
     "/dev/disk/by-diskseq",
 )
 
-_GLOBS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in pattern) + r"\Z")
-          for pattern in INSTALLER_WRITES]
-_PARENTS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in posixpath.dirname(pattern)) + r"\Z")
-            for pattern in INSTALLER_WRITES] + [re.compile(re.escape(posixpath.dirname(c)) + r"\Z") for c in CACHES]
+# What a running system rewrites by itself, so it differs on every box that has been
+# up for a while or has restarted since its database was made. The rebuild accepts it;
+# the daily check still watches it. Trees: gone at a restart, or logs (nothing runs
+# from them). Everything that outlives a restart is named: above all, a file in
+# cloud-init's scripts directories runs at boot, so only those directories are here.
+RUNTIME_TREES: tuple[str, ...] = ("/run", "/dev", "/var/log")
+RUNTIME_FILES: tuple[str, ...] = (
+    "/var/lib/systemd/timers/stamp-*",
+    "/var/lib/aide",
+    "/var/lib/aide/aide.db.new",
+    "/var/lib/aide/aide.db.boxmunge-new",
+    "/var/lib/aide/.boxmunge-aide-*.conf",
+    "/var/lib/aide/10_aide_rootrules_cache",
+    "/var/cache/apparmor/*",             # the directory per kernel feature set
+    "/var/cache/apparmor/*/boxmunge-*",  # our own profiles, compiled
+    "/var/lib/cloud/data",
+    "/var/lib/cloud/data/previous-datasource",
+    "/var/lib/cloud/data/result.json",
+    "/var/lib/cloud/data/status.json",
+    "/var/lib/cloud/handlers",
+    "/var/lib/cloud/seed",
+    "/var/lib/cloud/scripts/per-boot",
+    "/var/lib/cloud/scripts/per-once",
+    "/var/lib/cloud/instances",
+    "/var/lib/cloud/instances/*/boot-finished",
+    "/var/lib/cloud/instances/*/datasource",
+    "/var/lib/cloud/instances/*/obj.pkl",
+    "/var/lib/cloud/instances/*/sem",
+    "/var/lib/cloud/instances/*/user-data.txt.i",
+    "/var/lib/cloud/instances/*/vendor-data.txt.i",
+    "/var/lib/cloud/instances/*/vendor-data2.txt.i",
+    "/var/tmp/cloud-init",
+)
+
+
+def _glob(pattern: str) -> re.Pattern[str]:
+    return re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in pattern) + r"\Z")
+
+
+_GLOBS = [_glob(pattern) for pattern in INSTALLER_WRITES]
+_RUNTIME = [_glob(pattern) for pattern in RUNTIME_FILES]
+_PARENTS = [_glob(posixpath.dirname(pattern)) for pattern in INSTALLER_WRITES] + [re.compile(re.escape(posixpath.dirname(c)) + r"\Z") for c in CACHES]
 
 
 def installer_writes(path: str) -> bool:
@@ -136,3 +174,10 @@ def installer_writes(path: str) -> bool:
     directory directly holding one (or holding one of the CACHES)."""
     path = path.rstrip("/")
     return any(rx.match(path) for rx in _GLOBS) or any(rx.match(path) for rx in _PARENTS)
+
+
+def runtime_state(path: str) -> bool:
+    """Whether a running system rewrites `path` by itself (RUNTIME_TREES, RUNTIME_FILES)."""
+    path = path.rstrip("/")
+    return (any(path == tree or path.startswith(f"{tree}/") for tree in RUNTIME_TREES)
+            or any(rx.match(path) for rx in _RUNTIME))

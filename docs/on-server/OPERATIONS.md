@@ -6033,6 +6033,14 @@ AIDE compares the box's files with its database once a day and reports what
 changed. A new box builds that database in the background once the installer has
 finished, and a daily check that comes due meanwhile waits for it.
 
+An upgrade that changes the rules or adds files rebuilds the database once, unless something
+other than boxmunge's own files, unmodified package files, logs and what a restart clears has
+changed since it was made. That is usual on a box that has been running for a while. The `aide`
+row in `health` then says so. Look through the report (`/var/log/aide/aide.log`), and if all
+of it is expected, take the box as it is now as the new starting point:
+
+    sudo aideinit -y -f
+
 Issuing or ending a key shows up in the next report as a change to
 `access.yml` and to the files sshd reads keys from (`/etc/boxmunge/ssh/deploy.keys`
 and the release's `project.keys`), which is expected.
