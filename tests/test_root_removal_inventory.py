@@ -84,7 +84,8 @@ _ROOT_CONF = ("a file in a directory only root writes (caddy/ is root:deploy 075
 
 _THEME_STDIN = ("runs only as deploy (root refuses ui theme install -): it unpacks stdin into a private mkdtemp directory of its own and renames and removes only inside it")
 ALLOWED: dict[str, tuple[int, str]] = {
-    "aide_rebaseline.py:rebaseline": (4, "AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package): its own new database file and private aide.conf copy beside database_in, which comes from root's aide.conf"),
+    "aide_rebaseline.py:_first_build": (5, "as rebaseline: the first build's mark in upgrade-root/, and its own new database file and private aide.conf copy in /var/lib/aide"),
+    "aide_rebaseline.py:rebaseline": (5, "the first build's mark in upgrade-root/, root's alone (0700); and AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package): its own new database file and private aide.conf copy beside database_in, which comes from root's aide.conf"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
     "manual_update.py:record_manual": (1, _DIRECT_CHILD),
@@ -108,6 +109,7 @@ ALLOWED: dict[str, tuple[int, str]] = {
 _MANIFEST_CHECK = ("the author-run manifest checker (python -m boxmunge.plugin_manifest PATH / admin_manifest PATH) opens read-only the one file its caller names on the command line, on the caller's own machine; it writes nothing and never runs from a root service on a deploy-writable path")
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "aide_rebaseline.py:rebaseline": (2, "AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package); paths come from root's aide.conf"),
+    "aide_rebaseline.py:_first_build": (2, "as rebaseline: its own new database file and private aide.conf copy in /var/lib/aide (root and _aide only)"),
     "aide_rebaseline.py:_write_config": (1, "mkstemp (O_EXCL, 0600) of the private aide.conf copy in AIDE's database directory /var/lib/aide (root and _aide only)"),
     "ui_theme_deploy.py:stdin_package": (2, _THEME_STDIN),
     "plugin_source.py:_staging": (1, "mkdtemp makes an unpredictable root-owned 0700 parent in "

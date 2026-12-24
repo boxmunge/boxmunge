@@ -101,7 +101,7 @@ CACHES_FROZEN = (
 
 def _rules_exclusions(tmp_path) -> list[str]:
     from tests.test_memory_tuning_static import _dropin
-    result, conf, _ = _dropin(tmp_path, BOXMUNGE_AIDE_FRESH="1")
+    result, conf, _ = _dropin(tmp_path, BOXMUNGE_AIDE_RULES_ONLY="1")
     assert result.returncode == 0, result.stderr
     return [line[1:] for line in (conf / "90_boxmunge").read_text().splitlines() if line.startswith("!")]
 
@@ -157,7 +157,7 @@ def test_the_access_records_own_names_are_the_installers_and_nothing_else_there_
 
 def test_the_access_records_runtime_files_keep_their_owner_and_mode_watched(tmp_path) -> None:
     from tests.test_memory_tuning_static import _dropin
-    _, conf, _ = _dropin(tmp_path, BOXMUNGE_AIDE_FRESH="1")
+    _, conf, _ = _dropin(tmp_path, BOXMUNGE_AIDE_RULES_ONLY="1")
     rules = [line.rsplit(" ", 2) for line in (conf / "90_boxmunge").read_text().splitlines() if line.startswith(ACCESS)]
     assert [rule[1:] for rule in rules] == [["d", "VarDir"], ["f", "VarFile+ANF"]]
     def matched(path: str) -> list[str]:

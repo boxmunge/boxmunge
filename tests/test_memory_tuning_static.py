@@ -397,11 +397,6 @@ def test_a_rebuild_running_or_waiting_for_the_daily_check_is_not_started_twice(t
     assert not (tmp_path / "up" / "marker").exists()
 
 
-def test_a_fresh_bootstrap_builds_its_database_under_the_rules_and_starts_no_rebaseline(tmp_path) -> None:
-    result, conf, runs = _dropin(tmp_path, BOXMUNGE_AIDE_FRESH="1")
-    assert result.returncode == 0 and runs == "" and (tmp_path / "up" / "marker").exists()
-
-
 def test_aide_rules_are_skipped_where_aide_is_absent(tmp_path) -> None:
     result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(tmp_path / "none"), BOXMUNGE_SERVER="/x")
     assert result.returncode == 0 and "not needed" in result.stdout

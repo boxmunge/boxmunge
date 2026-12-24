@@ -21,9 +21,25 @@ SEND_SECONDS = 30.0
 _BLOB = re.compile(r"((?:ssh|ecdsa|sk)-[\w@.-]+)\s+[A-Za-z0-9+/=]{20,}")
 
 
+def _at_terminal() -> bool:
+    """Whether what this prints reaches a terminal that is still open. The shim gives the
+    run a file as stderr and names its caller's terminal (detach_from_caller); a shim from
+    before 0.14.1 names none, and then the alert is sent."""
+    if sys.stderr.isatty():
+        return True
+    try:
+        fd = os.open(os.environ["BM_CALLER_TTY"], os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    except (KeyError, OSError):
+        return False
+    try:
+        return os.isatty(fd)
+    finally:
+        os.close(fd)
+
+
 def unattended() -> bool:
-    """Under the upgrade shim with nobody reading stderr: a person at a terminal sees the error."""
-    return os.environ.get("FROM_UPGRADE_SHIM") == "1" and not sys.stderr.isatty()
+    """Under the upgrade shim with nobody reading: a person at a terminal sees the error."""
+    return os.environ.get("FROM_UPGRADE_SHIM") == "1" and not _at_terminal()
 
 
 def message(version: str, reason: str) -> str:
