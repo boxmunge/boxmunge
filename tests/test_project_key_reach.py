@@ -37,8 +37,8 @@ SUDO = {
     "signer_client.py", "identity_client.py", "consent_snapshot_client.py", "access_client.py",
 }
 # Modules that name the root access helper. One that calls it must take the
-# credential id from the resolved session, never from an argument; the last two
-# tests here check that.
+# credential id from the resolved session, never from an argument; the last tests
+# here check that.
 ACCESS_HELPER = {
     "access_client.py",                                                       # calls it
     "commands/access_helper_cmd.py", "commands/usage_access.py",              # its own side, and its usage
@@ -176,6 +176,8 @@ def test_the_sudo_commands_are_known():
 
 
 ASKS = {"request", "issue", "revoke"}      # the functions of access_client that ask root
+OPEN = {"caller", "AccessCallError"}       # what else of it another module may use
+ACTION = "api/actions/access.py"           # has a lookup of its own, _caller, for the session its context carries
 
 
 def _dotted(node):
@@ -213,12 +215,33 @@ def client_calls(tree):
     return good, bad
 
 
-def actor_uses(tree):
-    """(good, bad): how another module uses access_client, by whether the actor is the resolved session's."""
+def root_calls(tree):
+    """(good, bad): the one sudo command of access_client, in `call`, and any other process or sudo command there."""
+    ours = {id(node) for function in _functions(tree) if getattr(function, "name", "") == "call"
+            for node in ast.walk(function)}
+    good, bad, known = [], [], set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _dotted(node.func) == "subprocess.run" and id(node) in ours and node.args \
+                and isinstance(node.args[0], ast.List) and ast.unparse(node.args[0]).startswith("['sudo', "):
+            good.append(ast.unparse(node))
+            known |= {id(node.func), id(node.args[0].elts[0])}
+    for node in ast.walk(tree):
+        process = (isinstance(node, ast.Attribute) and _dotted(node.value) == "subprocess"
+                   and node.attr not in {"DEVNULL", "TimeoutExpired"})
+        sudo = isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.split()[:1] == ["sudo"]
+        imported = isinstance(node, ast.ImportFrom) and node.module == "subprocess"
+        if imported or (process or sudo) and id(node) not in known:
+            bad.append(ast.unparse(node))
+    return (good, bad) if len(good) == 1 else ([], bad + good)
+
+
+def actor_uses(tree, name="another.py"):
+    """(good, bad): how the module *name* uses access_client, by whether the actor is the resolved session's."""
     good, bad = [], []
+    sessions = {"access_client.caller(paths)"} | ({"_caller(ctx)"} if name == ACTION else set())
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "boxmunge.access_client":
-            bad += [alias.name for alias in node.names if alias.name in {"call", "*"} | ASKS]
+            bad += [alias.name for alias in node.names if alias.name != "AccessCallError"]
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             bad += [f"{alias.name} as {alias.asname}" for alias in node.names
                     if alias.name.endswith("access_client") and alias.asname]
@@ -231,11 +254,11 @@ def actor_uses(tree):
             known.add(id(node.func))
             actor = ast.unparse(node.args[1]) if len(node.args) > 1 else ""
             sources = _assigned(function, actor) if actor.isidentifier() else [actor]
-            fine = bool(sources) and set(sources) <= {"access_client.caller(paths)", "_caller(ctx)"}
+            fine = bool(sources) and set(sources) <= sessions
             (good if fine else bad).append(ast.unparse(node))
         bad += [ast.unparse(node) for node in ast.walk(function)
                 if isinstance(node, ast.Attribute) and _dotted(node.value).endswith("access_client")
-                and node.attr in {"call"} | ASKS and id(node) not in known]
+                and node.attr not in OPEN and id(node) not in known]
     return good, bad
 
 
@@ -243,17 +266,26 @@ def actor_uses(tree):
 def test_root_is_given_the_credential_of_the_resolved_session():
     used = {}
     for name, tree in _trees():
-        good, bad = client_calls(tree) if name == "access_client.py" else actor_uses(tree)
+        good, bad = client_calls(tree) if name == "access_client.py" else actor_uses(tree, name)
         assert bad == [], name
         if good:
             used[name] = len(good)
-    assert used == {"access_client.py": 3, "api/actions/access.py": 1, "commands/access_issue_cmd.py": 2,
+    assert used == {"access_client.py": 3, ACTION: 1, "commands/access_issue_cmd.py": 2,
                     "commands/access_requests_cmd.py": 1}
     # The action's own lookup, which the check above takes as a session's.
-    (lookup,) = [node for node in ast.parse((SOURCE / "api/actions/access.py").read_text()).body
+    (lookup,) = [node for node in ast.parse((SOURCE / ACTION).read_text()).body
                  if isinstance(node, ast.FunctionDef) and node.name == "_caller"]
     (found,) = [node for node in ast.walk(lookup) if isinstance(node, ast.Call) and _dotted(node.func) == "by_credential"]
     assert _dotted(found.args[1]) == "who.credential" and _assigned(lookup, "who") == ["ctx.principal"]
+
+
+@pytest.mark.guard
+def test_only_one_function_asks_root():
+    good, bad = root_calls(ast.parse((SOURCE / "access_client.py").read_text()))
+    assert len(good) == 1 and bad == []
+
+
+SUDO_CALL = "subprocess.run(['sudo', '-n', 'x'])"
 
 
 @pytest.mark.guard
@@ -275,6 +307,14 @@ def test_root_is_given_the_credential_of_the_resolved_session():
     (actor_uses, "def add(args, paths):\n ask = access_client.issue\n ask(paths, args[0], {})"),
     (actor_uses, "from boxmunge.access_client import call"),
     (actor_uses, "from boxmunge import access_client as client"),
+    (actor_uses, "def approve(args, paths): access_client.approve(paths, args[0], {})"),
+    (actor_uses, "from boxmunge.access_client import approve"),
+    (actor_uses, "def add(ctx, paths): access_client.issue(paths, _caller(ctx), {})"),
+    (root_calls, f"def call(paths):\n {SUDO_CALL}\n {SUDO_CALL}"),
+    (root_calls, f"def approve(paths): {SUDO_CALL}"),
+    (root_calls, "def approve(argv): subprocess.Popen(argv)"),
+    (root_calls, "def approve(run): run(['sudo', '-n', 'x'])"),
+    (root_calls, "from subprocess import run"),
 ])
 def test_a_credential_from_elsewhere_is_seen(check, source):
     good, bad = check(ast.parse(source))
