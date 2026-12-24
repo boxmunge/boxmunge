@@ -2,7 +2,8 @@
 """Report unavailable access files and consent whose names no longer exist."""
 import os
 
-from boxmunge.access import store
+from boxmunge.access import repair, store
+from boxmunge.access.tombstones import REPAIR_COMMAND
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.plugin_access import BoxConsent
 from boxmunge.plugin_access_notices import current_notices, recorded_notices, waiting_consent
@@ -17,8 +18,14 @@ from boxmunge.state import StateError
 
 
 def _file_notes(paths):
-    """Rows of the access file that are set aside, and version 1 files that are not in use."""
-    notes = [f"access.yml: {notice}" for notice in store.read_access(paths).notices]
+    """Rows of the access file that are set aside or name a revocation that is gone, and
+    version 1 files that are not in use."""
+    view = store.load_view(paths)
+    notes = [f"access.yml: {notice}" for notice in view.access.notices]
+    held = {entry.hash for entry in view.ledger.entries}
+    notes += [f"{id} was reinstated against a revocation that is not in {paths.access_tombstones}, so it is not in "
+              f"force. Run: {REPAIR_COMMAND}. If that finds nothing to repair, revoke the key and add it again."
+              for id, row in view.access.credentials.items() if row.reinstates and row.reinstates not in held]
     if store.migrated(paths) and (left := store.v1_files(paths)):
         notes.append(f"{' and '.join(path.name for path in left)} came from an earlier release and "
                      f"{'is' if len(left) == 1 else 'are'} not in use. Take over what is in there with: "
@@ -36,6 +43,8 @@ def check_plugin_access(paths):
         BoxPolicy.load(paths)
     except AccessUnavailable as exc:
         errors.append(f"{exc}; plugins have no access until the file is repaired.")
+    if problem := repair.file_problem(paths):
+        errors.append(problem)
     box = None
     if plugins or os.path.lexists(paths.access_file) or store.v1_files(paths):
         try:
