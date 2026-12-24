@@ -37,8 +37,12 @@ def run_scheduled(paths: BoxPaths, echo: Callable[[str], None] = print) -> dict[
 
 def tick(paths: BoxPaths) -> None:
     """Close and clear what a killed run left. A live run holds the run lock
-    and is left alone."""
-    if not cleanup.left_over(paths) and not evidence.marked_running(paths):
+    and is left alone. The lock is taken only when there is something to do,
+    so that a tick does not turn away a run that starts meanwhile."""
+    if not paths.rehearsal_runs.exists():   # made by the first run, and kept
+        return
+    if not (cleanup.left_over(paths) or evidence.marked_running(paths)
+            or cleanup.strays(paths)):
         return
     try:
         with evidence.run_lock(paths):
@@ -46,5 +50,6 @@ def tick(paths: BoxPaths) -> None:
             cleared = cleanup.sweep(paths)
     except evidence.AlreadyRunning:
         return
-    log_operation(COMPONENT, f"Tidied up after an interrupted rehearsal: "
-                             f"{', '.join(cleared or closed)}", paths)
+    if cleared or closed:
+        log_operation(COMPONENT, f"Tidied up after an interrupted rehearsal: "
+                                 f"{', '.join(cleared or closed)}", paths)

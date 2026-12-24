@@ -100,10 +100,14 @@ class _Run:
 
     def result(self) -> dict[str, Any]:
         try:
-            with _jobs_gate(self.paths), budget.limits(self.paths, budget.TIME_LIMIT):
-                self._sweep()
-                self._look_first()
-                return self._in_a_directory()
+            with _jobs_gate(self.paths):
+                try:
+                    with budget.limits(self.paths, budget.TIME_LIMIT):
+                        self._sweep()
+                        self._look_first()
+                        return self._steps(cleanup.new_run(self.paths, self.project))
+                finally:
+                    self._clear_up()
         except Ended as e:
             ended = e
         except budget.Cut as e:
@@ -130,22 +134,20 @@ class _Run:
         if old_engine is not None:
             raise could_not_run("isolation", old_engine)
 
-    def _in_a_directory(self) -> dict[str, Any]:
-        """The run proper, always followed by its clean-up: with the time
-        limit off, and with SIGTERM held back until it is done."""
-        directory = cleanup.new_run(self.paths, self.project)
-        try:
-            return self._steps(directory)
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            with _uninterrupted():
-                try:
-                    cleanup.clear(directory)
-                except (DockerError, OSError) as e:
-                    # The result stands; the directory left behind is what
-                    # the health check reports and the next tick clears.
-                    log_warning(COMPONENT, f"The rehearsal's copy is not cleared up yet: {e}",
-                                self.paths, project=self.project)
+    def _clear_up(self) -> None:
+        """After every run, wherever it was cut: outside the limits, and with
+        SIGTERM held back until it is done. It goes by the directories there
+        are, so it needs nothing the run may not have got to noting."""
+        signal.setitimer(signal.ITIMER_REAL, 0)   # a cut may land as the limits end
+        with _uninterrupted():
+            try:
+                if cleanup.left_over(self.paths):
+                    cleanup.sweep(self.paths)
+            except (DockerError, OSError) as e:
+                # The result stands; the directory left behind is what the
+                # health check reports and the next tick clears.
+                log_warning(COMPONENT, f"The rehearsal's copy is not cleared up yet: {e}",
+                            self.paths, project=self.project)
 
     # -- the steps -----------------------------------------------------------
 

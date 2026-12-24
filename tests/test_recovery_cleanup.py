@@ -18,7 +18,7 @@ def test_a_run_is_removed_by_its_own_label_only(world: World) -> None:  # noqa: 
     world.made = {"container": ["c1", "c2"], "network": ["n1"], "volume": ["v1"]}
     assert cleanup.sweep(world.paths) == [f"shop/{run_dir.name}"]
     only = ["--filter", f"label=boxmunge.rehearsal=shop/{run_dir.name}"]
-    assert world.docker == [
+    assert [c for c in world.docker if "--format" not in c] == [
         ["docker", "ps", "--all", "--quiet", *only],
         ["docker", "rm", "--force", "--volumes", "c1", "c2"],
         ["docker", "network", "ls", "--quiet", *only], ["docker", "network", "rm", "n1"],
@@ -27,20 +27,51 @@ def test_a_run_is_removed_by_its_own_label_only(world: World) -> None:  # noqa: 
 
 
 def test_a_real_project_named_like_a_rehearsal_is_never_asked_about(world: World) -> None:  # noqa: F811
-    """Its name decides nothing: without a run's directory Docker is not
-    even asked, and with one only that run's label is."""
+    """Its name decides nothing: Docker is asked for the label alone, and
+    not even that before the first rehearsal on the box."""
     world.add("shop-rehearsal")
-    world.made = {"container": ["shop-rehearsal-web-1"], "volume": ["shop-rehearsal_dbdata"]}
-    assert cleanup.sweep(world.paths) == []
     tick(world.paths)
     assert world.docker == []
+    assert cleanup.sweep(world.paths) == []
+    assert all(c[c.index("--filter") + 1] == "label=boxmunge.rehearsal" for c in world.docker)
+    world.docker.clear()
     # Its own rehearsal has a run and a label of its own.
     run_dir = cleanup.new_run(world.paths, "shop-rehearsal")
     world.made = {}
     cleanup.sweep(world.paths)
     assert all(f"label=boxmunge.rehearsal=shop-rehearsal/{run_dir.name}" in c
-               for c in world.docker)
+               for c in world.docker if "--format" not in c)
     assert world.paths.project_manifest("shop-rehearsal").exists()
+
+
+GONE = "shop/" + "a" * 16
+
+
+def test_what_docker_made_after_its_run_was_cleared_is_removed(world: World) -> None:  # noqa: F811
+    """A compose client killed during `up` leaves the daemon at work."""
+    ours = cleanup.label(cleanup.new_run(world.paths, "shop"))
+    world.strays = {
+        "container": [("c1", GONE), ("c2", ours), ("c3", "an-app-s-own"), ("c4", "../projects")],
+        "network": [("n1", GONE)], "volume": [("shop-rehearsal_db", GONE)]}
+    assert [(what, of_run) for _rm, what, of_run in cleanup.strays(world.paths)] == [
+        ("c1", GONE), ("n1", GONE), ("shop-rehearsal_db", GONE)]
+    world.strays["container"].pop(1)
+    assert GONE in cleanup.sweep(world.paths)
+    assert [c for c in world.docker if "rm" in c] == [
+        ["docker", "rm", "--force", "--volumes", "c1"], ["docker", "network", "rm", "n1"],
+        ["docker", "volume", "rm", "shop-rehearsal_db"]]
+
+
+def test_the_health_tick_removes_strays_unless_a_run_is_going(world: World) -> None:  # noqa: F811
+    world.add()
+    world.run()
+    world.strays = {"container": [("c1", GONE)]}
+    with evidence.run_lock(world.paths):
+        tick(world.paths)
+    assert not [c for c in world.docker if "c1" in c]
+    tick(world.paths)
+    assert [c for c in world.docker if "c1" in c] == [
+        ["docker", "rm", "--force", "--volumes", "c1"]]
 
 
 def test_other_directories_are_left_alone(world: World) -> None:  # noqa: F811
@@ -74,8 +105,9 @@ def test_the_health_tick_closes_and_clears_a_killed_run(world: World) -> None:  
     assert (record["last"]["outcome"], record["last"]["cause"]) == (COULD_NOT_RUN, "interrupted")
     assert record["not_run"] == 1 and "running" not in record and not run_dir.exists()
     asked = len(world.docker)
-    tick(world.paths)
-    assert len(world.docker) == asked, "nothing to do costs nothing"
+    with evidence.run_lock(world.paths):   # with nothing to do it does not ask for the lock
+        tick(world.paths)
+    assert all("--format" in c for c in world.docker[asked:]), "it only looks"
 
 
 def test_the_tick_leaves_a_live_run_alone(world: World) -> None:  # noqa: F811

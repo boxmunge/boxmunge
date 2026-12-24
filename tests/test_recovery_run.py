@@ -15,7 +15,7 @@ from boxmunge.commands.smoke_result import SmokeResult, cannot_run
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import project_lock
 from boxmunge.recovery import (
-    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, budget, evidence, run,
+    COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, budget, cleanup, evidence, run,
 )
 from boxmunge.restore_safety import RestoreError
 from boxmunge.staging_isolation import StagingIsolationError
@@ -279,6 +279,36 @@ def test_the_time_limit_ends_the_run_and_clears_up(world: World, monkeypatch) ->
     world.on["ready"] = _linger
     ends(world, COULD_NOT_RUN, "time-limit")
     assert signal.getsignal(signal.SIGALRM) == signal.SIG_DFL
+
+
+@pytest.mark.parametrize("where", ["mkdir", "end"])
+def test_a_cut_at_the_edge_of_a_run_is_cleared_up_too(world: World, monkeypatch, where) -> None:  # noqa: F811
+    """The timer can fire between any two steps: just after the directory is
+    made, or after the last check."""
+    world.add()
+    cut = budget.Cut(budget.Ended(COULD_NOT_RUN, "time-limit", "late"))
+    real = cleanup.new_run if where == "mkdir" else run._Run._judge
+
+    def then_cut(*args):
+        real(*args)
+        raise cut
+    if where == "mkdir":
+        monkeypatch.setattr(cleanup, "new_run", then_cut)
+    else:
+        monkeypatch.setattr(run._Run, "_judge", then_cut)
+    ends(world, COULD_NOT_RUN, "time-limit")
+    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
+
+
+def test_the_limits_end_even_when_the_last_look_lands_in_their_own_end(world: World) -> None:  # noqa: F811
+    look = None
+    with pytest.raises(budget.Cut):
+        with budget.limits(world.paths, 0):
+            look = signal.getsignal(signal.SIGALRM)
+            look(signal.SIGALRM, None)
+    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
+    assert signal.getsignal(signal.SIGALRM) == signal.SIG_DFL
+    look(signal.SIGALRM, None)   # one still pending does nothing
 
 
 def test_it_makes_way_for_an_upgrade(world: World, monkeypatch) -> None:  # noqa: F811

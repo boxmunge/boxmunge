@@ -76,7 +76,8 @@ class World:
         self.remote: dict[str, dict[str, bytes]] = {}
         self.events: list[str] = []          # what was asked, in order
         self.docker: list[list[str]] = []    # what clean-up ran
-        self.made: dict[str, list[str]] = {}  # label filter -> names clean-up finds
+        self.made: dict[str, list[str]] = {}  # kind -> names clean-up finds by a run's label
+        self.strays: dict[str, list[tuple[str, str]]] = {}   # kind -> (name, its label)
         self.on: dict[str, Any] = {}         # step -> callable run (and may raise) there
         self.smoke = OK
         self.health: dict[str, dict[str, Any]] = {}   # service -> container fields
@@ -205,7 +206,9 @@ class World:
         self.docker.append(cmd)
         self._do("docker")
         kind = "container" if cmd[1] == "ps" else cmd[1]
-        found = self.made.get(kind, []) if "--filter" in cmd else []
+        found = self.made.get(kind, []) if "--quiet" in cmd else []
+        if "--format" in cmd:
+            found = ["\t".join(entry) for entry in self.strays.get(kind, [])]
         return subprocess.CompletedProcess(cmd, 0, "\n".join(found), "")
 
     def _notify(self, _paths: BoxPaths, title: str, body: str, *, component: str,

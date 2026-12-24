@@ -3,10 +3,12 @@
 
 Each run has a directory, made before anything else and removed last, and
 labels every container, network and volume with that directory's name. So a
-directory is the note of work left to do, and the only names ever removed
-are those labelled with a run whose directory exists: a project called
-`something-rehearsal`, or a label an app gives its own container, is never
-looked at by name.
+directory is the note of work left to do. Docker may still finish making
+something it was asked for before a run was cut, after that run was cleared:
+such a stray carries the label of a run that has no directory, and goes too.
+
+Only that label decides. A project called `something-rehearsal` does not
+have it, and is never looked at by name.
 """
 from __future__ import annotations
 
@@ -23,6 +25,11 @@ from boxmunge.paths import BoxPaths
 
 LABEL = "boxmunge.rehearsal"
 _RUN = re.compile(r"[0-9a-f]{16}")
+_RUN_LABEL = re.compile(r"[a-z0-9-]+/[0-9a-f]{16}")   # what label() writes
+# What a run makes, in the order it is removed: listing, name, removal.
+_KINDS = ((["ps", "--all"], "ID", ["rm", "--force", "--volumes"]),
+          (["network", "ls"], "ID", ["network", "rm"]),
+          (["volume", "ls"], "Name", ["volume", "rm"]))
 
 
 def new_run(paths: BoxPaths, project: str) -> Path:
@@ -60,22 +67,37 @@ def clear(directory: Path) -> None:
     tries again. The caller holds the run lock."""
     if not directory.name.endswith(DISCARDED):   # that name: Docker's part was done
         only = ["--filter", f"label={LABEL}={label(directory)}"]
-        for kind, listing, removal in (
-            ("container", ["ps", "--all", "--quiet"], ["rm", "--force", "--volumes"]),
-            ("network", ["network", "ls", "--quiet"], ["network", "rm"]),
-            ("volume", ["volume", "ls", "--quiet"], ["volume", "rm"]),
-        ):
-            names = run(["docker", *listing, *only], capture=True).stdout.split()
+        for listing, _name, removal in _KINDS:
+            names = run(["docker", *listing, "--quiet", *only], capture=True).stdout.split()
             if names:
                 run(["docker", *removal, *names], capture=True)
     discard_dir(directory)
 
 
+def strays(paths: BoxPaths) -> list[tuple[list[str], str, str]]:
+    """What is labelled with a run that has no directory: (removal, name,
+    label) of each. Raises DockerError."""
+    found = []
+    for listing, name, removal in _KINDS:
+        shown = f'{{{{.{name}}}}}\t{{{{.Label "{LABEL}"}}}}'
+        out = run(["docker", *listing, "--filter", f"label={LABEL}", "--format", shown],
+                  capture=True).stdout
+        for entry in out.splitlines():
+            what, _, of_run = entry.partition("\t")
+            if _RUN_LABEL.fullmatch(of_run) \
+                    and not os.path.lexists(paths.rehearsal_runs / of_run):
+                found.append((removal, what, of_run))
+    return found
+
+
 def sweep(paths: BoxPaths) -> list[str]:
-    """Clear every run left behind; what was cleared. The caller holds the
-    run lock, so none of them is still going."""
+    """Clear every run left behind, and what strayed from one; the runs
+    cleared. The caller holds the run lock, so none of them is still going."""
     cleared = []
     for directory in left_over(paths):
         clear(directory)
         cleared.append(label(directory))
-    return cleared
+    for removal, what, of_run in strays(paths):
+        run(["docker", *removal, what], capture=True)
+        cleared.append(of_run)
+    return sorted(set(cleared))
