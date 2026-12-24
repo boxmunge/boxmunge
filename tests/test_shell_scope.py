@@ -9,6 +9,7 @@ import pkgutil
 import sys
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -547,6 +548,25 @@ def test_the_interactive_shell_keeps_no_history_of_a_project_key(box, monkeypatc
 
 
 # --- access whoami ---------------------------------------------------------------
+
+@pytest.mark.parametrize("key", [1, 2])
+@patch.dict(os.environ)
+def test_an_access_command_is_told_which_file_names_the_key(key, box, ran, capsys, monkeypatch, tmp_path):
+    """The one sshd wrote. The command line has no way to name another."""
+    open_with_key(monkeypatch, tmp_path, key)
+    named = os.environ["SSH_USER_AUTH"]
+    monkeypatch.setattr("sys.argv", ["boxmunge-shell", "-c", "access whoami"])
+    with pytest.raises(SystemExit) as ended:
+        shell.main()
+    assert ended.value.code == 0 and ran.pop().sees["SSH_USER_AUTH"] == named
+    for text in ("SSH_USER_AUTH=/tmp/other access whoami", "env SSH_USER_AUTH=/tmp/other access whoami",
+                 "export SSH_USER_AUTH=/tmp/other"):
+        monkeypatch.setattr("sys.argv", ["boxmunge-shell", "-c", text])
+        with pytest.raises(SystemExit) as ended:
+            shell.main()
+        assert ended.value.code != 0 and "ERROR" in capsys.readouterr().err
+    assert ran == [] and os.environ["SSH_USER_AUTH"] == named
+
 
 def whoami(paths, capsys, *args):
     from boxmunge.commands.access_whoami_cmd import run_whoami

@@ -159,6 +159,7 @@ def test_project_keys_end_with_the_switch_to_an_older_release(probe: dict[str, s
     said = {name: text for name, text in probe.items() if name.startswith("SAID ")}
     assert verdicts == {
         "project-expired": "refused", "project-live": "allowed", "owner-live": "allowed",
+        "project-names-owner": "allowed",   # as the project's key
         "project-shared-live": "allowed", "project-new-after-rollback": "refused",
         "project-shared-after-rollback": "refused", "owner-new-after-rollback": "allowed",
         "owner-shared-after-rollback": "allowed", "project-new-after-return": "allowed",

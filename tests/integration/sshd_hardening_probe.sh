@@ -277,7 +277,7 @@ print("KEY", _session_key(os.environ).fingerprint)
 SERVER
 as_key() {   # as_key <channel> <private key> [ssh option...]
     local channel="$1" key="$2" out; shift 2
-    out="$(env -u SSH_AUTH_SOCK "${SSH[@]}" -o IdentitiesOnly=yes -i "${key}" "$@" deploy@127.0.0.1 check shop 2>&1)"
+    out="$(env -u SSH_AUTH_SOCK "${SSH[@]}" -o IdentitiesOnly=yes -i "${key}" "$@" deploy@127.0.0.1 "${asks:-check shop}" 2>&1)"
     if [[ "${out}" == "KEY $(ssh-keygen -lf "${key}.pub" | cut -d' ' -f2)" ]]; then
         report deploy "${channel}" allowed
     else
@@ -289,6 +289,12 @@ OWNER=/root/.ssh/id_ed25519 PROJECT=/root/.ssh/project
 project_file ',expiry-time="20000101000000Z"'; as_key project-expired "${PROJECT}"
 project_file ',expiry-time="20990101000000Z"'; as_key project-live "${PROJECT}"
 as_key owner-live "${OWNER}"
+# The client names the owner's key itself, on a box whose sshd takes the variable:
+# the access commands still get the file sshd wrote.
+echo "publickey $(cut -d' ' -f1,2 "${OWNER}.pub")" > /tmp/named; chown deploy /tmp/named
+printf 'Match User deploy\n    AcceptEnv SSH_USER_AUTH\n' > /etc/ssh/sshd_config.d/30-widen.conf; restart_sshd
+asks="access whoami" as_key project-names-owner "${PROJECT}" -o SetEnv=SSH_USER_AUTH=/tmp/named
+rm /etc/ssh/sshd_config.d/30-widen.conf; restart_sshd
 for who in OWNER PROJECT; do
     "${SSH[@]}" -o IdentitiesOnly=yes -i "${!who}" -M -S "/tmp/${who}.sock" -fN deploy@127.0.0.1 >/dev/null 2>&1 </dev/null
 done

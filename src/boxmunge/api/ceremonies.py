@@ -21,7 +21,7 @@ from boxmunge.api.param_tiers import param_tier_refusal
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.passkeys import PasskeyStore, _label, _operator
 from boxmunge.api.plans import resolution_lock, require_plugin_plan
-from boxmunge.api.principal import SUPERVISOR_VIA, Principal, PrincipalKind, Tier, refusal
+from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
 from boxmunge.api.security_ceremony import SECURITY_READS, SETTINGS_OPERATIONS, WALL_OPERATIONS, approval_schema, plan as security_plan
@@ -39,6 +39,15 @@ _FIELDS = {"id", "purpose", "challenge", "expires", "used", "status", "payload",
 
 def binding(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical(payload).encode()).hexdigest()
+
+
+def _enroller(payload: dict[str, Any]) -> Principal:
+    """Who asked for an enrollment, with the route: supervisor, or a session of deploy."""
+    if "via" not in payload:
+        raise VerificationError("This enrollment is from before the last upgrade; run ui enroll over SSH again.")
+    if payload["principal"].startswith("operator:"):
+        return Principal.operator(payload["via"])
+    return Principal.owner(payload["principal"], payload["via"], payload["credential"])
 
 
 class Ceremonies:
@@ -119,7 +128,9 @@ class Ceremonies:
         _operator(principal)
         _label(label)
         token = secrets.token_urlsafe(32)
-        record = self._issue("enroll", {"principal": principal.id, "label": label,
+        # The owner's id is the same on every route: the route is kept beside it.
+        record = self._issue("enroll", {"principal": principal.id, "via": principal.name,
+            "credential": principal.credential, "label": label,
             "token_hash": hashlib.sha256(token.encode()).hexdigest()}, 600)
         return {"id": record["id"], "token": token, "publicKey": self.registration_options(record)}
 
@@ -231,11 +242,7 @@ class Ceremonies:
                 challenge = decode(record["challenge"], maximum=32)
                 if purpose == "enroll":
                     key = registration(response, challenge, self.rp_id)
-                    kind, _, route = (principal := record["payload"]["principal"]).partition(":")
-                    # An id without a route is the owner's, who enrolled as root.
-                    operator = (Principal.operator(route) if kind == "operator" else
-                                Principal.owner(principal, SUPERVISOR_VIA, None))
-                    self.keys.add(operator, key, record["payload"]["label"])
+                    self.keys.add(_enroller(record["payload"]), key, record["payload"]["label"])
                 else:
                     key = self.keys.verify(response, challenge, self.rp_id)
                 if purpose == "approve":
