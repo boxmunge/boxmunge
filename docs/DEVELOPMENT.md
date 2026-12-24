@@ -402,7 +402,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `ui_sites.py` | `_ensure_import` | the Caddyfile, for its UI sites' import line (root's, not deploy-writable) | `caddy/` |
 | `api/plugin_grants.py` | `_read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
 | `access/store.py` | `_read` | the access file and its tombstones: one regular file, root's, not writable by group or others, bounded, opened beneath a checked directory | `config/access.yml`, `/var/lib/boxmunge/access/access-tombstones.jsonl` |
-| `access/migration.py` | `_file_v1`, `_reinstated` | the older grant files, copied as a record; the last access file, for keys reinstated on it (root's, not deploy-writable) | `config/plugin-access.yml`, `config/plugin-root-flags.yml`, `config/access.yml`, `/var/lib/boxmunge/access/downgraded.yml` |
+| `access/migration.py` | `_earlier`, `_file_v1` | the older grant files, copied as a record; the last access file, for keys reinstated on it and to say when it held more (root's, not deploy-writable) | `config/plugin-access.yml`, `config/plugin-root-flags.yml`, `config/access.yml`, `/var/lib/boxmunge/access/downgraded.yml` |
 | `access/downgrade.py` | `_put_aside` | the access file, copied as a record before an older release takes over (root's, not deploy-writable) | `config/access.yml` |
 | `access/version1.py` | `read_keys` | the owner's keys, for the migration; a link, FIFO or oversize file is refused | deploy's `~/.ssh/authorized_keys` |
 | `access/repair.py` | `_audited` | the revocations the audit log records, to mark them in what a repair shows; an unreadable log is said, not fatal | `logs/audit.jsonl` |

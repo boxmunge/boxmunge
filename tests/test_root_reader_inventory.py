@@ -76,7 +76,7 @@ ELSEWHERE: dict[Site, str] = {
     ("api/appearance.py", "theme_ids"): "test_appearance.py (checked bundled token source; symlink/FIFO refused)",
     ("base_pulls.py", "_needed"): "test_base_pulls.py (release, autofix, plugin and platform records searched for a digest; a link or unreadable one stops the cleanup)",
     ("access/migration.py", "_file_v1"): "test_access_version1.py (root's version 1 files, read and checked just before; a link or special file refused)",
-    ("access/migration.py", "_reinstated"): "test_access_migration.py (root's last access file)",
+    ("access/migration.py", "_earlier"): "test_access_migration.py (root's last access file)",
     ("access/downgrade.py", "_put_aside"): "test_access_downgrade.py (root's access file, checked when it was loaded just before)",
     ("access/version1.py", "read_keys"): "test_access_version1.py (deploy's authorized_keys; a link refused)",
     ("root_record.py", "read_json"): "test_host_patching.py, test_regen_pending.py",
