@@ -160,6 +160,9 @@ def _finish_tick(paths, read_only, worst, soak_bad):
         _record_scheduled_jobs(paths)
         # After the projects: a slow image pull never delays their checks.
         _update_dashboard(paths)
+        # Also after them: starting the gate can take minutes (a build), so it never delays a project's check.
+        from boxmunge.gate_heal import heal as heal_gate
+        _pre_pass(paths, "the gate heal", lambda: heal_gate(paths))
         # An unclaimed dashboard switches itself off at its deadline (ui_claim).
         from boxmunge.ui_claim import expire
         if not _pre_pass(paths, "the dashboard claim window", lambda: expire(paths))[0]:
