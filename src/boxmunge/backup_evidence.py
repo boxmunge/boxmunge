@@ -99,6 +99,12 @@ class Evidence:
     pending: dict[str, str] = field(default_factory=dict)
     pending_at: dict[str, str] = field(default_factory=dict)
 
+    @property
+    def copied(self) -> bool:
+        """There is a snapshot, and a sync that covers the project has run. A
+        sync of all projects sets `synced_at` for one without a snapshot too."""
+        return self.snapshot is not None and self.synced_at is not None
+
 
 def _time(raw: Any, key: str, path: Path) -> datetime:
     """A recorded time, in UTC. Raises StateError for anything else, and for

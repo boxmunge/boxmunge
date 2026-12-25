@@ -2268,6 +2268,8 @@ only read. Once `backup_remote` is set this also happens by itself: every Thursd
 hour later) `boxmunge-rehearsal.timer` takes one project, the one that has waited longest.
 `rehearse schedule off` stops the weekly run, `rehearse schedule on` starts it again, and
 `rehearse schedule` shows which project is next.
+A project that keeps no backups (`type: none`, or a plugin without data) has no turn, and a new one
+waits for its first backup.
 
 `rehearse schedule off <project>` leaves one project out of the weekly run, and `on <project>`
 takes it back in. Use it for a project no rehearsal can pass, because of a file it cannot copy, say, or a

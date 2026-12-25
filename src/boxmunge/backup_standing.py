@@ -53,6 +53,17 @@ class Standing:
         return max(good) if good else None
 
 
+def keeps_backups(paths: BoxPaths, project: str) -> bool:
+    """Whether the project's manifest configures a backup, or it is a plugin
+    with data. Raises PROJECT_INPUT_ERRORS."""
+    from boxmunge.plugin_store import installed
+    plugin = installed(paths).get(project)
+    if plugin is not None and plugin.data_limit_bytes is not None:
+        return True
+    backup = load_manifest(paths.project_manifest(project)).get("backup") or {}
+    return backup.get("type", "none") != "none"
+
+
 def backup_due(paths: BoxPaths, project: str) -> bool:
     """Whether tonight's scheduled backup should take a snapshot: the
     project is not paused, quarantined or mid-migration, and its manifest
@@ -60,16 +71,9 @@ def backup_due(paths: BoxPaths, project: str) -> bool:
     counts as due: the nightly backup fails on the same input and alerts,
     and until then its snapshots are held to the same age as any other's."""
     try:
-        if is_blocked(project, paths) is not None:
-            return False
-        from boxmunge.plugin_store import installed
-        plugin = installed(paths).get(project)
-        if plugin is not None and plugin.data_limit_bytes is not None:
-            return True
-        backup = load_manifest(paths.project_manifest(project)).get("backup") or {}
+        return is_blocked(project, paths) is None and keeps_backups(paths, project)
     except PROJECT_INPUT_ERRORS:
         return True
-    return backup.get("type", "none") != "none"
 
 
 def standing(paths: BoxPaths, project: str, now: datetime) -> Standing:
