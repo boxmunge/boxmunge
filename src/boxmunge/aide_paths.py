@@ -154,6 +154,18 @@ RUNTIME_FILES: tuple[str, ...] = (
     "/tmp/systemd-private-*-*.service-*/tmp",
     "/var/tmp/systemd-private-*-*.service-*",
     "/var/tmp/systemd-private-*-*.service-*/tmp",
+    # What Debian's two daily apt jobs write with nothing installed: the package lists, apt's
+    # index of them, downloaded packages, and the jobs' lock, stamps and held-back list. apt
+    # reads these when it installs. dpkg's own records (/var/lib/dpkg) are never accepted:
+    # they hold scripts root runs, and the checksums aide_packages goes by.
+    "/var/lib/apt/daily_lock",
+    "/var/lib/apt/periodic/*-stamp",
+    "/var/lib/apt/lists/*",
+    "/var/lib/apt/lists/auxfiles/*",
+    "/var/cache/apt/pkgcache.bin",
+    "/var/cache/apt/srcpkgcache.bin",
+    "/var/cache/apt/archives/*.deb",
+    "/var/lib/unattended-upgrades/kept-back",
 )
 
 

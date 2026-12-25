@@ -6043,7 +6043,7 @@ changed. A new box builds that database in the background once the installer has
 finished, and a daily check that comes due meanwhile waits for it.
 
 An upgrade that changes the rules or adds files rebuilds the database once, unless something
-other than boxmunge's own files, unmodified package files, logs and what a restart clears has
+other than boxmunge's own files, unmodified package files, logs, apt's lists and downloads and what a restart clears has
 changed since it was made. That is usual on a box that has been running for a while. The `aide`
 row in `health` then says so. Look through the report (`/var/log/aide/aide.log`), and if all
 of it is expected, take the box as it is now as the new starting point:
