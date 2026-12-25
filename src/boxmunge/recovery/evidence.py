@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from boxmunge.backup_evidence import deployed_projects, project_evidence
-from boxmunge.backup_standing import keeps_backups
+from boxmunge.backup_standing import keeps_backups, plugin_with_data
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.lock_file import LockFile
@@ -172,8 +172,8 @@ def passed_line(record: dict[str, Any]) -> str | None:
 def rotation(paths: BoxPaths,
              only: tuple[str, ...] | None = None) -> tuple[list[str], dict[str, str]]:
     """The projects the weekly run takes, the one tried longest ago first:
-    those that keep backups, have one off-site and are not turned off. And those passed
-    by because a record of theirs is damaged, each with the error, which
+    those that keep backups, have one off-site and are not turned off, plugins
+    aside (`can_rehearse`). And those passed by because a record of theirs is damaged, each with the error, which
     names the file. With *only*, those among them, and no other's record is
     read. Raises StateError for the switch's own file."""
     order, damaged = [], {}
@@ -184,17 +184,19 @@ def rotation(paths: BoxPaths,
         try:
             record = load(paths, project)
             if (project not in off and project_evidence(paths, project).copied
-                    and _keeps_backups(paths, project)):
+                    and can_rehearse(paths, project)):
                 order.append((record.get("tried_at") or "", project))
         except StateError as e:
             damaged[project] = str(e)
     return [project for _tried, project in sorted(order)], damaged
 
 
-def _keeps_backups(paths: BoxPaths, project: str) -> bool:
-    """One whose manifest cannot be read keeps its turn: it has a backup."""
+def can_rehearse(paths: BoxPaths, project: str) -> bool:
+    """Whether the project keeps backups its own restore command puts back; a
+    plugin's data has no such command. One whose manifest cannot be read
+    keeps its turn: it has a backup."""
     try:
-        return keeps_backups(paths, project)
+        return keeps_backups(paths, project) and not plugin_with_data(paths, project)
     except PROJECT_INPUT_ERRORS:
         return True
 

@@ -180,7 +180,12 @@ PRIVATE_TMP = "/tmp/systemd-private-9a972d246eeb4abd8bf772524414132d-boxmunge-ap
     "/var/log/aide/aideinit.log", "/var/lib/systemd/timers/stamp-boxmunge-health.timer", "/var/lib/aide/aide.db.new",
     "/var/cache/apparmor/ac27e0ee.0", "/var/cache/apparmor/ac27e0ee.0/boxmunge-caddy",
     "/var/lib/cloud/data/status.json", "/var/lib/cloud/instances/box/user-data.txt.i",
-    f"{PRIVATE_TMP}", f"{PRIVATE_TMP}/tmp", f"/var{PRIVATE_TMP}", f"/var{PRIVATE_TMP}/tmp"])
+    f"{PRIVATE_TMP}", f"{PRIVATE_TMP}/tmp", f"/var{PRIVATE_TMP}", f"/var{PRIVATE_TMP}/tmp",
+    "/var/lib/apt/daily_lock", "/var/lib/apt/periodic/update-stamp", "/var/lib/apt/periodic/unattended-upgrades-stamp",
+    "/var/lib/apt/lists/deb.debian.org_debian_dists_trixie-updates_InRelease",
+    "/var/lib/apt/lists/auxfiles/_etc_apt_mirrors_debian.list", "/var/cache/apt/pkgcache.bin",
+    "/var/cache/apt/srcpkgcache.bin", "/var/cache/apt/archives/linux-image-amd64_6.12.122-1_amd64.deb",
+    "/var/lib/unattended-upgrades/kept-back"])
 def test_state_a_running_system_rewrites_is_accepted(path) -> None:
     assert runtime_state(path) and not installer_writes(path)
 
@@ -193,6 +198,9 @@ def test_state_a_running_system_rewrites_is_accepted(path) -> None:
     "/var/lib/cloud/instances/box/scripts/runcmd", "/var/lib/cloud/instances/box/user-data.txt",
     "/var/lib/cloud/instances/box/obj.pkl",
     f"{PRIVATE_TMP}/tmp/x", f"{PRIVATE_TMP}/x", "/tmp/x", "/var/tmp/x", "/tmp/systemd-private-x",
+    "/var/lib/dpkg/status", "/var/lib/dpkg/info/sudo.postinst", "/var/lib/dpkg/info/sudo.md5sums", "/var/lib/apt/x",
+    "/var/lib/apt/lists/auxfiles/x/y", "/var/cache/apt/archives/x.sh", "/var/cache/apt/archives/x/y.deb",
+    "/etc/apt/apt.conf.d/99x", "/etc/apt/sources.list", "/etc/apt/trusted.gpg.d/x.asc",
     "/etc/passwd", "/root/.bashrc", "/var/spool/cron/crontabs/root", "/usr/bin/sudo", "/boot/vmlinuz"])
 def test_nothing_that_runs_after_a_restart_is_accepted_as_runtime_state(path) -> None:
     assert not runtime_state(path)

@@ -11,8 +11,9 @@ conffile. A regular file is forgiven only when all of these hold:
   - it is root's, not setuid or setgid, and not world-writable (dpkg checks
     digests only, so a `chmod u+s` on a stock binary would otherwise pass).
 A directory a package owns is forgiven when it is root's and not
-world-writable unless sticky (dpkg verifies files, not directories; a file
-added inside one is reported on its own). Everything else stays unforgiven:
+world-writable unless sticky, and no owning package records a file at that path
+(dpkg verifies files, not directories; a file added inside one is reported on
+its own). Everything else stays unforgiven:
 unowned paths (/etc/passwd is made by base-passwd's scripts, not shipped),
 symlinks and other file types, missing paths, diverted paths, and every path
 when dpkg cannot answer.
@@ -177,14 +178,17 @@ def unmodified(paths: list[str]) -> set[str]:
         files = {p: pkgs for p, pkgs in owners.items() if kinds[p] == "file"}
         packages = sorted(set().union(*files.values()))
         listed = {pkg: _modified(pkg) for pkg in packages}
-        recorded = {pkg: _recorded(pkg) for pkg in packages}
+        recorded = {pkg: _recorded(pkg) for pkg in sorted(set().union(*owners.values()))}
     except DpkgError as e:
         print(f"AIDE rebaseline: {e}; no package file is taken as unmodified", file=sys.stderr)
         return set()
 
     def vouched(path: str, pkgs: set[str]) -> bool:
         names = spellings(path)
+        shipped_as_file = any(names & recorded[pkg] for pkg in pkgs)
+        if path not in files:
+            return not shipped_as_file
         entries = [e for pkg in pkgs for e in listed[pkg]]
-        return (any(names & recorded[pkg] for pkg in pkgs)
+        return (shipped_as_file
                 and not any(e in names or any(e.startswith(f"{n} (") for n in names) for e in entries))
-    return {p for p, pkgs in owners.items() if p not in files or vouched(p, pkgs)}
+    return {p for p, pkgs in owners.items() if vouched(p, pkgs)}

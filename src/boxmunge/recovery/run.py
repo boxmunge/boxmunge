@@ -21,6 +21,7 @@ from typing import Any
 from boxmunge import compose_guard
 from boxmunge.backup import BackupError, decrypted_snapshot, resolve_backup_service
 from boxmunge.backup_evidence import project_evidence
+from boxmunge.backup_standing import plugin_with_data
 from boxmunge.commands.check import run_smoke_in_container
 from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.config import ConfigError, load_config
@@ -155,6 +156,13 @@ class _Run:
             raise Ended(SKIPPED, "upgrade", "an upgrade is in its trial period")
         if migration_in_progress(self.paths) is not None:
             raise Ended(SKIPPED, "upgrade", "a user-namespace migration is open")
+        try:
+            plugin = plugin_with_data(self.paths, self.project)
+        except StateError as e:
+            raise could_not_run("set-up", e) from e
+        if plugin:
+            raise Ended(SKIPPED, "plugin", f"{self.project} is a plugin, and a rehearsal needs "
+                                           f"the restore command an app's manifest has")
         name = self.project + SUFFIX
         if os.path.lexists(self.paths.projects / name):
             raise could_not_run("name", f"a project called {name} exists, and the copy would "

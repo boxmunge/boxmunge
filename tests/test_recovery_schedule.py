@@ -5,6 +5,7 @@ commands.rehearse_cmd)."""
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -104,6 +105,21 @@ def test_a_project_whose_manifest_cannot_be_read_keeps_its_turn(world: World) ->
     world.add("shop")
     world.paths.project_manifest("shop").write_text("{")
     assert evidence.rotation(world.paths) == (["shop"], {})
+
+
+def test_a_plugin_with_data_has_no_turn_and_is_skipped_by_hand(
+        world: World, cli, monkeypatch) -> None:  # noqa: F811
+    """The platform archives its volume; no restore command puts it back."""
+    world.add("shop")
+    world.add("dash")
+    _set_backup(world, "dash", None)
+    plugins = {"dash": SimpleNamespace(data_limit_bytes=1024)}
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda _paths: plugins)
+    assert evidence.rotation(world.paths) == (["shop"], {})
+    assert "dash is a plugin" in cli("dash")[1]
+    assert world.last("dash")["outcome"] == SKIPPED and "failure" not in evidence.load(
+        world.paths, "dash")
+    assert row(world).status == "ok" and world.alerts == []
 
 
 def _set_backup(world: World, project: str, backup: dict | None) -> None:  # noqa: F811
