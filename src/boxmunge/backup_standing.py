@@ -53,12 +53,19 @@ class Standing:
         return max(good) if good else None
 
 
+def plugin_with_data(paths: BoxPaths, project: str) -> bool:
+    """Whether the project is an installed plugin with a data volume: the
+    platform archives the volume itself, whatever its manifest says of
+    backups. Raises StateError."""
+    from boxmunge.plugin_store import installed
+    plugin = installed(paths).get(project)
+    return plugin is not None and plugin.data_limit_bytes is not None
+
+
 def keeps_backups(paths: BoxPaths, project: str) -> bool:
     """Whether the project's manifest configures a backup, or it is a plugin
     with data. Raises PROJECT_INPUT_ERRORS."""
-    from boxmunge.plugin_store import installed
-    plugin = installed(paths).get(project)
-    if plugin is not None and plugin.data_limit_bytes is not None:
+    if plugin_with_data(paths, project):
         return True
     backup = load_manifest(paths.project_manifest(project)).get("backup") or {}
     return backup.get("type", "none") != "none"
