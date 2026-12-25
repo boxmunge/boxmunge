@@ -210,7 +210,7 @@ def other_type(r):
     finally:
         box.root(f"rmdir {now_dir}; rm {now_link}; mv {inside.SCRATCH}/types/* /etc/")
     report = (box.EVIDENCE / "aide-check-other-type.txt").read_text()
-    lines = re.findall(rf"^\S.*: (?:{now_dir}|{now_link})$", report, re.M)
+    lines = re.findall(rf"^\S.* : (?:{now_dir}|{now_link})$", report, re.M)
     r.note("the summary lines:\n" + "\n".join(lines))
     r.check(len(lines) == 2 and {now_dir, now_link} <= set(left), "both are listed, and the rebuild would refuse for them")
 

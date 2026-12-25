@@ -419,7 +419,7 @@ def nothing_to_rehearse(r):
         r.deploy(f"rehearse schedule off {project}")
     r.root("systemctl start boxmunge-rehearsal.service; journalctl -u boxmunge-rehearsal -n 25 --no-pager -o cat",
            timeout=2400, say="no other project has a backup off-site", not_say="MISSING")
-    r.deploy(f"rehearse {plugin}", expect=None, say="off-site", not_say=("MISSING", "PASSED"))
+    r.deploy(f"rehearse {plugin}", expect=75, say="is a plugin", not_say=("MISSING", "PASSED"))
     r.root(f"ls /opt/boxmunge/state/recovery; cat /opt/boxmunge/state/recovery/{plugin}.json", expect=None,
            not_say='"missing"')
     for project in ("alpha", "bravo"):
@@ -444,12 +444,13 @@ def _plugin_backup(r) -> str:
      source="V.18 on 75116208: a plugin with a backup had a turn")
 def plugin_rehearsed(r):
     plugin, before = inside.PLUGIN, len(steps.alerts())
-    _plugin_backup(r)
+    snapshot = _plugin_backup(r)
     r.deploy(f"backup-sync {plugin}")
+    r.root(f"ls {STORE}/{plugin}/backups", say=snapshot)
     r.deploy("rehearse schedule", say="alpha", not_say=plugin)
     r.deploy(f"rehearse {plugin}", expect=75,
              say=f"{plugin} is a plugin, and a rehearsal needs the restore command an app's manifest has")
-    r.root(f"cat /opt/boxmunge/state/recovery/{plugin}.json", expect=None, not_say='"failed"')
+    r.root(f"cat /opt/boxmunge/state/recovery/{plugin}.json", expect=None, not_say=('"failed"', '"missing"'))
     r.root("boxmunge-server health | grep recovery-rehearsal", say="OK", not_say=plugin)
     time.sleep(3)
     told = [a["title"] for a in steps.alerts_since(r, before)]
