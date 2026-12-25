@@ -1325,7 +1325,8 @@ inode headroom.
 
 The plugin project's ordinary encrypted, signed backups include a tar archive
 of `/data`, made by the fixed platform helper without tools from the plugin
-image. Backups contain volume-relative paths. Live files should use
+image. There is no command yet that restores such an archive: `restore <plugin>`
+refuses and changes nothing. Backups contain volume-relative paths. Live files should use
 application-level consistency (for example SQLite transactions/checkpoints).
 Removal retains project files and backups for inspection even with `--purge`.
 

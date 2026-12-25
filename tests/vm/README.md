@@ -150,6 +150,48 @@ call `crowdsec_offline.check_guest(ssh_run, port, cache_dir)` after boot and
 
 Both take `teardown`, and leave the VM running on failure.
 
+## Project keys, 0.14.1
+
+`vm-access-0141.py` rehearses project keys, access requests, the weekly
+self-test, restore rehearsals and the gate's repair on one VM of its own
+(`p8vm0141`, host ports 47141-47144, everything under `.cache/vm-0141`).
+It needs a local build of each release in `.cache/vm-0141/rel/<version>`
+(tarball, wheel, SHA256SUMS), Node and Google Chrome for the virtual passkey.
+
+    vm-access-0141.py boot                      # raw Debian, snapshot "raw"
+    vm-access-0141.py prepare s132 s140         # 0.13.2, then 0.14.0
+    vm-access-0141.py restore s140
+    vm-access-0141.py rows U.1 U.2 U.3 U.4      # up to and including the upgrade
+    vm-access-0141.py snapshot s141p            # 0.14.1 in probation
+    vm-access-0141.py rows U.5 ... U.13         # the last one closes probation
+    vm-access-0141.py snapshot s141
+    vm-access-0141.py rows S R Q                # in this order, then snapshot s141q
+    vm-access-0141.py list                      # every row and its base
+    vm-access-0141.py report                    # results.md
+
+    vm-access-0141.py prepare fresh141a fresh141 plain140 plain132
+
+A row runs on the VM as it is; `list` names the snapshot it starts from (a row
+"after A.9" follows that row without a restore). The K, V, W, M and T rows start
+from `s141` or `s140`, the F rows from `fresh141`, and the N rows from `raw`. The A
+rows start from `plain140` and `plain132`: a direct install of that release with an
+AIDE database and none of the test's own units. The rows that upgrade 0.14.1 itself
+need a build labelled 0.14.2 whose `install.sh` differs in at least a comment;
+with an identical one the upgrade does not run the installer. The V rows go in the
+order V.1 V.14 V.17 V.15 V.16 V.2 to V.11: the first three need a database service
+without a healthcheck, and the later ones deploy one that has it.
+
+The test's own files are in `/opt/boxmunge/vm-test`, where AIDE does not look: a new
+file in `/root` or `/etc` is a change the rebuild of AIDE's database refuses for.
+A.11 to A.13 make such changes on purpose. For every AIDE run the whole report is
+kept as `aide-check-<row>.txt`, and what the product's own filter does not vouch for
+as `aide-outside-<row>.txt`.
+
+Each step's command, exit code and output go to `transcript.md` in
+`.cache/vm-0141/evidence`, or in the directory `VM_0141_EVIDENCE` names.
+`VM_0141_BASE_IMAGE` names another Debian image than the cached one. The releases are unsigned local builds, so the VM has its own
+curl and cosign wrappers, a version service on loopback and an alert receiver.
+
 ## First run
 
 The first run downloads the Debian 13 cloud image (~700MB) and caches it

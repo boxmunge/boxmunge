@@ -2440,6 +2440,9 @@ test-restore myapp myapp-2026-03-30T020000-nightly.tar.gz.age
 
 #### Restore refusals
 
+A plugin's own data (`/data`) is backed up like a project's, but there is no command yet that puts it
+back: `restore <plugin>` stops with "No backup configuration found in manifest" and changes nothing.
+
 A refused snapshot stops `restore` (and `test-restore`) with exit code 3, before anything is
 stopped or restored (altered contents are found as age reads them; what it decrypted is
 discarded). The message names the cause and what to do. The trusted keys are
@@ -6045,7 +6048,8 @@ finished, and a daily check that comes due meanwhile waits for it.
 An upgrade that changes the rules or adds files rebuilds the database once, unless something
 other than boxmunge's own files, unmodified package files, logs, apt's lists and downloads and what a restart clears has
 changed since it was made. (apt trusts its lists from one update to the next, so the daily report still
-names every change to them.) A refusal is usual on a box that has been running for a while. The `aide`
+names every change to them.) A refusal is usual on a box that has been running for a while: an update that Debian
+installed by itself, such as a new kernel, is enough. The `aide`
 row in `health` then says so. Look through the report (`/var/log/aide/aide.log`), and if all
 of it is expected, take the box as it is now as the new starting point:
 
