@@ -32,6 +32,18 @@ def fresh_backup(r, project: str = "alpha") -> None:
     r.deploy("backup-sync", quiet=True)
 
 
+def only_alpha(r) -> None:
+    """The weekly run takes the project that waited longest; these rows look at alpha's turn."""
+    for other in ("bravo", inside.PLUGIN):
+        r.deploy(f"rehearse schedule off {other}")
+    r.deploy("rehearse schedule", say="next: alpha")
+
+
+def every_project(r) -> None:
+    for other in ("bravo", inside.PLUGIN):
+        r.deploy(f"rehearse schedule on {other}")
+
+
 def deploy_ref(r, project: str, number: int, **options) -> str:
     expect, say = options.pop("expect", 0), options.pop("say", ())
     ref = inside.put_bundle(project, number, **options)
@@ -132,7 +144,7 @@ def isolated(r):
      source="G6, p6 row 2")
 def failing(r):
     r.deploy("rehearse alpha", timeout=1800, say="PASSED")
-    r.deploy("rehearse schedule off bravo")
+    only_alpha(r)
     box.root(f"echo on > {SWITCH}")
     before = len(steps.alerts())
     for _ in range(2):
@@ -143,7 +155,7 @@ def failing(r):
     r.check(len(told) == 1 and "App checks failed on the restored backup" in told[0]["title"], "one alert, by its cause")
     r.check("last_pass" in record(r), "the last pass is kept")
     r.deploy("health", expect=(0, 1), say="rehears")
-    r.deploy("rehearse schedule on bravo")
+    every_project(r)
     box.root(f"echo off > {SWITCH}")
     r.deploy("rehearse alpha", timeout=1800, say="PASSED")
 
@@ -199,6 +211,7 @@ COPY_UP = ("for n in $(seq 400); do docker ps --format '{{.Names}}' | grep -q --
 @row("V.9", "killed, and cut by a power loss: the next tick clears it and records it as interrupted", base="s141",
      source="p6 row 7")
 def interrupted(r):
+    only_alpha(r)
     start = "systemctl reset-failed vm-rehearse 2>/dev/null; systemd-run --unit=vm-rehearse --collect boxmunge-server "
     r.root(f"{start} rehearse --scheduled; {COPY_UP}" "systemctl kill -s KILL vm-rehearse; sleep 2; " + LEFT)
     steps.tick(r)
@@ -212,6 +225,7 @@ def interrupted(r):
     r.root(LEFT, say="0")
     r.root("cat /opt/boxmunge/state/recovery/*.json", say="interrupted", not_say='"running"')
     r.deploy("check alpha")
+    every_project(r)
 
 
 @row("V.10", "health and the scans do not report the copy while it runs", base="s141", source="p6 row 10")
@@ -381,3 +395,33 @@ def audit(r):
            "print(sorted({(str(x.get('via')), str(x.get('executor')), bool(x.get('credential')), bool(x.get('project'))) "
            "for x in rows}))\"", say=("principal", "credential", "via"))
     r.deploy("jobs")
+
+
+@row("V.18", "the weekly run passes by a project without a backup yet, and one that keeps none (type: none)", base="s141",
+     source="F8, seen in V.5: a plugin without data was reported as missing")
+def nothing_to_rehearse(r):
+    plugin, new = inside.PLUGIN, "slow"
+    before = len(steps.alerts())
+    r.root(f"boxmunge-server project-add {new}")
+    deploy_ref(r, new, 301)
+    r.deploy("backup-sync")
+    r.deploy("rehearse schedule", say="alpha", not_say=(new, plugin))
+    deploy_ref(r, new, 302, manifest={"backup": {"type": "none"}})
+    r.deploy("backup-all", timeout=1800, say=(f"{plugin}: no backup configured (type: none)",
+                                              f"{new}: no backup configured (type: none)"))
+    r.deploy("backup-sync")
+    r.root(f"ls -A {STORE}; cat /opt/boxmunge/state/backup/{plugin}.json /opt/boxmunge/state/backup/{new}.json", expect=None)
+    r.deploy("rehearse schedule", say="alpha", not_say=(new, plugin))
+    for project in ("alpha", "bravo"):
+        r.deploy(f"rehearse schedule off {project}")
+    r.root("systemctl start boxmunge-rehearsal.service; journalctl -u boxmunge-rehearsal -n 25 --no-pager -o cat",
+           timeout=2400, say="no other project has a backup off-site", not_say="MISSING")
+    r.deploy(f"rehearse {plugin}", expect=None, say="off-site", not_say=("MISSING", "PASSED"))
+    r.root(f"ls /opt/boxmunge/state/recovery; cat /opt/boxmunge/state/recovery/{plugin}.json", expect=None,
+           not_say='"missing"')
+    for project in ("alpha", "bravo"):
+        r.deploy(f"rehearse schedule on {project}")
+    r.root("boxmunge-server health | grep recovery-rehearsal", say="OK", not_say=(new, plugin))
+    time.sleep(3)
+    told = [a["title"] for a in steps.alerts_since(r, before)]
+    r.check(not [title for title in told if "ehears" in title], f"no alert about a rehearsal, among {told}")

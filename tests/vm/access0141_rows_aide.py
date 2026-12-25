@@ -90,15 +90,15 @@ def beyond(r, name: str) -> list[str]:
     report = (box.EVIDENCE / f"aide-check-{name}.txt").read_text()
     box.push(report.encode(), "/tmp/vm-report.txt")
     box.push(b"from pathlib import Path\nfrom boxmunge.aide_rebaseline import outside, reported_paths\n"
-             b"paths = reported_paths(Path('/tmp/vm-report.txt').read_text())\n"
-             b"print(*outside(paths, Path('/opt/boxmunge')), len(paths), 'end', sep='\\n')\n",
+             b"paths, total = reported_paths(Path('/tmp/vm-report.txt').read_text())\n"
+             b"print(*outside(paths, Path('/opt/boxmunge')), f'{len(paths)} of {total}', 'end', sep='\\n')\n",
              "/tmp/vm-outside.py")
     said = box.root(f"{steps.PYTHON} -I /tmp/vm-outside.py").splitlines()
     r.check(said[-1:] == ["end"], "the filter ran to its end")
     left, read = said[:-2], said[-2]
     (box.EVIDENCE / f"aide-outside-{name}.txt").write_text("\n".join(left) + "\n")
     places = Counter("/".join(p.split("/")[:4]) for p in left)
-    r.note(f"{len(left)} of the {read} entries that differ in more than times are ones the filter does not vouch for (aide-outside-{name}.txt):\n"
+    r.note(f"{read} entries differ in more than times; the filter does not vouch for {len(left)} of them (aide-outside-{name}.txt):\n"
            + "\n".join(f"{n:5} {place}" for place, n in places.most_common()))
     return left
 
@@ -111,6 +111,25 @@ def rebuilt(r) -> None:
         beyond(r, f"{r.ident}-refused")
         r.fail("the database was not rebuilt: " + " ".join(box.root(f"cat {RECORD}").split())[:500])
     r.root(f"cat {MARKER}", say="3")
+
+
+def accepted(r, wanted: list[str]) -> list[str]:
+    """The rebuild refused for exactly `wanted`; the command health gives accepts them and health goes
+    quiet. Returns what the next check lists."""
+    r.root(f"{JOB_ENDED}; cat {MARKER} {RECORD}", timeout=2400, say=('"status": "refused"', *wanted))
+    listed(r, f"{r.ident}-refused")
+    left = beyond(r, f"{r.ident}-refused")
+    r.check(sorted(left) == sorted(wanted), f"the filter does not vouch for {wanted} and nothing else, not {left[:20]}")
+    aide_row = "boxmunge-server health | grep ' aide '"
+    r.root(aide_row, say=("OK", "database not rebuilt", *wanted, f"with: {ACCEPT}"))
+    r.run("supervisor", ACCEPT, timeout=2400)
+    r.root("systemctl start boxmunge-health.service; systemctl status boxmunge-health.service --no-pager | head -5; true",
+           timeout=900, say="boxmunge-health")
+    r.root(aide_row, say=("OK", "AIDE installed with database"), not_say=("not rebuilt", ACCEPT))
+    r.deploy("health", expect=None, say="AIDE installed with database", not_say="not rebuilt")
+    paths = listed(r, f"{r.ident}-accepted")
+    r.check(not set(wanted) & set(paths), "aide --check no longer lists them")
+    return paths
 
 
 def rebuilt_after_release(r, seen: str) -> None:
@@ -172,18 +191,7 @@ def refused_on_purpose(r):
     serve_offers()
     r.root(f"echo 'made by the owner' > {OWN}; ls -la {OWN}", say=OWN)
     r.root(inside.upgrade(inside.NEW), timeout=3000, say="Upgrade to 0.14.1 complete")
-    r.root(f"{JOB_ENDED}; cat {MARKER} {RECORD}", timeout=2400, say=('"status": "refused"', OWN))
-    listed(r, f"{r.ident}-refused")
-    left = beyond(r, f"{r.ident}-refused")
-    r.check(left == [OWN], f"the file is the only path the filter does not vouch for, not {left[:20]}")
-    aide_row = "boxmunge-server health | grep ' aide '"
-    r.root(aide_row, say=("OK", "database not rebuilt", OWN, f"with: {ACCEPT}"))
-    r.run("supervisor", ACCEPT, timeout=2400)
-    r.root("systemctl start boxmunge-health.service; systemctl status boxmunge-health.service --no-pager | head -5; true",
-           timeout=900, say="boxmunge-health")
-    r.root(aide_row, say=("OK", "AIDE installed with database"), not_say=("not rebuilt", ACCEPT))
-    r.deploy("health", expect=None, say="AIDE installed with database", not_say="not rebuilt")
-    r.check(OWN not in listed(r, "after-accepting"), "aide --check no longer lists the file")
+    accepted(r, [OWN])
 
 
 @row("A.13", "how `aide --check` writes a file that became a directory, and one that became a link", base="after A.11",
@@ -218,14 +226,14 @@ def cache_touched(r):
     r.check(len(left) == 1 and left[0].endswith("/obj.pkl"), f"only the cache is refused, not {left[:20]}")
 
 
-@row("A.10", "0.13.2 to 0.14.1: AIDE's database is rebuilt once and the next check is quiet about access", base="plain132",
-     source="after fresh-aide")
+@row("A.10", "0.13.2 to 0.14.1: the new 443/udp firewall rule is the one thing refused; accepted, the next check is quiet",
+     base="plain132", source="after fresh-aide")
 def upgraded_132(r):
     serve_offers()
     r.root("aideinit -y -f; ls -la /var/lib/aide", say="aide.db", timeout=2400)
     rebuilt_after_release(r, watched_upgrade(r, inside.upgrade(inside.NEW), say="Upgrade to 0.14.1 complete"))
-    rebuilt(r)
-    r.check(not ours(listed(r, "after-upgrade-from-0.13.2")), "nothing below /etc/boxmunge or /var/lib/boxmunge is listed")
+    paths = accepted(r, ["/etc/ufw/user.rules", "/etc/ufw/user6.rules"])
+    r.check(not ours(paths), "nothing below /etc/boxmunge or /var/lib/boxmunge is listed")
 
 
 @row("A.3", "Debian's rule groups exist and the configuration passes its own check", base="after A.9",
@@ -244,7 +252,7 @@ def quiet(r):
     steps.issue(r, "alpha", "aidekey")
     ident = steps.request_key(r, "aidekey", "alpha", "aidesecond")
     r.note(f"asked: {ident}")
-    r.deploy(f"access revoke {steps.kept('aidekey')} --yes", quiet=True)
+    r.deploy(f"access revoke {steps.kept('aidekey')}", say="are refused from now on")
     r.root(f"ls -la /var/lib/boxmunge/access; wc -l {steps.LEDGER} {steps.REQUESTS}", say="requests.jsonl")
     paths = listed(r, "after-revocation")
     r.check(steps.LEDGER not in paths and steps.REQUESTS not in paths, "neither .jsonl file is listed")
@@ -264,6 +272,7 @@ def quiet(r):
 def again(r):
     box.root(inside.END_PROBATION)  # A.4 may have stopped before it closed probation
     before = box.root(f"cat {RECORD}").strip()
+    inside.upload_release(inside.BASE)
     r.root("rm -rf /opt/boxmunge/vm-test/again; mkdir /opt/boxmunge/vm-test/again; cd /opt/boxmunge/vm-test/again; "
            f"tar xzf /opt/boxmunge/vm-test/release/{inside.NEW}/boxmunge-{inside.NEW}.tar.gz; bash boxmunge/install.sh </dev/null; "
            "echo installer ended $?", timeout=3000, say="installer ended 0", not_say="rebuilding its database")
@@ -328,7 +337,7 @@ def clash(r):
     r.deploy(f"prod-deploy alpha --ref {taking}", timeout=1800)
     r.root("boxmunge-server project-add slow")
     r.deploy(f"prod-deploy slow --ref {inside.put_bundle('slow', 203)}", timeout=1800, say="project alpha")
-    r.deploy(f"stage alpha --ref {_clashing(204)}", identity="clasher", expect=(1, 2), say=general, not_say=others)
+    r.deploy(f"stage alpha --ref {_clashing(204)}", identity="clasher", expect=3, say=general, not_say=others)
     since = len(steps.alerts())
     r.deploy("pause alpha --yes", identity="clasher", not_say=others)
     r.deploy("resume alpha --yes", identity="clasher", not_say=others, timeout=1200)

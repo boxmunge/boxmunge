@@ -123,18 +123,6 @@ def _plain140() -> None:
     _plain("plain140", inside.BASE)
 
 
-def moved_s140() -> None:
-    """An s140 made when this test still kept its files in /root and /usr/local: move them."""
-    box.restore("s140")
-    box.root(f"set -e; systemctl stop vm-version-service vm-alert-receiver; mkdir -p {inside.SCRATCH}; "
-             f"mv /usr/local/lib/vm-staging {inside.SCRATCH}/staging; cd /root; "
-             f"for f in vm-*; do mv $f {inside.SCRATCH}/${{f#vm-}}; done")
-    inside.install_services()
-    inside.upload_release(inside.NEW)
-    box.root("systemctl restart vm-version-service vm-alert-receiver; ! ls -d /root/vm-*")
-    box.snapshot("s140")
-
-
 def _plain132() -> None:
     _plain("plain132", inside.OLD)
 

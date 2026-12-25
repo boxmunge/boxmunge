@@ -163,8 +163,10 @@ def _stopping(r, options: tuple[str, ...] = (), *, drop: bool = False) -> list[d
             r.step("deploy with key owner (session killed while the installer ran)", command, session.wait(),
                    session.communicate()[0], 0)
             r.root("sleep 3; pgrep -af 'bash .*install[.]sh'", say="install.sh")
+            # The run's own output had only the closed terminal to go to; the alert carries the reason.
             r.root("while pgrep -f 'bash .*install[.]sh' >/dev/null; do sleep 1; done; sleep 35; "
-                   "tail -n 15 $(ls -t /opt/boxmunge/logs/upgrade*.log | head -1)", timeout=1800, say="not ready")
+                   "ps -eo pid,ppid,args | grep -E '[b]oxmunge-upgrade|[i]nstall[.]sh'; echo listed",
+                   timeout=1800, say="listed", not_say="_detached")
         else:
             r.deploy(command, options=options, expect=None, timeout=3000, say="deploy's SSH keys are not ready")
             time.sleep(3)

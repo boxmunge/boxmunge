@@ -177,7 +177,17 @@ from `s141` or `s140`, the F rows from `fresh141`, and the N rows from `raw`. Th
 rows start from `plain140` and `plain132`: a direct install of that release with an
 AIDE database and none of the test's own units. The rows that upgrade 0.14.1 itself
 need a build labelled 0.14.2 whose `install.sh` differs in at least a comment;
-with an identical one the upgrade does not run the installer. Each step's command, exit code and output go to `transcript.md` in the directory
+with an identical one the upgrade does not run the installer. The V rows go in the
+order V.1 V.14 V.17 V.15 V.16 V.2 to V.11: the first three need a database service
+without a healthcheck, and the later ones deploy one that has it.
+
+The test's own files are in `/opt/boxmunge/vm-test`, where AIDE does not look: a new
+file in `/root` or `/etc` is a change the rebuild of AIDE's database refuses for.
+A.11 to A.13 make such changes on purpose. For every AIDE run the whole report is
+kept as `aide-check-<row>.txt`, and what the product's own filter does not vouch for
+as `aide-outside-<row>.txt`.
+
+Each step's command, exit code and output go to `transcript.md` in the directory
 `VM_0141_EVIDENCE`. The releases are unsigned local builds, so the VM has its own
 curl and cosign wrappers, a version service on loopback and an alert receiver.
 
