@@ -187,8 +187,9 @@ A.11 to A.13 make such changes on purpose. For every AIDE run the whole report i
 kept as `aide-check-<row>.txt`, and what the product's own filter does not vouch for
 as `aide-outside-<row>.txt`.
 
-Each step's command, exit code and output go to `transcript.md` in the directory
-`VM_0141_EVIDENCE`. The releases are unsigned local builds, so the VM has its own
+Each step's command, exit code and output go to `transcript.md` in
+`.cache/vm-0141/evidence`, or in the directory `VM_0141_EVIDENCE` names.
+`VM_0141_BASE_IMAGE` names another Debian image than the cached one. The releases are unsigned local builds, so the VM has its own
 curl and cosign wrappers, a version service on loopback and an alert receiver.
 
 ## First run

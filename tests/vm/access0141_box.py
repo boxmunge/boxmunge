@@ -23,9 +23,8 @@ import vm_guest_access as guest
 REPO = Path(__file__).resolve().parents[2]
 CACHE = REPO / ".cache/vm-0141"
 BASE_IMAGE = Path(os.environ.get(
-    "VM_0141_BASE_IMAGE", "/Volumes/TERRA/work/aidev/boxmunge/.cache/vm/debian-13-generic-amd64.qcow2"))
-EVIDENCE = Path(os.environ.get(
-    "VM_0141_EVIDENCE", "/Volumes/TERRA/work/aidev/boxmunge/.claude/session-notes/rehearsal-gate-0.14.1"))
+    "VM_0141_BASE_IMAGE", REPO / ".cache/vm/debian-13-generic-amd64.qcow2"))
+EVIDENCE = Path(os.environ.get("VM_0141_EVIDENCE", CACHE / "evidence"))
 NAME = "p8vm0141"
 DOMAIN = "p8vm0141.example.test"
 FIRST_SSH, SSH, HTTP, HTTPS = 47141, 47142, 47143, 47144
