@@ -45,7 +45,7 @@ def choose(tools: SystemTools, remote: str, project: str, evidence: Evidence,
     UnknownSnapshot when *snapshot* is not on the remote. An unsigned
     snapshot past its grace is chosen all the same, and fails when it is
     opened: an older, signed one would hide that."""
-    if evidence.synced_at is None and snapshot is None:
+    if not evidence.copied and snapshot is None:
         raise Ended(SKIPPED, "never-synced",
                     f"no backup of {project} has been copied off-site yet")
     where = remote_join(remote, project, "backups")

@@ -148,6 +148,12 @@ RUNTIME_FILES: tuple[str, ...] = (
     "/var/lib/cloud/instances/*/user-data.txt.i",
     "/var/lib/cloud/instances/*/vendor-data.txt.i",
     "/var/lib/cloud/instances/*/vendor-data2.txt.i",
+    # The private /tmp systemd makes for a service (PrivateTmp) at each start and removes
+    # at its stop: the two directories alone, never a file in them.
+    "/tmp/systemd-private-*-*.service-*",
+    "/tmp/systemd-private-*-*.service-*/tmp",
+    "/var/tmp/systemd-private-*-*.service-*",
+    "/var/tmp/systemd-private-*-*.service-*/tmp",
 )
 
 
