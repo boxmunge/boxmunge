@@ -12,6 +12,7 @@ import access0141_steps as steps
 
 row = box.row
 IDLE = 75
+PLUGIN_DATA = f"boxmunge-plugin-{inside.PLUGIN}-data"
 STORE = f"/srv/offsite/{box.NAME}"
 LEFT = ("{ docker ps -a --format '{{.Names}}'; docker volume ls -q; docker network ls --format '{{.Name}}'; } "
         "| grep -c -- -rehearsal; true")
@@ -402,13 +403,15 @@ def audit(r):
 def nothing_to_rehearse(r):
     plugin, new = inside.PLUGIN, "slow"
     before = len(steps.alerts())
+    # As before the box's first night: the nightly backup may have run on the base and taken the plugin's data.
+    r.root(f"rm -fv /opt/boxmunge/state/backup/{plugin}.json /opt/boxmunge/projects/{plugin}/backups/* {STORE}/{plugin}/backups/*; "
+           "docker restart vm-offsite; sleep 3")
     r.root(f"boxmunge-server project-add {new}")
     deploy_ref(r, new, 301)
     r.deploy("backup-sync")
     r.deploy("rehearse schedule", say="alpha", not_say=(new, plugin))
     deploy_ref(r, new, 302, manifest={"backup": {"type": "none"}})
-    r.deploy("backup-all", timeout=1800, say=(f"{plugin}: no backup configured (type: none)",
-                                              f"{new}: no backup configured (type: none)"))
+    r.deploy(f"backup {new}", expect=None, say="type: none")
     r.deploy("backup-sync")
     r.root(f"ls -A {STORE}; cat /opt/boxmunge/state/backup/{plugin}.json /opt/boxmunge/state/backup/{new}.json", expect=None)
     r.deploy("rehearse schedule", say="alpha", not_say=(new, plugin))
@@ -425,3 +428,44 @@ def nothing_to_rehearse(r):
     time.sleep(3)
     told = [a["title"] for a in steps.alerts_since(r, before)]
     r.check(not [title for title in told if "ehears" in title], f"no alert about a rehearsal, among {told}")
+
+
+def _plugin_backup(r) -> str:
+    """The plugin with a file in its data, backed up; returns the snapshot's name."""
+    plugin = inside.PLUGIN
+    r.root(f"d=$(docker volume inspect -f '{{{{.Mountpoint}}}}' {PLUGIN_DATA}) && echo kept > $d/note.txt && chown 62000:62000 $d/note.txt "
+           "&& ls -la $d", say="note.txt")
+    r.deploy(f"backup {plugin}", timeout=1800)
+    listed = r.root(f"cat /opt/boxmunge/state/backup/{plugin}.json", say='"snapshot"')
+    return json.loads(listed)["snapshot"]
+
+
+@row("V.19", "a plugin with data, backed up and copied off-site: no weekly turn, skipped by hand, health stays quiet", base="s141",
+     source="V.18 on 75116208: a plugin with a backup had a turn")
+def plugin_rehearsed(r):
+    plugin, before = inside.PLUGIN, len(steps.alerts())
+    _plugin_backup(r)
+    r.deploy(f"backup-sync {plugin}")
+    r.deploy("rehearse schedule", say="alpha", not_say=plugin)
+    r.deploy(f"rehearse {plugin}", expect=75,
+             say=f"{plugin} is a plugin, and a rehearsal needs the restore command an app's manifest has")
+    r.root(f"cat /opt/boxmunge/state/recovery/{plugin}.json", expect=None, not_say='"failed"')
+    r.root("boxmunge-server health | grep recovery-rehearsal", say="OK", not_say=plugin)
+    time.sleep(3)
+    told = [a["title"] for a in steps.alerts_since(r, before)]
+    r.check(not [title for title in told if "ehears" in title], f"no alert about a rehearsal, among {told}")
+
+
+@row("V.20", "`restore` of a plugin's own backup, as an owner would run it (recorded, not judged)", base="s141",
+     source="asked for after V.18")
+def plugin_restored(r):
+    plugin, snapshot = inside.PLUGIN, _plugin_backup(r)
+    look = (f"d=$(docker volume inspect -f '{{{{.Mountpoint}}}}' {PLUGIN_DATA}); ls -la --time-style=full-iso $d; "
+            f"sha256sum $d/*; cat $d/note.txt; docker ps --format '{{{{.Names}}}} {{{{.Status}}}}' | grep {plugin}")
+    # Changed after the backup, so a restore that did something would show.
+    r.root(f"echo changed > $(docker volume inspect -f '{{{{.Mountpoint}}}}' {PLUGIN_DATA})/note.txt; {look}", say="changed")
+    r.deploy(f"restore {plugin} {snapshot}", expect=None, timeout=1800, quiet=True)
+    r.deploy(f"restore {plugin} {snapshot} --yes", expect=None, timeout=1800, quiet=True)
+    after = r.root(look, expect=None)
+    r.note("the data is " + ("untouched" if "\nchanged\n" in after else "not as it was before the restore"))
+    r.root(f"boxmunge-server health | grep -i {plugin}; tail -n 5 /opt/boxmunge/logs/boxmunge.log", expect=None)

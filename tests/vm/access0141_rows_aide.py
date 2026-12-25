@@ -27,6 +27,8 @@ RECORD = "/opt/boxmunge/upgrade-root/aide-rebaseline.json"
 JOB = "boxmunge-aide-rebaseline.service"
 ACCEPT, OWN = "sudo aideinit -y -f", "/etc/vm-owner-file"
 OURS = ("/etc/boxmunge", "/var/lib/boxmunge")
+DAILY = "apt-daily.service apt-daily-upgrade.service dpkg-db-backup.service logrotate.service man-db.service"
+HOLD_BACK = "/run/vm-hold-back"
 APT_ENDED = "while systemctl is-active -q apt-daily apt-daily-upgrade; do sleep 3; done"
 JOB_ENDED = f"while [ \"$(systemctl show -P LoadState {JOB})\" = loaded ]; do sleep 3; done"
 # One line whenever something changes: the job, aide itself, the marker, and who holds the upgrade
@@ -89,12 +91,12 @@ def beyond(r, name: str) -> list[str]:
     """Which entries of a report `listed` kept would make the rebuild refuse, by the product's own
     reader and filter."""
     report = (box.EVIDENCE / f"aide-check-{name}.txt").read_text()
-    box.push(report.encode(), "/tmp/vm-report.txt")
+    box.push(report.encode(), "/run/vm-report.txt")
     box.push(b"from pathlib import Path\nfrom boxmunge.aide_rebaseline import outside, reported_paths\n"
-             b"paths, total = reported_paths(Path('/tmp/vm-report.txt').read_text())\n"
+             b"paths, total = reported_paths(Path('/run/vm-report.txt').read_text())\n"
              b"print(*outside(paths, Path('/opt/boxmunge')), f'{len(paths)} of {total}', 'end', sep='\\n')\n",
-             "/tmp/vm-outside.py")
-    said = box.root(f"{steps.PYTHON} -I /tmp/vm-outside.py").splitlines()
+             "/run/vm-outside.py")
+    said = box.root(f"{steps.PYTHON} -I /run/vm-outside.py").splitlines()
     r.check(said[-1:] == ["end"], "the filter ran to its end")
     left, read = said[:-2], said[-2]
     (box.EVIDENCE / f"aide-outside-{name}.txt").write_text("\n".join(left) + "\n")
@@ -148,10 +150,10 @@ def fresh_list(r):
     paths = listed(r, "fresh-install")
     r.root(f"cat {MARKER}; ls -la {RECORD} 2>&1; ls -la --time-style=full-iso /var/lib/aide", say="3")
     r.note(f"listed: {len(paths)} paths, {len(ours(paths))} of them below {' and '.join(OURS)}")
-    box.push("\n".join(paths).encode(), "/tmp/vm-paths.txt")
+    box.push("\n".join(paths).encode(), "/run/vm-paths.txt")
     box.push(b"from pathlib import Path\nfrom boxmunge.aide_rebaseline import installer_writes\n"
              b"import collections, subprocess\n"
-             b"paths = Path('/tmp/vm-paths.txt').read_text().splitlines()\nkinds = collections.defaultdict(list)\n"
+             b"paths = Path('/run/vm-paths.txt').read_text().splitlines()\nkinds = collections.defaultdict(list)\n"
              b"owned = set()\n"
              b"for f in Path('/var/lib/dpkg/info').glob('*.list'): owned.update(f.read_text().splitlines())\n"
              b"for p in paths:\n"
@@ -159,8 +161,8 @@ def fresh_list(r):
              b"p.startswith('/opt/boxmunge') else 'boxmunge in its name' if 'boxmunge' in p else "
              b"'a package owns it' if p in owned else 'other'].append(p)\n"
              b"for kind, found in kinds.items(): print(f'## {kind}: {len(found)}', *found, sep='\\n')\nprint('end')\n",
-             "/tmp/vm-kinds.py")
-    kinds = box.root(f"{steps.PYTHON} -I /tmp/vm-kinds.py")
+             "/run/vm-kinds.py")
+    kinds = box.root(f"{steps.PYTHON} -I /run/vm-kinds.py")
     r.check(kinds.rstrip().endswith("end"), "every path was sorted")
     (box.EVIDENCE / "aide-check-fresh-install-paths.txt").write_text(kinds)
     r.note("the paths by origin: aide-check-fresh-install-paths.txt\n" + "\n".join(re.findall("^## .*", kinds, re.M)))
@@ -238,16 +240,80 @@ def upgraded_132(r):
     r.check(not ours(paths), "nothing below /etc/boxmunge or /var/lib/boxmunge is listed")
 
 
-@row("A.14", "0.14.0 to 0.14.1 when Debian's daily package jobs ran after the database was made: rebuilt", base="plain140",
-     source="seen in A.10: ten paths of apt's own were refused")
-def package_jobs_ran(r):
+# dpkg's records and scripts, depmod's output, the boot files, and a link whose target dpkg does not record.
+INSTALLED = re.compile(r"/var/lib/dpkg/info/linux-image-|/usr/lib/modules/[^/]+/modules\.|/boot/(initrd\.img-|grub/grub\.cfg$)"
+                       r"|/usr/share/doc/linux-image-")
+
+
+def _after_daily_jobs(r, *, install: bool) -> tuple[list[str], bool]:
+    """A database, then Debian's daily jobs as on the next day, then the upgrade. The report is made before
+    the upgrade and read by the new release's filter after it. Returns what that filter left and whether
+    packages were installed."""
+    name = f"{r.ident}-jobs"
     serve_offers()
+    r.root(f"systemctl stop apt-daily.timer apt-daily-upgrade.timer; {APT_ENDED}; "
+           "apt list --upgradable 2>/dev/null; echo listed", say="listed", timeout=2400)
+    if not install:
+        # Only the installing job gets this, through its environment: updates are downloaded and stay so.
+        r.root(f"echo 'Unattended-Upgrade::Package-Blacklist {{ \".*\"; }};' > {HOLD_BACK}; "
+               f"APT_CONFIG={HOLD_BACK} apt-config dump | grep Blacklist", say='".*"')
+    r.root("find /var/lib/apt/periodic -type f -exec touch -d '2 days ago' {} +; "
+           "ls -la --time-style=full-iso /var/lib/apt/periodic", say="total")
     r.root("aideinit -y -f; ls -la /var/lib/aide", say="aide.db", timeout=2400)
-    r.root("rm -f /var/lib/apt/periodic/*; systemctl start apt-daily.service apt-daily-upgrade.service; "
-           "ls -la /var/lib/apt/periodic /var/cache/apt/archives; tail -n 30 /var/log/unattended-upgrades/*.log",
-           timeout=3000, say="update-stamp")
+    r.root("dpkg-query -W | sort > /run/vm-packages; wc -l /run/vm-packages")
+    said = r.root(f"for u in {DAILY}; do systemctl cat $u >/dev/null 2>&1 || {{ echo \"unit $u missing\"; continue; }}; "
+                  f"[ $u != apt-daily-upgrade.service ] || [ ! -e {HOLD_BACK} ] || systemctl set-environment APT_CONFIG={HOLD_BACK}; "
+                  "b=$(date +%s.%N); systemctl start $u; code=$?; sleep 1; systemctl unset-environment APT_CONFIG; "
+                  "echo \"unit $u $b $(date +%s.%N) exit $code\"; done; "
+                  "dpkg-query -W | sort | diff /run/vm-packages - ; echo compared; ls -la /var/cache/apt/archives",
+                  timeout=3000, say=("unit apt-daily-upgrade.service", "compared"))
+    windows = re.findall(r"^unit (\S+) (\d+\.\d+) (\d+\.\d+) exit \d+$", said, re.M)
+    changed = bool(re.search(r"^[<>] ", said, re.M))
+    paths = listed(r, name)
+    box.push(json.dumps(paths).encode(), "/run/vm-paths.json")
+    box.push(b"import json, os\n"
+             b"for p in json.load(open('/run/vm-paths.json')):\n"
+             b"    try: s = os.lstat(p); print(s.st_mtime, s.st_ctime, p)\n"
+             b"    except FileNotFoundError: print('- -', p)\n", "/run/vm-times.py")
+    times = {p: (m, c) for m, c, p in (line.split(" ", 2) for line in box.root("python3 -I /run/vm-times.py").splitlines())}
+    for file, command in (("timers", "systemctl list-timers --all --no-pager"),
+                          ("journal", "journalctl -b --no-pager -o short-iso-precise " + " ".join(f"-u {u}" for u in DAILY.split())
+                           + "; tail -n 80 /var/log/unattended-upgrades/*.log")):
+        (box.EVIDENCE / f"aide-{name}-{file}.txt").write_text(box.root(command))
     r.root(inside.upgrade(inside.NEW), timeout=3000, say="Upgrade to 0.14.1 complete")
+    left = beyond(r, name)
+
+    def by(path: str) -> str:
+        modified, last = times[path]
+        if last == "-":
+            return "gone"
+        return next((unit for unit, start, end in windows if float(start) <= float(last) <= float(end)), "none of the jobs")
+    (box.EVIDENCE / f"aide-outside-{name}-by.txt").write_text(
+        "# path | the unit running at its last change (ctime) | mtime | ctime\n"
+        + "".join(f"{p} | {by(p)} | {times[p][0]} | {times[p][1]}\n" for p in left))
+    r.note(f"who wrote them: aide-outside-{name}-by.txt\n" + "\n".join(f"{n:5} {u}" for u, n in Counter(map(by, left)).items()))
+    return left, changed
+
+
+@row("A.14", "Debian's daily jobs after the database was made, no package installed: the upgrade rebuilds it", base="plain140",
+     source="seen in A.10: ten paths of apt's own were refused")
+def daily_jobs(r):
+    left, changed = _after_daily_jobs(r, install=False)
+    r.check(not changed, "no package changed")
     rebuilt(r)
+    r.check(not left, f"nothing the jobs wrote is left to refuse for, not {left[:20]}")
+
+
+@row("A.15", "the same with a kernel installed by unattended-upgrades: refused, for what the install itself made and nothing else",
+     base="plain140", source="asked for with A.14; ruled: the rebuild must not vouch for dpkg's scripts and the boot files")
+def daily_installs(r):
+    _, changed = _after_daily_jobs(r, install=True)
+    r.check(changed, "unattended-upgrades installed something")
+    r.root(f"{JOB_ENDED}; cat {MARKER} {RECORD}", timeout=2400, say='"status": "refused"')
+    listed(r, f"{r.ident}-end")
+    left = beyond(r, f"{r.ident}-end")
+    others = [p for p in left if not INSTALLED.match(p)]
+    r.check(left and not others, f"only what the install made is refused, not {others[:20]}")
 
 
 @row("A.3", "Debian's rule groups exist and the configuration passes its own check", base="after A.9",
@@ -271,6 +337,8 @@ def quiet(r):
     paths = listed(r, "after-revocation")
     r.check(steps.LEDGER not in paths and steps.REQUESTS not in paths, "neither .jsonl file is listed")
     r.check(steps.ACCESS in paths, "access.yml is listed")
+    # Their first appearance is not listed, so only a database that has the files shows a changed mode.
+    r.root(f"{ACCEPT}; ls -la /var/lib/aide", say="aide.db", timeout=2400)
     mode = box.root(f"stat -c %a {steps.REQUESTS}").strip()
     box.root(f"chmod 666 {steps.REQUESTS}; touch /var/lib/boxmunge/access/vm-unknown")
     try:
@@ -294,7 +362,8 @@ def again(r):
     steps.settled_lock(r)
     inside.wrap_tools()
     r.root(f"BOXMUNGE_VERSION_CHECK_URL={inside.VERSION_URL} {inside.SHIM} force-target {inside.BASE}", timeout=3000)
-    r.root(f"ls -la {MARKER} 2>&1; {inside.END_PROBATION}")
+    # 0.14.0's installer starts a rebuild of its own; an upgrade beside it would start no other.
+    r.root(f"{JOB_ENDED}; ls -la {MARKER}; cat {MARKER}; {inside.END_PROBATION}", timeout=2400)
     inside.wrap_tools()
     steps.settled_lock(r)
     seen = watched_upgrade(r, f"{inside.SHIM} clear-blocklist {inside.NEW}; {inside.upgrade(inside.NEW)}",

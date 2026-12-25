@@ -116,6 +116,8 @@ def _plain(name: str, version: str) -> None:
     ref = inside.put_bundle("alpha", 1)
     _logged(name, f"prod-deploy alpha --ref {ref}", user="deploy")
     inside.version_service_file()
+    # The box asks the public version service when a snapshot starts, and would install what it offers.
+    _logged(name, "systemctl disable --now boxmunge-auto-update.timer")
     _logged(name, "rm -rf /root/vm-install /root/boxmunge; aideinit -y -f; ls -la /var/lib/aide; cat /opt/boxmunge/upgrade-root/aide-rules-written || echo no marker")
 
 
