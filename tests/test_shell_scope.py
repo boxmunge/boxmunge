@@ -482,7 +482,8 @@ def test_status_shows_the_rehearsals_of_the_keys_projects_only(box, capsys):
     box.config_file.write_text(CONFIG + REMOTE)
     for project, outcome, reason in (("shop", PASSED, "fine"), ("blog", FAILED, "no orders table")):
         (box.project_dir(project)).mkdir(parents=True, exist_ok=True)
-        (box.project_manifest(project)).write_text(f"project: {project}\n")
+        (box.project_manifest(project)).write_text(
+            f"project: {project}\nbackup:\n  type: volume\n")
         name, at = snapshot_name(project, "2026-01-01T000000"), evidence.now()
         record_snapshot(box, project, name, now=at)
         record_synced(box, [project], at, now=at)

@@ -7,7 +7,9 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+import yaml
 
+from boxmunge.backup_evidence import record_synced
 from boxmunge.commands import rehearse_cmd
 from boxmunge.commands.smoke_result import SmokeResult
 from boxmunge.docker_run import DockerError
@@ -60,6 +62,55 @@ def test_nothing_runs_when_off_or_without_an_off_site_backup(world: World) -> No
     switch.set_box(world.paths, True)
     world.paths.config_file.write_text("hostname: box.example.com\n")
     assert scheduled(world) is None and world.events == []
+
+
+@pytest.mark.parametrize("backup", [{"type": "none"}, None])
+def test_a_project_without_a_backup_by_choice_has_no_turn(
+        world: World, cli, backup) -> None:  # noqa: F811
+    """A sync of all projects records itself for every deployed one."""
+    world.add("shop")
+    world.add("site")
+    _set_backup(world, "site", backup)
+    world.paths.project_backup_state("site").unlink()
+    world.remote.pop("site")
+    record_synced(world.paths, ["shop", "site"], evidence.now())
+    assert evidence.rotation(world.paths) == (["shop"], {})
+    switch.set_project(world.paths, "shop", False)
+    assert scheduled(world) is None
+    assert row(world).status == "ok" and world.alerts == []
+    assert "no backup of site has been copied off-site yet" in cli("site")[1]
+    assert world.last("site")["outcome"] == SKIPPED and world.alerts == []
+
+
+def test_a_project_synced_before_its_first_backup_waits_for_it(world: World) -> None:  # noqa: F811
+    world.add("shop")
+    world.paths.project_backup_state("shop").unlink()
+    record_synced(world.paths, ["shop"], evidence.now())
+    assert evidence.rotation(world.paths) == ([], {})
+    world.back_up("shop", evidence.now())
+    assert evidence.rotation(world.paths) == (["shop"], {})
+
+
+def test_a_project_that_stops_keeping_backups_has_no_turn_and_no_warning(
+        world: World) -> None:  # noqa: F811
+    world.add("shop")
+    world.remote.clear()
+    assert world.run()["last"]["outcome"] == MISSING and row(world).status == "warn"
+    _set_backup(world, "shop", {"type": "none"})
+    assert evidence.rotation(world.paths) == ([], {}) and row(world).status == "ok"
+
+
+def test_a_project_whose_manifest_cannot_be_read_keeps_its_turn(world: World) -> None:  # noqa: F811
+    world.add("shop")
+    world.paths.project_manifest("shop").write_text("{")
+    assert evidence.rotation(world.paths) == (["shop"], {})
+
+
+def _set_backup(world: World, project: str, backup: dict | None) -> None:  # noqa: F811
+    path = world.paths.project_manifest(project)
+    manifest = yaml.safe_load(path.read_text())
+    manifest.pop("backup")
+    path.write_text(yaml.safe_dump(manifest | ({"backup": backup} if backup else {})))
 
 
 def test_it_is_on_until_turned_off(world: World) -> None:  # noqa: F811
