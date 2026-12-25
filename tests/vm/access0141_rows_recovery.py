@@ -383,7 +383,7 @@ def address(r):
            say="denyusers deploy")
     r.root("sshd -T -C user=deploy,host=x,addr=203.0.113.5 | grep -ci denyusers; true", say="0")
     r.root("systemctl reload ssh", quiet=True)
-    r.deploy("version", expect=255, quiet=True)
+    r.deploy("version", expect=255, say="Permission denied")
     r.run("supervisor", "sudo -n id -u", say="0")
     box.root(f"rm {file}; systemctl reload ssh")
     r.deploy("version", say=inside.NEW)
@@ -457,7 +457,10 @@ def plugin_rehearsed(r):
     r.check(not [title for title in told if "ehears" in title], f"no alert about a rehearsal, among {told}")
 
 
-@row("V.20", "`restore` of a plugin's own backup, as an owner would run it (recorded, not judged)", base="s141",
+NO_RESTORE = "No backup configuration found in manifest"
+
+
+@row("V.20", "`restore` of a plugin's own backup is refused and changes nothing", base="s141",
      source="asked for after V.18")
 def plugin_restored(r):
     plugin, snapshot = inside.PLUGIN, _plugin_backup(r)
@@ -465,8 +468,7 @@ def plugin_restored(r):
             f"sha256sum $d/*; cat $d/note.txt; docker ps --format '{{{{.Names}}}} {{{{.Status}}}}' | grep {plugin}")
     # Changed after the backup, so a restore that did something would show.
     r.root(f"echo changed > $(docker volume inspect -f '{{{{.Mountpoint}}}}' {PLUGIN_DATA})/note.txt; {look}", say="changed")
-    r.deploy(f"restore {plugin} {snapshot}", expect=None, timeout=1800, quiet=True)
-    r.deploy(f"restore {plugin} {snapshot} --yes", expect=None, timeout=1800, quiet=True)
-    after = r.root(look, expect=None)
-    r.note("the data is " + ("untouched" if "\nchanged\n" in after else "not as it was before the restore"))
+    r.deploy(f"restore {plugin} {snapshot}", expect=1, timeout=1800, say=NO_RESTORE)
+    r.deploy(f"restore {plugin} {snapshot} --yes", expect=1, timeout=1800, say=NO_RESTORE)
+    r.check("\nchanged\n" in r.root(look), "the plugin's data is as it was before the restore")
     r.root(f"boxmunge-server health | grep -i {plugin}; tail -n 5 /opt/boxmunge/logs/boxmunge.log", expect=None)

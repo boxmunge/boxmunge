@@ -26,20 +26,39 @@ def still_listed(r):
         r.deploy(command, identity="lister", expect=(1, 2, 126), quiet=True, say="This key was revoked at",
                  not_say="project alpha")
     r.root("boxmunge-server access render", say="are written")
-    r.deploy("status", identity="lister", expect=255, quiet=True)
+    r.deploy("status", identity="lister", expect=255, say="Permission denied")
 
 
-@row("M.2", "a real project with the copy's name: the rehearsal does not touch it", base="s141", source="p6 row 7")
+COPY = "alpha-rehearsal"   # the name a rehearsal of alpha gives its copy
+REGISTRY = "/opt/boxmunge/state/projects.txt"
+
+
+@row("M.2", "a real project with the copy's name: the rehearsal does not run, and nothing of the project is touched",
+     base="s141", source="p6 row 7")
 def foreign_copy(r):
-    r.root("boxmunge-server project-add alpha-rehearsal", expect=None)
-    listed = "ls -laR /opt/boxmunge/projects/alpha-rehearsal 2>&1 | sha256sum"
-    before = r.root(listed)
+    r.root(f"boxmunge-server project-add {COPY}", expect=2, say="overlaps registered project 'alpha'")
     r.deploy("backup alpha")
     r.deploy("backup-sync", quiet=True)
-    r.deploy("rehearse alpha", expect=None, timeout=1800)
-    steps.tick(r)
-    r.root(listed, say=before.split()[0])
-    r.root("boxmunge-server project-delete alpha-rehearsal --yes", expect=None)
+    r.deploy("rehearse alpha", timeout=1800, say="PASSED")   # a health tick clears up only once there was a run
+    # So such a project is one registered before that rule. Its container and
+    # volume also wear a rehearsal's label, which any release may write.
+    labels = f"--label com.docker.compose.project={COPY} --label boxmunge.rehearsal=alpha/0123456789abcdef"
+    r.root(f"install -d -o deploy -g deploy /opt/boxmunge/projects/{COPY}; echo kept > /opt/boxmunge/projects/{COPY}/note; "
+           f"echo {COPY} >> {REGISTRY}; docker volume create {labels} {COPY}_data; "
+           f"docker run -d --name {COPY}-web-1 {labels} -v {COPY}_data:/kept --entrypoint sh postgres:16-alpine "
+           "-c 'echo kept > /kept/note; exec sleep 86400'; sleep 2", say=f"{COPY}_data")
+    look = (f"cat /opt/boxmunge/projects/{COPY}/note; docker exec {COPY}-web-1 cat /kept/note; "
+            f"docker inspect -f '{{{{.Id}}}} {{{{.State.StartedAt}}}} {{{{.State.Running}}}}' {COPY}-web-1")
+    before = r.root(look, say=("kept kept", "true"))
+    r.deploy("rehearse alpha", expect=75, timeout=1800, say=f"a project called {COPY} exists")
+    steps.tick(r, expect=None)
+    r.check(r.root(look) == before, "its files, volume and running container are as they were")
+    # The same things without the project are a rehearsal's leftovers: the tick clears them.
+    r.root(f"sed -i '/^{COPY}$/d' {REGISTRY}; rm -r /opt/boxmunge/projects/{COPY}", quiet=True)
+    steps.tick(r, expect=None)
+    r.root(f"docker ps -aq --filter name={COPY}; docker volume ls -q --filter name={COPY}; echo listed", say="listed",
+           not_say=f"{COPY}_data")
+    r.root(f"docker inspect {COPY}-web-1", expect=1, say="no such object")
 
 
 def attempt() -> None:

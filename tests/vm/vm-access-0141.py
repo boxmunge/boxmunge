@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """VM rehearsal of project keys, access requests, the self-test and restore
-rehearsals (0.14.1). See README.md, "Project keys, 0.14.1".
+rehearsals (0.14.1). See tests/vm/README.md, "Project keys, 0.14.1".
 
     vm-access-0141.py boot                 a raw Debian VM, snapshot "raw"
     vm-access-0141.py prepare BASE         build a base from its parent, snapshot it

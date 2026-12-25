@@ -59,7 +59,7 @@ def new_key(r):
                                            "public_key": box.public("second")}, say="rq_")
     session.close()
     ident = steps.found(r"rq_[0-9a-z]{26}", said, r)
-    r.deploy("access whoami", identity="second", expect=255, quiet=True)
+    r.deploy("access whoami", identity="second", expect=255, say="Permission denied")
     steps.browse(r, "main", steps.APPROVALS, f"approve={ident}", say="Approved. The change is made.")
     r.root(f"cat {steps.PROJECT_KEYS}", say=box.public("second").split()[1])
     r.deploy("access whoami", identity="second", say="project alpha: maintain")
@@ -73,7 +73,7 @@ def deny(r):
     steps.browse(r, "main", steps.APPROVALS, f"deny={ident}", say="Denied. Nothing changed.")
     r.root(f"sha256sum {steps.ACCESS}", say=before.split()[0])
     r.deploy("access requests", identity="asker", say=(ident, "denied"))
-    r.deploy("access whoami", identity="denied", expect=255, quiet=True)
+    r.deploy("access whoami", identity="denied", expect=255, say="Permission denied")
 
 
 @row("Q.5", "an approval of a page that is out of date is refused, and nothing changes", base="s141 after R",
@@ -96,7 +96,7 @@ def stale(r):
     r.step("workstation", f"approvals page open, access changed, approve {ident}", page.returncode, said, 0)
     r.judge(said, 0, None, "changed since", "Approved. The change is made.", False)
     r.root(f"sha256sum {steps.ACCESS}", say=before)
-    r.deploy("access whoami", identity="stale", expect=255, quiet=True)
+    r.deploy("access whoami", identity="stale", expect=255, say="Permission denied")
     r.root(f"boxmunge-server access requests | grep {ident}", not_say="approved")
 
 
@@ -146,7 +146,7 @@ def killed_before(r):
         crash_gate(None)
     steps.browse(r, "main", steps.APPROVALS, not_say=f"Request {ident}")
     r.root(f"boxmunge-server access requests | grep -A3 {ident}", say="void")
-    r.deploy("access whoami", identity="marked", expect=255, quiet=True)
+    r.deploy("access whoami", identity="marked", expect=255, say="Permission denied")
     time.sleep(3)
     r.check(len(steps.alerts_since(r, before)) == 1, "one notice")
 
@@ -256,5 +256,5 @@ def aide(r):
     second = next((line for line in who.splitlines() if box.fingerprint("owner2") in line), "")
     ident = steps.found(r"cr_[0-9a-z]{26}", second, r)
     r.deploy(f"access revoke {ident} --reason second-owner-key", say="are refused from now on")
-    r.deploy("version", identity="owner2", expect=255, quiet=True)
+    r.deploy("version", identity="owner2", expect=255, say="Permission denied")
     r.root(check, say="deploy.keys", timeout=1800)
