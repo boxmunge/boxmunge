@@ -27,6 +27,7 @@ RECORD = "/opt/boxmunge/upgrade-root/aide-rebaseline.json"
 JOB = "boxmunge-aide-rebaseline.service"
 ACCEPT, OWN = "sudo aideinit -y -f", "/etc/vm-owner-file"
 OURS = ("/etc/boxmunge", "/var/lib/boxmunge")
+APT_ENDED = "while systemctl is-active -q apt-daily apt-daily-upgrade; do sleep 3; done"
 JOB_ENDED = f"while [ \"$(systemctl show -P LoadState {JOB})\" = loaded ]; do sleep 3; done"
 # One line whenever something changes: the job, aide itself, the marker, and who holds the upgrade
 # lock (the kernel's own line). Ends a little after the job has run. It writes nothing on the box.
@@ -116,7 +117,7 @@ def rebuilt(r) -> None:
 def accepted(r, wanted: list[str]) -> list[str]:
     """The rebuild refused for exactly `wanted`; the command health gives accepts them and health goes
     quiet. Returns what the next check lists."""
-    r.root(f"{JOB_ENDED}; cat {MARKER} {RECORD}", timeout=2400, say=('"status": "refused"', *wanted))
+    r.root(f"{JOB_ENDED}; cat {MARKER} {RECORD}", timeout=2400, say='"status": "refused"')
     listed(r, f"{r.ident}-refused")
     left = beyond(r, f"{r.ident}-refused")
     r.check(sorted(left) == sorted(wanted), f"the filter does not vouch for {wanted} and nothing else, not {left[:20]}")
@@ -230,10 +231,23 @@ def cache_touched(r):
      base="plain132", source="after fresh-aide")
 def upgraded_132(r):
     serve_offers()
+    box.root(f"systemctl stop apt-daily.timer apt-daily-upgrade.timer; {APT_ENDED}")  # A.14 is about them
     r.root("aideinit -y -f; ls -la /var/lib/aide", say="aide.db", timeout=2400)
     rebuilt_after_release(r, watched_upgrade(r, inside.upgrade(inside.NEW), say="Upgrade to 0.14.1 complete"))
     paths = accepted(r, ["/etc/ufw/user.rules", "/etc/ufw/user6.rules"])
     r.check(not ours(paths), "nothing below /etc/boxmunge or /var/lib/boxmunge is listed")
+
+
+@row("A.14", "0.14.0 to 0.14.1 when Debian's daily package jobs ran after the database was made: rebuilt", base="plain140",
+     source="seen in A.10: ten paths of apt's own were refused")
+def package_jobs_ran(r):
+    serve_offers()
+    r.root("aideinit -y -f; ls -la /var/lib/aide", say="aide.db", timeout=2400)
+    r.root("rm -f /var/lib/apt/periodic/*; systemctl start apt-daily.service apt-daily-upgrade.service; "
+           "ls -la /var/lib/apt/periodic /var/cache/apt/archives; tail -n 30 /var/log/unattended-upgrades/*.log",
+           timeout=3000, say="update-stamp")
+    r.root(inside.upgrade(inside.NEW), timeout=3000, say="Upgrade to 0.14.1 complete")
+    rebuilt(r)
 
 
 @row("A.3", "Debian's rule groups exist and the configuration passes its own check", base="after A.9",
