@@ -2269,7 +2269,7 @@ hour later) `boxmunge-rehearsal.timer` takes one project, the one that has waite
 `rehearse schedule off` stops the weekly run, `rehearse schedule on` starts it again, and
 `rehearse schedule` shows which project is next.
 A project that keeps no backups (`type: none`) has no turn, and a new one waits for its first backup.
-A plugin has no turn either, and `rehearse <plugin>` is skipped: its data is backed up, but a rehearsal
+A plugin with data has no turn either, and `rehearse <plugin>` is skipped: its data is backed up, but a rehearsal
 needs the `restore_command` an app's manifest has.
 
 `rehearse schedule off <project>` leaves one project out of the weekly run, and `on <project>`
@@ -6044,7 +6044,8 @@ finished, and a daily check that comes due meanwhile waits for it.
 
 An upgrade that changes the rules or adds files rebuilds the database once, unless something
 other than boxmunge's own files, unmodified package files, logs, apt's lists and downloads and what a restart clears has
-changed since it was made. That is usual on a box that has been running for a while. The `aide`
+changed since it was made. (apt trusts its lists from one update to the next, so the daily report still
+names every change to them.) A refusal is usual on a box that has been running for a while. The `aide`
 row in `health` then says so. Look through the report (`/var/log/aide/aide.log`), and if all
 of it is expected, take the box as it is now as the new starting point:
 
