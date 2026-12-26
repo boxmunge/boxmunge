@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.timeout_command import provide_timeout
+from tests.caddy_step_helpers import interrupt, provide_timeout
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "bootstrap" / "caddy-issuer.sh"
@@ -222,27 +222,9 @@ def test_a_lock_the_caller_holds_is_free_once_the_script_ends(tmp_path) -> None:
         fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def test_ctrl_c_ends_the_docker_call_and_frees_the_caddy_lock(tmp_path) -> None:
-    import fcntl
-    import signal
-    import time
-    caddyfile, env = _box(tmp_path, INSTALLED, 'touch "$0.up"; exec sleep 30\n')
-    proc = subprocess.Popen(["bash", str(SCRIPT)], env=env, start_new_session=True,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    up = tmp_path / "bin" / "docker.up"
-    deadline = time.monotonic() + 20
-    while not up.exists():
-        assert proc.poll() is None and time.monotonic() < deadline, "docker was never called"
-        time.sleep(0.02)
-    os.killpg(proc.pid, signal.SIGINT)      # what a terminal sends
-    assert proc.wait(timeout=20) != 0
-    with open(tmp_path / "state" / ".caddy.lock") as lock:
-        deadline = time.monotonic() + 10    # the call may end just after the script
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                assert time.monotonic() < deadline, "the docker call still holds the lock"
-                time.sleep(0.02)
+@pytest.mark.parametrize("call", ["inspect", "exec"])
+def test_ctrl_c_ends_the_docker_call_and_leaves_no_unchecked_caddyfile(tmp_path, call) -> None:
+    caddyfile, env = _box(tmp_path, INSTALLED, f'case "$1" in {call}) touch "$0.up"; exec sleep 30;; '
+                                               'inspect) echo true;; esac\nexit 0\n')
+    assert interrupt(SCRIPT, env, tmp_path / "bin" / "docker.up") != 0
     assert caddyfile.read_text() == INSTALLED

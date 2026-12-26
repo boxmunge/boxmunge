@@ -151,6 +151,16 @@ if caddy_running; then
     running=true
     sites_check
 fi
+# Stopped before Caddy has checked the new file (Ctrl-C), the old one goes back:
+# the next run would find the issuer set and check nothing.
+unchecked=false
+put_back() {
+    [[ "${unchecked}" == true ]] || return 0
+    printf '%s\n' "${current}" > "${CADDYFILE}"
+    unchecked=false
+}
+trap put_back EXIT
+[[ "${running}" != true ]] || unchecked=true
 printf '%s\n' "${updated}" > "${CADDYFILE}"
 echo "  Caddyfile: Let's Encrypt is now the only certificate issuer (cert_issuer acme)"
 
@@ -162,13 +172,14 @@ rc=0
 capped docker exec "${CADDY_CONTAINER}" caddy validate --config /etc/caddy/Caddyfile \
     >/dev/null || rc=$?
 if [[ "${rc}" -ne 0 ]]; then
-    printf '%s\n' "${current}" > "${CADDYFILE}"
+    put_back
     [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" caddy validate
     echo "ERROR: Caddy refused the configuration (see above: the cause may be a site file" \
          "in caddy/sites/ or caddy/ui-sites/ rather than cert_issuer); the previous Caddyfile was put back." \
          "Fix what Caddy names and run install.sh again" >&2
     exit 1
 fi
+unchecked=false
 rc=0
 capped docker exec "${CADDY_CONTAINER}" caddy reload --config /etc/caddy/Caddyfile || rc=$?
 [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" caddy reload

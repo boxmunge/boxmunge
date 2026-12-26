@@ -225,7 +225,17 @@ if ! grep -Eq '^[[:space:]]*(cert_issuer|acme_ca|local_certs)([[:space:]]|$)' "$
 fi
 previous="$(mktemp)"
 updated="$(mktemp)"
-trap 'rm -f "${previous}" "${updated}"' EXIT
+# Stopped before Caddy has checked the new file (Ctrl-C), the old one goes back:
+# the next run would restart Caddy on it unchecked.
+pending=false
+unchecked=false
+put_back() {
+    [[ "${unchecked}" == true ]] || return 0
+    cat "${previous}" > "${CADDYFILE}"
+    [[ "${pending}" == true ]] || rm -f "${PENDING}"
+    unchecked=false
+}
+trap 'put_back; rm -f "${previous}" "${updated}"' EXIT
 cat "${CADDYFILE}" > "${previous}"
 changed=false
 rc=0
@@ -241,7 +251,6 @@ if caddy_running; then
     running=true
     sites_check   # before the Caddyfile changes, a reload or a restart
 fi
-pending=false
 if [[ -e "${PENDING}" || -L "${PENDING}" ]]; then
     pending=true
 fi
@@ -261,20 +270,21 @@ if [[ "${running}" == false ]]; then
     exit 0
 fi
 if [[ "${changed}" == true ]]; then
+    unchecked=true
     [[ "${zerossl}" == true ]] || mark_pending
     cat "${updated}" > "${CADDYFILE}"
     rc=0
     capped docker exec "${CADDY_CONTAINER}" caddy validate --config /etc/caddy/Caddyfile \
         >/dev/null || rc=$?
     if [[ "${rc}" -ne 0 ]]; then
-        cat "${previous}" > "${CADDYFILE}"
-        [[ "${pending}" == true ]] || rm -f "${PENDING}"
+        put_back
         [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" caddy validate
         echo "ERROR: Caddy refused the configuration (see above: the cause may be a site file" \
              "in caddy/sites/ or caddy/ui-sites/); the previous Caddyfile was put back." \
              "Fix what Caddy names and run install.sh again" >&2
         exit 1
     fi
+    unchecked=false
     echo "  Caddyfile: the email address was removed from its global options"
 fi
 
