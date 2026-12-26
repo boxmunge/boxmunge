@@ -207,7 +207,7 @@ def test_a_rerun_restore_finishes_with_the_service_down_and_lets_the_heal_work_a
     marker = maintenance.left_stopped(ibox.paths)
     assert marker["realm"] == "shop" and isinstance(marker["store_schema"], int)
     assert marker["fix"].endswith(f"sudo boxmunge-server identity restore shop {snap}")
-    assert marker["fix"] in str(failed.value)
+    assert marker["fix"] in str(failed.value) and "failed once replacing its store had begun" in marker["why"]
     runtime = DownUntilStarted(ibox.fake)
     run = Run(ibox, runtime=runtime)
     assert run("shop", snap, "--yes") == 0

@@ -382,7 +382,7 @@ class Restore:
                 maintenance.clear_left_stopped(self.paths, "restore")   # the old store is whole
                 self.runtime.start()
                 raise
-            why = (f"Placing the snapshot of realm {args.realm} failed after its store was replaced ({exc}). "
+            why = (f"Placing the snapshot of realm {args.realm} failed once replacing its store had begun ({exc}). "
                    f"{STAYS_DOWN}" if not intact else
                    f"Placing the snapshot of realm {args.realm} failed ({exc}), and an earlier restore of it had "
                    f"stopped half-way. {STAYS_DOWN}")
