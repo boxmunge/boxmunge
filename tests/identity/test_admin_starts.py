@@ -26,9 +26,10 @@ class Mortal(service.Docker):
     def __init__(self, fake, ends=0, late=False, code=ABORTED):
         self.fake, self.ends, self.late, self.code = fake, ends, late, code
         self.running, self.exited, self.starts, self.calls = set(), {}, 0, []
+        self.ended = 0          # admin's ends so far: when the last one was
 
-    def exit_code(self, name):
-        return self.exited.get(name)
+    def last_end(self, name):
+        return (self.exited[name], f"t{self.ended}") if name in self.exited else None
 
     def start(self, name):
         self.calls.append(("start", name))
@@ -44,6 +45,7 @@ class Mortal(service.Docker):
 
     def end(self):
         self.ends -= 1
+        self.ended += 1
         self.running.discard(ADMIN)
         self.exited[ADMIN] = self.code
 
@@ -137,6 +139,87 @@ def test_a_failure_that_is_not_admins_end_is_raised_as_it_is(box):
         raise service.ServiceError("compose failed")
     with pytest.raises(service.ServiceError, match="compose failed"):
         AdminStarts(Mortal(box.fake), box.paths).through(step)
+
+
+def _fails(docker, monkeypatch, name, text):
+    """Container `name` doesn't get healthy; the tries are returned."""
+    tries, healthy = [], docker.wait_healthy
+
+    def wait_healthy(which, *args):
+        if which == name:
+            tries.append(which)
+            raise service.ServiceError(text)
+        return healthy(which, *args)
+    monkeypatch.setattr(docker, "wait_healthy", wait_healthy)
+    return tries
+
+
+@pytest.mark.parametrize("code", [1, ABORTED, 137])
+@pytest.mark.parametrize("name", [host_paths.CONTAINERS[0], host_paths.CONTAINERS[2]])
+def test_another_containers_failure_is_not_put_down_to_an_earlier_end_of_admin(box, monkeypatch, code, name):
+    docker = Mortal(box.fake)
+    docker.exited = {ADMIN: code}
+    tries, starts = _fails(docker, monkeypatch, name, "not healthy within 90 s"), AdminStarts(docker, box.paths)
+    with pytest.raises(service.ServiceError, match="^not healthy within 90 s$"):
+        service.start_idp_in_order(starts)
+    assert len(tries) == 1 and starts.count == 1
+
+
+def test_a_failure_of_front_while_admin_ended_is_fronts(box, monkeypatch):
+    """Starting front again wouldn't start admin."""
+    docker = Mortal(box.fake, late=True, ends=1)
+    healthy = docker.wait_healthy
+
+    def wait_healthy(name, *args):
+        if name == host_paths.CONTAINERS[2]:
+            docker.end()
+            raise service.ServiceError("front failed")
+        healthy(name, *args)
+    monkeypatch.setattr(docker, "wait_healthy", wait_healthy)
+    starts = AdminStarts(docker, box.paths)
+    with pytest.raises(service.ServiceError, match="^front failed$"):
+        service.start_idp_in_order(starts)
+    assert starts.count == 1 and docker.calls.count(("start", host_paths.CONTAINERS[2])) == 1
+
+
+@pytest.mark.parametrize("code_after", [1, ABORTED, 137])
+def test_a_compose_failure_is_not_put_down_to_an_earlier_end_of_admin(box, monkeypatch, code_after):
+    """Docker can set another exit code when it can't start the container; the end is still the old one."""
+    docker, tries = Mortal(box.fake), []
+    docker.exited = {ADMIN: 137}
+
+    def bring_up(compose_file):
+        tries.append(1)
+        docker.exited = {ADMIN: code_after}
+        raise service.ServiceError("port is already allocated")
+    monkeypatch.setattr(docker, "bring_up", bring_up)
+    counts = []
+    monkeypatch.setattr(service, "AdminStarts", lambda *a: counts.append(AdminStarts(*a)) or counts[-1])
+    with pytest.raises(service.ServiceError, match="^port is already allocated$"):
+        service._up(box.paths, f"ghcr.io/boxmunge/niobiumm@{A}", docker, exists=False)
+    assert len(tries) == 1 and [s.count for s in counts] == [1]
+
+
+@pytest.mark.parametrize("composed", [False, True])
+def test_a_new_end_of_admin_is_started_again_after_an_earlier_one(box, composed):
+    docker = Mortal(box.fake, ends=2)
+    docker.exited = {ADMIN: 137}
+    if composed:
+        starts = service._up(box.paths, f"ghcr.io/boxmunge/niobiumm@{A}", docker, exists=False)
+    else:
+        starts = AdminStarts(docker, box.paths)
+        service.start_idp_in_order(starts)
+    assert starts.count == docker.starts == 3 and docker.running == set(host_paths.CONTAINERS)
+
+
+@pytest.mark.parametrize("said, end", [
+    ("exited 137 2026-12-26T01:02:03.4Z\n", (137, "2026-12-26T01:02:03.4Z")),
+    ("running 0 0001-01-01T00:00:00Z\n", None), ("", None)])
+def test_the_last_end_is_read_from_docker(monkeypatch, said, end):
+    import subprocess
+    docker = service.Docker()
+    monkeypatch.setattr(docker, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0 if said else 1, said, ""))
+    assert docker.last_end(ADMIN) == end and docker.exit_code(ADMIN) == (end and end[0])
 
 
 # ---- the unit's start ----------------------------------------------------------------------------
@@ -234,7 +317,8 @@ def test_a_switch_counts_the_new_images_ends_from_one(tmp_path, monkeypatch, con
             if len(tried) <= ends:
                 raise service.ServiceError("admin ended")
     monkeypatch.setattr(docker, "bring_up", bring_up)
-    monkeypatch.setattr(docker, "exit_code", lambda name: ABORTED if 0 < len(tried) <= ends else None)
+    monkeypatch.setattr(docker, "last_end", lambda name: (ABORTED, f"t{len(tried)}")
+                        if name == ADMIN and 0 < len(tried) <= ends else None)
     if runs_new:
         box.to(target)
         assert box.runs == target

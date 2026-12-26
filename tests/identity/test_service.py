@@ -43,7 +43,7 @@ class FakeDocker(service.Docker):
     def status(self, name):
         return "running" if self.image else None
 
-    def exit_code(self, name):
+    def last_end(self, name):
         return None
 
     def health(self, name):

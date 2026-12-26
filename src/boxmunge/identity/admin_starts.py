@@ -55,12 +55,16 @@ class AdminStarts:
         return True
 
     def through(self, step: Callable[[], None]) -> None:
-        """Run `step`, which starts admin and waits until it is healthy, again after each end of admin."""
+        """Run `step`, which starts admin and waits until it is healthy, again after each end of
+        admin during it. An end from before the step (the box's last stop, say) isn't why it
+        failed, and its own failure is raised."""
         while True:
+            before = self.docker.last_end(ADMIN)
             try:
                 return step()
-            except Exception:  # noqa: BLE001 -- raised again unless admin ended and may start again
-                if not self._may_start_again():
+            except Exception:  # noqa: BLE001 -- raised again unless admin ended in it and may start again
+                end = self.docker.last_end(ADMIN)
+                if end is None or before is not None and end[1] == before[1] or not self._may_start_again():
                     raise
 
     @staticmethod

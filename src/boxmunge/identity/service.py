@@ -106,11 +106,19 @@ class Docker:
         result = self.run("container", "inspect", "--format", "{{.State.Status}}", name)
         return result.stdout.strip() if result.returncode == 0 else None
 
+    def last_end(self, name: str) -> tuple[int, str] | None:
+        """How (exit code) and when the container ended, or None while it hasn't (or there is none).
+        The time names the end: a start that fails can change the code, but not the time."""
+        result = self.run("container", "inspect", "--format",
+                          "{{.State.Status}} {{.State.ExitCode}} {{.State.FinishedAt}}", name)
+        if result.returncode != 0 or not result.stdout.startswith("exited "):
+            return None
+        _, code, finished = result.stdout.split()
+        return int(code), finished
+
     def exit_code(self, name: str) -> int | None:
-        """How the container ended, or None while it hasn't (or there is none)."""
-        result = self.run("container", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", name)
-        state, _, code = result.stdout.strip().partition(" ")
-        return int(code) if result.returncode == 0 and state == "exited" else None
+        end = self.last_end(name)
+        return None if end is None else end[0]
 
     def health(self, name: str) -> str:
         return self.check("container", "inspect", "--format", "{{.State.Health.Status}}", name).strip()
@@ -165,8 +173,10 @@ def start_idp_in_order(starts: AdminStarts, *, wait: float = HEALTHY_WAIT,
     def up(name: str) -> None:
         starts.docker.start(name)
         starts.docker.wait_healthy(name, wait, sleep, clock)
-    for name in host_paths.CONTAINERS:
-        starts.through(lambda name=name: up(name))
+    signer, admin, front = host_paths.CONTAINERS
+    up(signer)
+    starts.through(lambda: up(admin))
+    up(front)
 
 
 def start_admin(docker: Docker) -> None:
