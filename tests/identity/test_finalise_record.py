@@ -245,6 +245,7 @@ def test_going_on_without_the_instance_head_is_asked_in_each_run(box):
     "{", "[]", '{"sent": 1}', '{"sent": [{"snapshot": "../x", "args": {"realm": "shop"}}]}',
     json.dumps({"sent": [{"snapshot": FIRST, "args": {"realm": "blog"}}]}),
     json.dumps({"sent": [{"snapshot": FIRST, "args": {"realm": "shop", "accept_journal_gap": 1}}]}),
+    json.dumps({"sent": [{"snapshot": FIRST, "args": {"realm": "shop", "a_later_argument": 1}}]}),
     json.dumps({"sent": [{"snapshot": FIRST, "args": {"realm": "shop", "expected_journal_head": {"seq": 1}}}]})])
 @POINTS
 def test_a_damaged_file_is_said_and_stops_only_what_needs_it(box, at, damage):
