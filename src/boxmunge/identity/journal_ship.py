@@ -3,7 +3,9 @@
 
 Each tick reads `health` and:
 - takes a daily snapshot of each realm whose last one is 24 h old (always
-  followed by `journal.export`, A1);
+  followed by `journal.export`, A1). It starts no further one after SNAPSHOT_BUDGET, and the
+  next runs take the rest, oldest first: one may take over two minutes on a slow disk, and the
+  export that follows them must keep its bound;
 - runs `journal.export` when any realm's `journal_last_seq` has moved past
   the last exported value, a realm was retired since (its tombstone is in the
   instance journal, whose head the retire kept), or 24 h have passed since the last export, so a
@@ -38,6 +40,7 @@ from boxmunge.system_container import SystemContainerError
 SKIPPED = "tick-skipped.json"
 SNAPSHOT_EVERY = timedelta(hours=24)
 EXPORT_EVERY = timedelta(hours=24)
+SNAPSHOT_BUDGET = timedelta(minutes=5)
 # age runs in the system container (SystemContainerError, BackupError for a missing key).
 TICK_ERRORS = (IdentityRefusal, CollectError, JournalCopyError, RootDirError, OSError, SystemContainerError,
                BackupError)
@@ -103,6 +106,32 @@ def _instance_behind(backups: Backups, state: dict) -> bool:
         and not any(e["realm"] == INSTANCE for e in state["errors"])
 
 
+def _snapshots(backups: Backups, state: dict, rows: list[dict], now: datetime, lines: list[str],
+               failures: list[dict]) -> bool:
+    """The daily snapshots that are due, within SNAPSHOT_BUDGET; whether any was taken. A realm
+    whose snapshot failed in the last run comes after the others, so slow failures never keep
+    the rest waiting."""
+    known, failed = state["realms"], {f["realm"] for f in state["failures"]}
+    # A realm `starting` by itself (idp_starting) is snapshotted by the next run that finds it ready.
+    due = [r["realm"] for r in rows if r["state"] not in (*NOT_READY, STARTING)
+           and _due(known[r["realm"]]["snapshot_at"], now, SNAPSHOT_EVERY)]
+    due.sort(key=lambda realm: (realm in failed, known[realm]["snapshot_at"] or ""))
+    snapped = False
+    for i, realm in enumerate(due):
+        if backups.now() - now >= SNAPSHOT_BUDGET:
+            lines.append(f"Snapshots took over {SNAPSHOT_BUDGET.seconds // 60} minutes, so the next runs take the "
+                         f"rest: {', '.join(due[i:])}.")
+            break
+        try:
+            record = backups.snapshot(realm, "daily")
+        except TICK_ERRORS as exc:
+            failures.append({"realm": realm, "message": f"The daily snapshot failed: {exc}"})
+            continue
+        known[realm]["snapshot_at"], snapped = rfc3339(now), True
+        lines.append(f"Snapshot of realm {realm}: {record['file']}.")
+    return snapped
+
+
 def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], failures: list[dict]) -> None:
     health = backups.idp.call("health", {})
     if service_starting(health):
@@ -110,20 +139,10 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
         return
     by_id = {r["realm_id"]: r["realm"] for r in health["realms"]}
     known = state["realms"]
-    snapped = False
     for row in health["realms"]:
-        entry = known.setdefault(row["realm"], {"realm_id": row["realm_id"], "exported_seq": None,
-                                                "exported_hash": None, "exported_at": None, "snapshot_at": None})
-        # A realm `starting` by itself (idp_starting) is snapshotted by the next run that finds it ready.
-        if row["state"] in (*NOT_READY, STARTING) or not _due(entry["snapshot_at"], now, SNAPSHOT_EVERY):
-            continue
-        try:
-            record = backups.snapshot(row["realm"], "daily")
-        except TICK_ERRORS as exc:
-            failures.append({"realm": row["realm"], "message": f"The daily snapshot failed: {exc}"})
-            continue
-        entry["snapshot_at"], snapped = rfc3339(now), True
-        lines.append(f"Snapshot of realm {row['realm']}: {record['file']}.")
+        known.setdefault(row["realm"], {"realm_id": row["realm_id"], "exported_seq": None,
+                                        "exported_hash": None, "exported_at": None, "snapshot_at": None})
+    snapped = _snapshots(backups, state, health["realms"], now, lines, failures)
     advanced = [r["realm"] for r in health["realms"]
                 if known[r["realm"]]["exported_seq"] is None or r["journal_last_seq"] > known[r["realm"]]["exported_seq"]]
     # A realm health no longer lists was retired: its tombstone is a new line in the

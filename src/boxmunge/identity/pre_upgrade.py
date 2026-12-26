@@ -8,13 +8,14 @@ from collections.abc import Callable
 from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup import Backups
 from boxmunge.identity.backup_state import BROKEN_COPY, LOCK_WAIT, STATE, CollectError, empty_state, read_all
+from boxmunge.identity.export_snapshot import ExportRefused
 from boxmunge.identity.idp_starting import ADMIN_STARTING
 from boxmunge.identity.journal_copies import parse
 from boxmunge.identity.offbox import OffboxError
 from boxmunge.identity.switch_records import stand_in
 
 # Not-ready states that stop an image switch (store_not_migrated reuses its last snapshot).
-BLOCKERS = ("store_too_new", "journal_too_new")
+BLOCKERS = ("store_too_new", "journal_too_new", "start_up_failed")
 STOPS = "The identity image switch stops here; nothing was switched."
 
 
@@ -102,7 +103,8 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
     """Before an identity image switch (contract §9.4): `export.snapshot` of every
     realm, then `journal.export` at once, then the heads off-box. A
     `store_not_migrated` realm reuses its snapshot from the last switch
-    (_reusable); `store_too_new` and `journal_too_new` stop it in either direction, and so
+    (_reusable); `store_too_new`, `journal_too_new` and `start_up_failed` (every op on it is
+    refused, and it may have served since its last snapshot) stop it, and so
     does a realm awaiting finalise, whose copy has no place in its journal. Any
     failure raises: the switch must not go ahead without every realm covered (the one
     exception is switch_back). Snapshots without the journal copy that follows them are
@@ -162,6 +164,9 @@ def _snapshot_all(backups: Backups, listed: list[dict], heads: dict[str, bool | 
             progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
             try:
                 record = backups.snapshot(row["realm"], "pre-upgrade", for_pin)
+            except ExportRefused as exc:
+                raise CollectError(f"{exc} {STOPS} The identity service goes on running on its present image. Once "
+                                   f"the realm can be snapshotted, run: sudo boxmunge-server upgrade --apply") from exc
             except IdentityRefusal as exc:
                 if exc.code != ADMIN_STARTING:
                     raise

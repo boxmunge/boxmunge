@@ -154,8 +154,10 @@ class FailingPlace(FakeRuntime):
         super().__init__(fake)
         self.intact = intact
 
-    def place_snapshot(self, realm_id, plain_fd):
+    def place_snapshot(self, realm_id, plain_fd, before_replace):
         self.calls.append("place_snapshot")
+        if not self.intact:
+            before_replace()
         raise PlaceError("disk full", intact=self.intact)
 
 
@@ -205,7 +207,7 @@ def test_a_rerun_restore_finishes_with_the_service_down_and_lets_the_heal_work_a
     marker = maintenance.left_stopped(ibox.paths)
     assert marker["realm"] == "shop" and isinstance(marker["store_schema"], int)
     assert marker["fix"].endswith(f"sudo boxmunge-server identity restore shop {snap}")
-    assert marker["fix"] in str(failed.value)
+    assert marker["fix"] in str(failed.value) and "failed once replacing its store had begun" in marker["why"]
     runtime = DownUntilStarted(ibox.fake)
     run = Run(ibox, runtime=runtime)
     assert run("shop", snap, "--yes") == 0
@@ -249,7 +251,7 @@ def test_a_failed_place_keeps_the_heal_off_until_a_restore_succeeds(ibox, monkey
     assert ("restart", "--no-block", host_paths.UNIT) in calls
 
 
-def test_host_runtime_renames_the_snapshot_in_before_removing_wal_and_shm(ibox):
+def test_host_runtime_places_the_snapshot_without_the_old_side_files(ibox):
     stores = host_paths.realm_stores_dir(ibox.paths)
     for name, body in (("rlm_x.sqlite", b"old"), ("rlm_x.sqlite-wal", b"w"), ("rlm_x.sqlite-shm", b"s"),
                        ("rlm_x.sqlite-journal", b"j")):
@@ -257,14 +259,14 @@ def test_host_runtime_renames_the_snapshot_in_before_removing_wal_and_shm(ibox):
     runtime = HostRuntime(ibox.paths)
     unreadable = os.open(stores / "rlm_x.sqlite-shm", os.O_WRONLY)
     with pytest.raises(PlaceError) as raised:                           # the copy fails: nothing touched
-        runtime.place_snapshot("rlm_x", unreadable)
+        runtime.place_snapshot("rlm_x", unreadable, lambda: None)
     os.close(unreadable)
     assert raised.value.intact and sorted(p.name for p in stores.iterdir()) == [
         "rlm_x.sqlite", "rlm_x.sqlite-journal", "rlm_x.sqlite-shm", "rlm_x.sqlite-wal"]
     (stores / "new").write_bytes(b"snapshot")
     src = os.open(stores / "new", os.O_RDONLY)
     try:
-        runtime.place_snapshot("rlm_x", src)
+        runtime.place_snapshot("rlm_x", src, lambda: None)
     finally:
         os.close(src)
     assert (stores / "rlm_x.sqlite").read_bytes() == b"snapshot"
@@ -283,7 +285,7 @@ def test_host_runtime_gives_the_snapshot_the_directory_s_owner_in_a_sticky_direc
     src = os.open(ibox.paths.root / "new", os.O_RDWR | os.O_CREAT, 0o600)
     os.write(src, b"snapshot")
     try:
-        HostRuntime(ibox.paths).place_snapshot("rlm_x", src)
+        HostRuntime(ibox.paths).place_snapshot("rlm_x", src, lambda: None)
     finally:
         os.close(src)
     placed, there = (stores / "rlm_x.sqlite").stat(), stores.stat()

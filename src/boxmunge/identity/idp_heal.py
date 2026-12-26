@@ -8,7 +8,9 @@ the unit is enabled and no start or stop of it is under way, the unit is
 restarted (queued, --no-block: the restart stops and starts all three in order,
 which takes longer than a tick should wait). The try counts until a later tick
 finds all three running. After MAX_TRIES tries in a row (per release, heal_tries)
-it stops, and the identity health row asks the owner to look. A unit the owner
+it stops, and the identity health row asks the owner to look. Each try is a whole start of
+the unit, which itself starts an admin that ends by itself again up to its own limit
+(admin_starts), so the tries here don't run out while admin still sets realms aside. A unit the owner
 disabled, or the last retire stopped, is never started; nor are containers a
 restore or switch is working on, or left stopped on purpose (identity.maintenance).
 """

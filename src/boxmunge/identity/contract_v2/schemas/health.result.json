@@ -34,19 +34,43 @@
               "unknown_store",
               "journal_space_low",
               "signer_audit_counts_only",
-              "admin_starting"
+              "admin_starting",
+              "realm_start_up_failed",
+              "admin_run_dir_refused"
             ]
           },
           "message": {
             "type": "string",
             "minLength": 1
+          },
+          "realm_id": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
           }
         },
         "required": [
           "code",
           "message"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "code": {
+              "const": "realm_start_up_failed"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "realm_id"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "realm_id"
+            ]
+          }
+        }
       }
     },
     "realms": {
@@ -142,7 +166,12 @@
                     "brand_asset_missing",
                     "journal_near_quota",
                     "journal_over_quota",
-                    "store_unsettled"
+                    "store_unsettled",
+                    "store_not_read_in_time",
+                    "realm_start_up_failed",
+                    "store_unreadable",
+                    "store_near_export_limit",
+                    "store_export_slow"
                   ]
                 },
                 "message": {

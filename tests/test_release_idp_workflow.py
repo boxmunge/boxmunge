@@ -272,7 +272,7 @@ def test_a_missing_tag_stops_the_fetch_loudly(tmp_path):
                             script='bash scripts/fetch-idp-source.sh "$RUNNER_TEMP/niobiumm"\n')
     assert proc.returncode == 1 and "could not clone tag" in proc.stderr
     (call,) = calls
-    assert "https://github.com/boxmunge/niobiumm.git" in call and "--branch m6.1" in call
+    assert "https://github.com/boxmunge/niobiumm.git" in call and "--branch m10" in call
     assert "-c credential.helper=" in call
 
 

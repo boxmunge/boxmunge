@@ -36,6 +36,9 @@ STRICT = {
     ("identity/offbox_seal.py", "unseal"):
         (LATER + "test_an_off_box_envelope_with_a_later_key_is_refused",
          "the signed envelope has its own version; the record inside it carries later keys"),
+    ("read_json", "file_name(self.realm)"):
+        ("test_finalise_record.py::test_a_damaged_file_is_said_and_stops_only_what_needs_it",
+         "the arguments are sent again as they are, so one this release doesn't know can't be left out"),
 }
 # Files of this release, and answers and streams of another program: not records on the box.
 NOT_RECORDS = {

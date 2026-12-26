@@ -5,7 +5,7 @@ import pytest
 from boxmunge.commands.identity_admin_cmd import run_brand_clear, run_journal_quota, run_keys_rotate
 from boxmunge.commands.identity_ensure import main
 from boxmunge.identity import realms
-from boxmunge.identity.admin_client import AdminClient
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.helper_args import HelperError, parse_argv
 from boxmunge.identity.provision import Provisioner
 from boxmunge.paths import BoxPaths
@@ -39,6 +39,28 @@ def test_keys_rotate_gives_a_new_active_key_and_keeps_the_old_one_a_while(box) -
     assert fake.realms["shop"].keys["active_kid"] != before
     assert "24 hours" in lines[0] and "--retire-previous-now" in lines[0]
     assert notices == ["The signing key of realm shop was rotated by the owner."]
+
+
+@pytest.mark.parametrize("refusals, code, calls", [(2, "conflict", 3), (3, "conflict", 3), (1, "internal", 1)])
+def test_keys_rotate_is_tried_again_a_few_times_while_changes_wait(box, refusals, code, calls) -> None:
+    paths, fake, prov = box
+    deploy(prov, "shop", block("shop"))
+    idp, seen = AdminClient(fake), []
+
+    def call(op, args, real=idp.call):
+        if op == "keys.rotate":
+            seen.append(args)
+            if len(seen) <= refusals:
+                raise IdentityRefusal(op, code, None, "Changes are still being written.", "Retry.")
+        return real(op, args)
+    idp.call = call
+    before = fake.realms["shop"].keys["active_kid"]
+    if refusals < calls:
+        run_keys_rotate(paths, idp, "shop", "operator:ssh")
+    else:
+        with pytest.raises(HelperError if code == "conflict" else IdentityRefusal, match="still being written"):
+            run_keys_rotate(paths, idp, "shop", "operator:ssh")
+    assert len(seen) == calls and (fake.realms["shop"].keys["active_kid"] != before) == (refusals < calls)
 
 
 def test_keys_rotate_can_drop_the_old_key_at_once(box) -> None:

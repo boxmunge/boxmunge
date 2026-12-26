@@ -24,7 +24,6 @@
         "clock_nanosleep",
         "close",
         "connect",
-        "copy_file_range",
         "epoll_create1",
         "epoll_ctl",
         "epoll_pwait",

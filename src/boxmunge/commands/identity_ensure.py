@@ -29,7 +29,7 @@ from boxmunge.identity import idp_starting, realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal, UnixSocketTransport
 from boxmunge.identity.helper_args import (
     DATA_VERBS, DEPLOY_USER, EXIT_BUSY, EXIT_MISSING, EXIT_REFUSED, EXIT_TRANSPORT, EXIT_USAGE, OWNER_VERBS,
-    PROBE_VERB, ROOT_VERBS, TYPED_VERBS, HelperError, Request, parse_argv, read_name_hint)
+    PROBE_VERB, RETRY_VERB, ROOT_VERBS, TYPED_VERBS, HelperError, Request, parse_argv, read_name_hint)
 from boxmunge.identity.idp_starting import ADMIN_STARTING, StartedClient
 from boxmunge.identity.provision import Outcome, ProvisionRefused, Provisioner, staging_before_production
 from boxmunge.identity.reconcile import ReconcileRefused
@@ -292,7 +292,7 @@ def repair_auth_host_list(paths) -> None:
 def _started_factory(req: Request, factory):
     """Clients that wait while the identity service finishes its start-up work: within the
     helper's own budget, or as long as an owner's typed verb can (those have no alarm)."""
-    if req.verb in DISPLAYS:
+    if req.verb in DISPLAYS + (RETRY_VERB,):       # retry-start-up waits for its own restart
         return factory
     until = None if req.verb in TYPED_VERBS else idp_starting.clock() + SETUP_SECONDS
     return lambda: StartedClient(factory(), until)
@@ -345,7 +345,7 @@ def main(argv: list[str] | None = None, *, paths=None, idp_factory=None, ask=_as
         if req.verb in OWNER_VERBS and os.environ.get("SUDO_USER") == DEPLOY_USER:
             shown = "brand clear" if req.verb == "brand-clear" else req.verb
             what = f"sudo {(paths or BoxPaths()).bin / 'boxmunge-identity'} probe" if req.verb == PROBE_VERB \
-                else f"sudo boxmunge-server identity {shown} {req.realm}"
+                else f"sudo boxmunge-server identity {' '.join(filter(None, (shown, req.realm)))}"
             if req.verb == "journal-quota":
                 what += f" {req.journal_quota_mib}"
             raise HelperError(EXIT_USAGE, f"{req.verb} is the owner's step and can't be run by the deploy user.",
@@ -359,6 +359,6 @@ def main(argv: list[str] | None = None, *, paths=None, idp_factory=None, ask=_as
 
 
 if __name__ == "__main__":
-    if (sys.argv[1:2] or [""])[0] not in TYPED_VERBS + (PROBE_VERB,):   # interactive, or minutes of Docker
+    if (sys.argv[1:2] or [""])[0] not in TYPED_VERBS + (PROBE_VERB, RETRY_VERB):   # interactive, or minutes of Docker
         _bound_runtime()
     sys.exit(main())

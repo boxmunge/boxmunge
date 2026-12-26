@@ -212,6 +212,8 @@ Operator only (as root, not in the deploy shell):
                           Return the realm to the built-in look
   identity journal-quota <realm> <MiB>
                           How large the realm's journal may grow
+  identity retry-start-up
+                          Try the realms again that were set aside at start-up
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   stash list | restore --latest

@@ -179,6 +179,9 @@ class FakeRuntime:
             self.fake.instance_journal = [{"event": x["event"], "realm": x["subject"]["slug"],
                                            "realm_id": x["realm_id"], "at": x["at"]} for x in lines]
 
+    def revive(self) -> bool:
+        return False
+
     def resume_unit(self) -> str | None:
         self.calls.append("resume_unit")
         return None
@@ -186,8 +189,9 @@ class FakeRuntime:
     def has_journal(self, name: str) -> bool:
         return name in self.journals
 
-    def place_snapshot(self, realm_id: str, plain_fd: int) -> None:
+    def place_snapshot(self, realm_id: str, plain_fd: int, before_replace) -> None:
         self.calls.append("place_snapshot")
+        before_replace()
         body = _read(plain_fd)
         self.placed = next(f for f, b in self.fake.bodies.items() if b == body)
 

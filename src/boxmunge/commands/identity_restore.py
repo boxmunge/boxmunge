@@ -12,9 +12,10 @@ owner's explicit step and never runs unattended:
 3. the identity service writes every staged journal entry (restore_flush); entries
    it can't write, or can't vouch for, would be lost with the old store, so the
    owner types the realm name to go on, never with --yes;
-   then, under the realm lock: stop the three containers, place the snapshot, and
-   the newest journal copies: on a rebuilt box (no journal for the realm),
-   and over a rolled-back journal when the newer copy extends it;
+   then, under the realm lock: end an upgrade's probation, as the project restore
+   does (the stopped service must not count against the release); stop the three
+   containers, place the snapshot, and the newest journal copies: on a rebuilt
+   box (no journal for the realm), and over a rolled-back journal when the newer copy extends it;
    start; the realm is then `awaiting_finalise` and serves nothing. A place
    that fails starts the containers again only if the old store is intact;
 4. `restore.finalise` with the newer of the box's and the off-box journal
@@ -23,7 +24,8 @@ owner's explicit step and never runs unattended:
    entry recorded; a journal gap) is accepted on its own, only when the owner
    types the realm name at a prompt that says what may be missing; never with
    --yes, never from a script (restore_finalise). `replay_until_seq` only with
-   --incident-cut;
+   --incident-cut. A finalise an earlier run of the same restore left open goes on with
+   that run's arguments (finalise_record);
 5. spec, brand images and a new secret for every member client
    (restore_apply), with the realm lock held until the spec is whole; then
    the off-box records it checked become this box's own (offbox_adopt);
@@ -47,6 +49,7 @@ from boxmunge.identity import maintenance, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_state import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
+from boxmunge.identity.finalise_record import SentArgs, file_name, forget, mark_placed
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
 from boxmunge.identity.idp_starting import StartUpStopped, StillStarting, wait_until_started
 from boxmunge.identity.offbox import Offbox, OffboxError
@@ -56,17 +59,23 @@ from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefi
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
 from boxmunge.identity.restore_finalise import (
-    INSTANCE_HEAD, Refused, finalise, head_arg, loss_notice)
+    INSTANCE_HEAD, JOURNAL_WORDS, SET_ASIDE, Refused, finalise, head_arg, loss_notice)
 from boxmunge.identity.restore_flush import CopiesNotCleared, flush
 from boxmunge.identity.restore_instance import INSTANCE_JOURNAL, START_OVER, head_to_check
 from boxmunge.identity.restore_source import (
     SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot, survey)
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.lock_file import RootLockDirError
+from boxmunge.probation import clear_probation_if_active
 from boxmunge.state import StateError
+from boxmunge.upgrade_state import UpgradeStateError
 
 USAGE = ("sudo boxmunge-server identity restore <realm> (<snapshot> | --pre-upgrade) "
          "[--incident-cut <seq>] [--yes]")
+
+
+STAYS_DOWN = ("The identity service is left stopped, so every realm on this box stays paused rather than serving a "
+              "half-placed store.")
 
 
 @dataclass(frozen=True)
@@ -242,8 +251,9 @@ class Restore:
         self._accept(args, message, "to restore without them", "Nothing was restored.")
 
     def _finalise(self, args: Args, journal_placed: bool | None, instance: dict | None, head: dict | None,
-                  behind: dict | None) -> tuple[dict, set[str]]:
-        """finalise's result and the fields accepted. `journal_placed` and `instance` are _place's."""
+                  behind: dict | None, snapshot: str, *, set_aside: bool) -> tuple[dict, set[str]]:
+        """finalise's result and the fields accepted. `journal_placed` and `instance` are _place's,
+        `snapshot` the name of the one placed."""
         call = {"realm": args.realm}
         if head is not None and journal_placed is False:
             self.out(f"No journal copy of realm {args.realm} could be placed, so there is no journal to check "
@@ -257,7 +267,8 @@ class Restore:
             call["expected_instance_head"] = head_arg(instance)
         if args.incident_cut is not None:
             call["replay_until_seq"] = args.incident_cut
-        return finalise(self.idp, call, behind, partial(self._accept, args), self.out)
+        return finalise(self.idp, call, behind, partial(self._accept, args), self.out,
+                        SentArgs(self.store, args.realm, snapshot, self.out), set_aside=set_aside)
 
     def _place(self, args: Args, view: View, record: dict) -> tuple[bool | None, dict | None]:
         """Place the snapshot, and the newest journal copies where the box has none (a rebuilt
@@ -340,34 +351,63 @@ class Restore:
 
     def _swap_held(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]],
                    snapshot: str) -> bool:
-        """True when this finished a restore that had left the service stopped."""
+        """True when this finished an earlier restore that had left the service stopped.
+
+        The left-stopped mark is written before anything of the old store is removed, so after
+        a power cut the boot starts nothing until the restore has run again; it goes once the
+        service started on what was placed."""
+        earlier = maintenance.left_stopped(self.paths)
+        fix = (f"Run the restore again (it works with the service stopped and places everything again): "
+               f"sudo boxmunge-server identity restore {args.realm} {snapshot}")
+
+        def mark(why: str) -> None:
+            maintenance.mark_left_stopped(self.paths, "restore", why, fix, realm=args.realm,
+                                          store_schema=self.readable)
+
         intact = True
+
+        def before_replace() -> None:
+            nonlocal intact
+            mark(f"The restore of realm {args.realm} stopped while it was replacing the realm's data (the box "
+                 f"restarted, for example). {STAYS_DOWN}")
+            intact = False
+        clear_probation_if_active(self.paths, "identity restore")   # all is asked and checked; the steps below can still fail
         try:
             self.runtime.stop()
             try:
-                self.runtime.place_snapshot(realm_id, plain)
+                self.runtime.place_snapshot(realm_id, plain, before_replace)
             except PlaceError as exc:
                 intact = exc.intact
                 raise
-            intact = False
             for name, fd, replace in journals:
                 self.runtime.place_journal(name, fd, replace=replace)
         except BaseException as exc:
-            if intact:
+            if intact and earlier is None:
+                maintenance.clear_left_stopped(self.paths, "restore")   # the old store is whole
                 self.runtime.start()
                 raise
-            why = (f"Placing the snapshot of realm {args.realm} failed after its store was replaced ({exc}). The "
-                   f"identity service is left stopped, so every realm on this box stays paused rather than "
-                   f"serving a half-placed store.")
-            fix = (f"Clear the cause named above, then run the restore again (it works with the service stopped "
-                   f"and places everything again): sudo boxmunge-server identity restore {args.realm} {snapshot}")
-            maintenance.mark_left_stopped(self.paths, "restore", why, fix, realm=args.realm,
-                                          store_schema=self.readable)
-            raise Refused(why, fix) from exc
-        self.runtime.start()
-        finished = maintenance.left_stopped(self.paths) is not None
+            why = (f"Placing the snapshot of realm {args.realm} failed once replacing its store had begun ({exc}). "
+                   f"{STAYS_DOWN}" if not intact else
+                   f"Placing the snapshot of realm {args.realm} failed ({exc}), and an earlier restore of it had "
+                   f"stopped half-way. {STAYS_DOWN}")
+            raise self._stays_down(mark, why, fix) from exc
+        mark_placed(self.store, args.realm, self.out)
+        try:
+            self.runtime.start()
+        except IdpRuntimeError as exc:
+            raise self._stays_down(mark, f"The snapshot of realm {args.realm} is in place, but the identity service "
+                                         f"did not start on it ({exc}). {STAYS_DOWN}", fix) from exc
         maintenance.clear_left_stopped(self.paths, "restore")
-        return finished
+        return earlier is not None
+
+    def _stays_down(self, mark: Callable[[str], None], why: str, fix: str) -> Refused:
+        """What the owner is told, and health too: the mark that stands gets the reason."""
+        try:
+            mark(why)
+        except (OSError, StateError) as exc:
+            self.out(f"ERROR: the reason could not be recorded, so boxmunge health names only that the restore "
+                     f"stopped: {exc}")
+        return Refused(why, f"Clear the cause named above first. {fix}")
 
     def _accept_keys(self, args: Args, view: View) -> None:
         """Records signed by keys this box doesn't trust: each key's fingerprint is shown and
@@ -445,14 +485,15 @@ class Restore:
                         behind: dict | None) -> int:
         with realm_lock(self.paths, args.realm, "identity restore"):
             journal_placed, instance = self._place(args, view, record)
-            status = wait_for_realm(self.idp, args.realm)
-            if status["state"] != "awaiting_finalise":
+            status = wait_for_realm(self.idp, args.realm, self.runtime.revive)
+            if status["state"] not in ("awaiting_finalise", SET_ASIDE):
                 raise Refused(f"Realm {args.realm} is {status['state']} after the snapshot was placed, not "
                               f"awaiting finalise.", "Check boxmunge health; report it if the realm is ready.")
-            result, accepted = self._finalise(args, journal_placed, instance, head, behind)
+            result, accepted = self._finalise(args, journal_placed, instance, head, behind, record["file"],
+                                              set_aside=status["state"] == SET_ASIDE)
             self.notice(f"Realm {args.realm} was restored from snapshot {record['file']} by the owner.")
-            self.out(f"Finalised realm {args.realm}: journal {result['journal']}, {result['journal_entries_replayed']} "
-                     f"entries replayed, {result['sessions_ended']} sessions ended, "
+            self.out(f"Finalised realm {args.realm}: {JOURNAL_WORDS[result['journal']]}, "
+                     f"{result['journal_entries_replayed']} entries replayed, {result['sessions_ended']} sessions ended, "
                      f"{result['secrets_invalidated']} secrets invalidated.")
             self._settle_instance_loss(gone_on=instance is None or INSTANCE_HEAD in accepted)
             for text in baseline(self.store, view, args.realm):
@@ -472,8 +513,11 @@ class Restore:
                     self.out(text)
                 raise Refused(f"Realm {args.realm} was finalised and serves again, but restoring its "
                               f"configuration stopped: {exc}",
-                              f"Run: sudo boxmunge-server identity reconcile {args.realm}, then deploy each "
-                              f"member project ({', '.join(m.project for m in members)}).") from exc
+                              f"Run: sudo boxmunge-server identity reconcile {args.realm}. Then sign in to the "
+                              f"app of each member project ({', '.join(m.project for m in members)}), and where that "
+                              f"fails run boxmunge identity rotate-secret <project> and the redeploy it prints, or "
+                              f"only a deploy where it finds no client. boxmunge health names this restore as "
+                              f"possibly unfinished until you then remove {self.store.root.path / file_name(args.realm)} as root.") from exc
         for text in after.lines:
             self.out(text)
         failures = list(after.failures)
@@ -481,6 +525,9 @@ class Restore:
         self._summary(args.realm, result)
         for problem in failures:
             self.out(f"ERROR: {problem}")
+        # Last: until here a stop could leave an app without its new secret, or its owner untold.
+        for text in forget(self.store, args.realm):
+            self.out(text)
         return 1 if failures else 0
 
     def _next_steps(self, members, minted: list[tuple[str, bool]]) -> None:
@@ -538,7 +585,7 @@ def main(argv: list[str] | None = None) -> int:
         return restore.run(args)
     except (Refused, SourceRefused, RestoreError, IdpRuntimeError, IdentityRefusal, ProvisionRefused,
             OffboxError, SealRefused, BackupsBusy, RootDirError, ConfigError, realms.RealmsFileError,
-            StateError, RootLockDirError) as exc:
+            StateError, RootLockDirError, UpgradeStateError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 65
 

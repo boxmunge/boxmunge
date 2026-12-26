@@ -56,7 +56,7 @@ def test_wrapper_installed_atomically(wrapper):
     assert [p.name for p in wrapper.parent.iterdir()] == ["boxmunge-identity"]
 
 
-@pytest.mark.parametrize("args", [[], ["nope"], ["keys-rotate"], ["keys-rotate", "shop", "x"], ["keys-rotate", "Shop"], ["realms", "x"], ["ensure"],
+@pytest.mark.parametrize("args", [[], ["nope"], ["keys-rotate"], ["keys-rotate", "shop", "x"], ["keys-rotate", "Shop"], ["realms", "x"], ["retry-start-up", "shop"], ["ensure"],
                                   ["ensure", "-shop"], ["ensure", "../shop"], ["ensure", "Shop"],
                                   ["invite", "a/b"], ["status", ""]])
 def test_wrapper_refuses_verbs_and_shapes(wrapper, args):
@@ -468,7 +468,7 @@ def test_every_run_recreates_the_auth_host_list(box, monkeypatch):
 @pytest.mark.parametrize("args", [["reconcile", "shop"], ["retire", "shop"], ["prune", "shop"],
                                   ["offbox-adopt", "shop"], ["restore", "shop"], ["brand-clear", "shop"],
                                   ["keys-rotate", "shop"], ["keys-rotate", "shop", "--retire-previous-now"],
-                                  ["journal-quota", "shop", "2048"]])
+                                  ["journal-quota", "shop", "2048"], ["retry-start-up"]])
 def test_every_root_only_verb_is_refused_for_deploy(wrapper, args):
     result = _run(wrapper, args)
     assert result.returncode == 64 and result.stdout == "" and "owner's step" in result.stderr
@@ -478,6 +478,7 @@ def test_deploy_refusal_names_a_command_the_cli_accepts(wrapper):
     assert "identity brand clear <realm>" in _run(wrapper, ["brand-clear", "shop"]).stderr
     assert "identity keys-rotate <realm>" in _run(wrapper, ["keys-rotate", "shop"]).stderr
     assert "identity journal-quota <realm> <MiB>" in _run(wrapper, ["journal-quota", "shop", "2048"]).stderr
+    assert "run: sudo boxmunge-server identity retry-start-up" in _run(wrapper, ["retry-start-up"]).stderr
 
 
 @pytest.mark.parametrize("args", [["shop"], ["shop", "2g"], ["shop", "-5"], ["shop", ""], ["shop", "64", "x"]])
@@ -487,7 +488,7 @@ def test_journal_quota_needs_a_realm_and_a_number(stubbed, args):
 
 
 @pytest.mark.parametrize("args", [["keys-rotate", "shop"], ["keys-rotate", "shop", "--retire-previous-now"], ["restore", "shop"],
-                                  ["brand-clear", "shop"], ["journal-quota", "shop", "2048"]])
+                                  ["brand-clear", "shop"], ["journal-quota", "shop", "2048"], ["retry-start-up"]])
 def test_root_only_verbs_reach_the_helper_for_the_supervisor(stubbed, args):
     result = _run(stubbed, args, sudo_user=None)
     assert result.returncode == 0, result.stderr

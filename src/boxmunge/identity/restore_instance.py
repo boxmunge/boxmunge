@@ -19,12 +19,11 @@ import os
 from collections.abc import Callable
 
 from boxmunge.identity.backup_store import INSTANCE, Store
-from boxmunge.identity.idp_runtime import Runtime
+from boxmunge.identity.idp_runtime import INSTANCE_JOURNAL, Runtime
 from boxmunge.identity.journal_copies import JournalCopyError, Parsed
 from boxmunge.identity.restore_finalise import Refused, health_keeps, instance_loss
 from boxmunge.identity.restore_source import View, checked_plain, holds, newest_journal
 
-INSTANCE_JOURNAL = "instance.jsonl"
 START_OVER = ('follow "Restore before you deploy on a rebuilt box" under "Identity backups off-box" in OPERATIONS.md: '
               "set this box's new identity data aside, restore, then deploy the projects again")
 

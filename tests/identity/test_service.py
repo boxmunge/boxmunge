@@ -17,6 +17,7 @@ from boxmunge.commands import identity_admin_cmd
 from boxmunge.commands import identity_ensure as helper
 from boxmunge.health_checks.hardening import IDENTITY_TIMERS
 from boxmunge.identity import host_paths, realms, service
+from boxmunge.identity.admin_starts import AdminStarts
 from boxmunge.identity.image_check import Verified
 from boxmunge.identity.seccomp import role_profiles, security_opts
 from tests.identity.conftest import REAL_START_SERVICE, REAL_STOP_SERVICE
@@ -41,6 +42,9 @@ class FakeDocker(service.Docker):
 
     def status(self, name):
         return "running" if self.image else None
+
+    def last_end(self, name):
+        return None
 
     def health(self, name):
         self.calls.append(("health", name))
@@ -159,7 +163,7 @@ def test_stop_is_front_then_admin_then_signer():
 
 def test_start_is_signer_admin_front_each_healthy_first():
     docker = FakeDocker()
-    service.start_idp_in_order(docker)
+    service.start_idp_in_order(AdminStarts(docker, None))
     assert docker.calls == [("start", SIGNER), ("health", SIGNER), ("start", ADMIN), ("health", ADMIN),
                             ("start", FRONT), ("health", FRONT)]
 
@@ -167,7 +171,7 @@ def test_start_is_signer_admin_front_each_healthy_first():
 def test_an_unhealthy_container_stops_the_start_naming_it():
     docker = FakeDocker(health="unhealthy")
     with pytest.raises(service.ServiceError, match=f"{SIGNER} did not become healthy.*docker logs"):
-        service.start_idp_in_order(docker)
+        service.start_idp_in_order(AdminStarts(docker, None))
     assert ("start", ADMIN) not in docker.calls
 
 
@@ -211,6 +215,7 @@ def started(paths, monkeypatch):
     monkeypatch.setattr(service, "ensure_image", lambda paths, pin, release: _verified())
     monkeypatch.setattr(service, "box_pin", lambda: None)
     monkeypatch.setattr(service, "_release", lambda: "0.14.0")
+    monkeypatch.setattr(service, "_admin", lambda: SwitchBackups(HEALTH))
     return paths
 
 

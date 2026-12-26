@@ -32,7 +32,8 @@
         "restore.finalise",
         "health",
         "ping",
-        "asset.put"
+        "asset.put",
+        "realm.retry_start_up"
       ]
     },
     "actor": {
@@ -412,6 +413,25 @@
         "properties": {
           "args": {
             "$ref": "https://niobiumm.example/contract/v2/asset.put.args.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "op": {
+            "const": "realm.retry_start_up"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "then": {
+        "properties": {
+          "args": {
+            "$ref": "https://niobiumm.example/contract/v2/realm.retry_start_up.args.json"
           }
         }
       }
