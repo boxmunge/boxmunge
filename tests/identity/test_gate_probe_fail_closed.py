@@ -14,6 +14,7 @@ import pytest
 
 from boxmunge.commands import identity_deploy
 from boxmunge.identity import gate_probe, gate_probe_cmd, gate_probe_sandbox as sandbox_mod, host_paths, maintenance, realms
+from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup_store import AgeCipher, Store
 from boxmunge.identity.finalise_record import mark_placed
 from boxmunge.identity.gate_probe_checks import (
@@ -221,22 +222,57 @@ def _stopped_by_a_restore(paths):
     maintenance.mark_left_stopped(paths, "restore", "It stopped.", "Run it again.", realm="shop", store_schema=1)
 
 
+class _Service:
+    """The identity service's health, with shop in `state`; None: no answer."""
+    def __init__(self, state):
+        self.state = state
+
+    def call(self, op, _args):
+        assert op == "health"
+        if self.state is None:
+            raise IdentityRefusal(op, "no_answer", None, "No answer.", "Look.")
+        return {"realms": [{"realm": "shop", "state": self.state}]}
+
+
+def _asks(monkeypatch, state):
+    monkeypatch.setattr(gate_probe_cmd, "_default_client", lambda: _Service(state))
+
+
 def _awaiting_finalise(paths):
     host_paths.identity_root(paths).mkdir(mode=0o700, exist_ok=True)
     mark_placed(Store(paths, AgeCipher(paths)), "shop", print)
 
 
-@pytest.mark.parametrize("wait", [_stopped_by_a_restore, _awaiting_finalise])
-def test_an_unfinished_restore_records_nothing(paths, monkeypatch, wait) -> None:
+@pytest.mark.parametrize("wait, state", [
+    (_stopped_by_a_restore, "ready"), (_awaiting_finalise, "awaiting_finalise"),
+    (_awaiting_finalise, "start_up_failed"), (_awaiting_finalise, "starting"), (_awaiting_finalise, None)])
+def test_an_unfinished_restore_records_nothing(paths, monkeypatch, wait, state) -> None:
     """Its gates answer with a maintenance page; a failure recorded for that would stay until the next run."""
     monkeypatch.setattr(gate_probe, "run_live", lambda paths: pytest.fail("the probe ran"))
     monkeypatch.setattr(realms, "load", lambda paths: {"realms": {"shop": {"state": "ready"}}})
+    _asks(monkeypatch, state)
     gate_probe.record(paths, IMAGE, [])
     before = gate_probe.last_result(paths)
     wait(paths)
     with pytest.raises(HelperError, match="a restore of realm shop is not finished.*The last result stands") as e:
         gate_probe_cmd.run(paths)
     assert e.value.code == EXIT_REFUSED and gate_probe.last_result(paths) == before
+
+
+def test_a_file_left_behind_for_a_realm_that_serves_does_not_stop_the_probe(paths, monkeypatch) -> None:
+    monkeypatch.setattr(gate_probe, "run_live", lambda paths: [])
+    monkeypatch.setattr(realms, "load", lambda paths: {"realms": {"shop": {"state": "ready"}}})
+    _asks(monkeypatch, "ready")
+    _awaiting_finalise(paths)
+    assert "passed" in gate_probe_cmd.run(paths)[0]
+
+
+def test_a_backups_directory_that_cannot_be_read_stops_the_probe(paths, monkeypatch) -> None:
+    monkeypatch.setattr(gate_probe, "run_live", lambda paths: pytest.fail("the probe ran"))
+    _awaiting_finalise(paths)
+    (host_paths.identity_root(paths) / "backups").chmod(0o755)
+    with pytest.raises(HelperError, match="can't tell whether a restore is unfinished.*The last result stands"):
+        gate_probe_cmd.run(paths)
 
 
 def test_a_retired_realms_left_over_record_does_not_stop_the_probe(paths, monkeypatch) -> None:

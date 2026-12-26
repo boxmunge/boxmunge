@@ -16,7 +16,9 @@ Root only, as the supervisor; it changes nothing it can't name:
    first runs the gate probe on that digest in a throwaway Caddy, and a
    failure puts the ledger back and changes nothing else.
 4. Caddy is recreated through the site files' check, the gate probe runs on
-   the live Caddy, and an audit line records the revert and its result.
+   the live Caddy, and an audit line records the revert and its result. While
+   a realm restore is unfinished the live gates can't answer, so the live probe
+   is left out and said so: a failure recorded then would outlast the restore.
 """
 from __future__ import annotations
 
@@ -125,7 +127,8 @@ def _put_back(paths: BoxPaths, entry) -> None:
 
 def revert(paths: BoxPaths, *, recreate=None, probe=None) -> list[str]:
     """Steps 1-4 under container-update's lock. Raises StateError naming the fix."""
-    from boxmunge.identity.gate_probe import run_live, running_image
+    from boxmunge.identity.gate_probe import probe_command, run_live, running_image
+    from boxmunge.identity.gate_probe_cmd import waiting_restore
     from boxmunge.lock_file import open_root_lock
     from boxmunge.supply_chain.caddy_digest import REPOSITORY, render
     from boxmunge.supply_chain.refs import parse_image_ref
@@ -157,7 +160,8 @@ def revert(paths: BoxPaths, *, recreate=None, probe=None) -> list[str]:
         _write(paths, doc)
         try:
             (recreate or _recreate)(paths)
-            problems = (probe or run_live)(paths)
+            waiting = waiting_restore(paths)
+            problems = [] if waiting is not None else (probe or run_live)(paths)
         except (StateError, OSError) as e:
             # The ledger and the override already name the previous digest: say so in the audit.
             _audit(paths, current, previous, False, failed=str(e))
@@ -165,12 +169,16 @@ def revert(paths: BoxPaths, *, recreate=None, probe=None) -> list[str]:
     finally:
         os.close(lock)
     lines = [f"Caddy runs {previous} again (reverted from {current}, which is not offered again)."]
-    if problems:
+    if waiting is not None:
+        lines.append(f"The gate probe did not run on it: a restore of realm {waiting} is not finished, so its gates "
+                     f"can't answer yet. Finish the restore (boxmunge health names the command), then run "
+                     f"{probe_command(paths)}.")
+    elif problems:
         lines.append(f"The gate probe still fails on it: {problems[0]} Identity deploys stay stopped; "
                      f"boxmunge health names the check.")
     else:
         lines.append("The gate probe passed on it; identity deploys may go ahead.")
-    _audit(paths, current, previous, not problems)
+    _audit(paths, current, previous, None if waiting is not None else not problems)
     return lines
 
 
@@ -186,13 +194,16 @@ def _recreate(paths: BoxPaths) -> None:
                          f"name it already. Start it with: {restore_command(paths, target)}") from e
 
 
-def _audit(paths: BoxPaths, from_image: str, to_image: str, probe_passed: bool, *,
+_PROBE_SAYS = {True: "passed", False: "failed", None: "not run (a realm restore is unfinished)"}
+
+
+def _audit(paths: BoxPaths, from_image: str, to_image: str, probe_passed: bool | None, *,
            failed: str | None = None) -> None:
     from boxmunge.api.audit import AuditLog, audit_record
     from boxmunge.log import log_error, log_operation
     if failed is None:
         message = (f"Caddy reverted from {from_image} to {to_image}; gate probe "
-                   f"{'passed' if probe_passed else 'failed'}")
+                   f"{_PROBE_SAYS[probe_passed]}")
         log_operation("supply-chain", message, paths)
     else:
         message = (f"Caddy's approval and override were reverted from {from_image} to {to_image}, but the "

@@ -82,6 +82,21 @@ def test_a_probe_that_still_fails_is_said_and_audited(box):
     assert audit["params"]["probe_passed"] is False
 
 
+def test_the_live_probe_waits_for_an_unfinished_restore(box):
+    """Its gates can't answer: a failure recorded for that would outlast the restore."""
+    from boxmunge.identity import host_paths, maintenance
+    host_paths.identity_root(box).mkdir(mode=0o700)
+    maintenance.mark_left_stopped(box, "restore", "It stopped.", "Run it again.", realm="shop", store_schema=1)
+    events = []
+    lines = caddy_revert.revert(box, recreate=lambda p: events.append("recreate"),
+                                probe=lambda p: pytest.fail("probed"))
+    assert events == ["recreate"] and _entry(box).approved.digest == D1
+    assert "did not run on it: a restore of realm shop is not finished" in lines[1] and " probe." in lines[1]
+    (audit,) = [json.loads(line) for line in box.audit_log.read_text().splitlines()]
+    assert audit["outcome"] == "succeeded" and audit["params"]["probe_passed"] is None
+    assert "gate probe not run" in audit["message"]
+
+
 def test_a_render_the_gate_probe_refuses_puts_the_ledger_back(box, monkeypatch):
     def refuse(paths):
         raise StateError("Caddy failed the identity gate probe")
