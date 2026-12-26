@@ -91,11 +91,17 @@ def _ship_state(paths: BoxPaths) -> dict:
     return read_state(Store(paths, AgeCipher(paths)))
 
 
-def _restoring(paths: BoxPaths) -> set[str]:
-    """The realms whose restore by the owner is not finished."""
+def _restoring(paths: BoxPaths, found: _Findings) -> dict[str, str]:
+    """Each realm whose restore by the owner is not known to have finished, with the file that says
+    so. None is known when the directory can't be read: the rows then stay errors, and a note says why."""
     from boxmunge.identity.backup_store import AgeCipher, Store
-    from boxmunge.identity.finalise_record import unfinished
-    return unfinished(Store(paths, AgeCipher(paths)).root)
+    from boxmunge.identity.finalise_record import file_name, unfinished
+    root = Store(paths, AgeCipher(paths)).root
+    try:
+        return {realm: str(root.path / file_name(realm)) for realm in unfinished(root)}
+    except (OSError, RootDirError) as e:
+        found.notes.append(f"Could not tell whether a restore is unfinished ({e}).")
+        return {}
 
 
 def _adapt(paths: BoxPaths, names: list[str]) -> dict:
@@ -165,11 +171,13 @@ def _instance_warning(w: dict, found: _Findings) -> None:
         raise ValueError(f"unknown identity service warning code {code!r}")
 
 
-def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | None, restoring: bool) -> None:
-    """`restoring`: the owner's restore of this realm is not finished. What only finishing it
-    cures is a warning: an error in probation rolls the upgrade back, which finishes no restore."""
+def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | None,
+                    restore_file: str | None) -> None:
+    """`restore_file`: the owner's restore of this realm left it, so it is not known to have finished.
+    What only finishing it cures is a warning: an error in probation rolls the upgrade back, which
+    finishes no restore."""
     name, state = row["realm"], row["state"]
-    restoring = restoring and state == "awaiting_finalise"
+    restoring = restore_file is not None and state == "awaiting_finalise"
     if state == "store_too_new":
         found.add("error", f"Realm {name}'s data is newer than the identity service, so it is not being served.",
                   _restore(name, "--pre-upgrade"))
@@ -191,6 +199,13 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
                                f"identity service does not accept its data as it is, so it is not serving "
                                f"sign-ins.{said}",
                       f"restore it: {_restore(name, '<snapshot>')} (without a snapshot it lists them)")
+    elif state == "ready" and restore_file is not None:
+        found.add("warn", f"Realm {name} serves sign-ins, but its last restore did not record that it finished "
+                          f"({restore_file} is still there).",
+                  f"if a restore of it is running now, wait for it. If it stopped before it said that the realm is "
+                  f"finalised and listed what to do next, the member apps may not have their new OIDC secrets: run it "
+                  f"again: {_restore(name, '<snapshot>')} (it puts the realm back to that snapshot again). If it did "
+                  f"finish, remove {restore_file} as root")
     elif state not in ("ready", STARTING):   # starting: see _admin_findings
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
                   _restore(name, "--pre-upgrade") if state == "journal_too_new" else _restore(name))
@@ -390,7 +405,7 @@ def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[
     at_start_up = service_starting(health)
     if at_start_up:
         identity_box.starting_findings(_admin_started(), now, health["warnings"], found)
-    before, restoring = _earlier_pending(paths, now), _restoring(paths)
+    before, restoring = _earlier_pending(paths, now), _restoring(paths, found)
     for name, entry in sorted(live.items()):
         tombstoned = name not in listed and _tombstoned(idp, name)
         lines.append(_line(name, entry, listed.get(name), tombstoned))
@@ -402,7 +417,7 @@ def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[
             found.add("error", f"Realm {name} is in boxmunge's records but the identity service does not have it.",
                       _reconcile(name))
         if name in rows:
-            _realm_problems(rows[name], found, now, before, name in restoring)
+            _realm_problems(rows[name], found, now, before, restoring.get(name))
             if rows[name]["state"] == STARTING and not at_start_up:
                 identity_box.unsettled_findings(rows[name], before, found)
             if rows[name]["state"] == "ready":

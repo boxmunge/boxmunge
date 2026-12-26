@@ -135,6 +135,25 @@ def test_every_other_fault_of_a_realm_stays_an_error(box, restoring, state, more
     assert got.status == "error", got.detail
 
 
+def test_a_restore_that_left_its_file_behind_is_named_though_the_realm_serves(box):
+    assert run(*box).status == "ok"
+    _restoring(box, "community")
+    got, file = run(*box), host_paths.identity_root(box[0]) / "backups" / "finalise-community.json"
+    assert got.status == "warn" and "Realm community serves sign-ins, but its last restore did not record" in got.detail
+    assert "may not have their new OIDC secrets: run it again" in got.detail
+    assert "identity restore community <snapshot>" in got.detail and f"did finish, remove {file} as root" in got.detail
+
+
+@pytest.mark.parametrize("state, status", [("ready", "ok"), ("awaiting_finalise", "error")])
+def test_a_backups_directory_that_cannot_be_read_hides_no_realm(box, state, status):
+    _restoring(box, "community")
+    box[1].set_state("community", state)
+    (host_paths.identity_root(box[0]) / "backups").chmod(0o755)
+    got = run(*box)
+    assert "Could not tell whether a restore is unfinished (" in got.detail and "community (" in got.detail
+    assert got.status == status, got.detail
+
+
 def test_the_owner_views_say_what_it_means(box):
     note = state_note("shop", "start_up_failed")
     assert RETRY in note and "data is kept" in note
