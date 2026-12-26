@@ -3,11 +3,13 @@
 unit start, an image switch, a switch back, a restore and `identity retry-start-up`."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 
 from boxmunge.commands import identity_ensure as helper
 from boxmunge.heal_tries import MAX_TRIES
-from boxmunge.identity import host_paths, idp_heal, idp_starting, maintenance, realms, service
+from boxmunge.identity import host_paths, idp_heal, idp_starting, maintenance, realms, service, set_aside
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.admin_starts import ADMIN, AdminStarts, limit
 from boxmunge.identity.idp_runtime import HostRuntime, IdpRuntimeError, wait_for_realm
@@ -421,6 +423,25 @@ def test_retry_start_up_starts_admin_through_its_ends(box, owner):
     box.fake.set_state("shop", "start_up_failed")
     docker.ends = 2
     assert run() == 0 and docker.starts == 3
+
+
+def test_retry_start_up_says_what_it_waits_for(box, owner, monkeypatch, capsys):
+    run, docker = owner
+    held, said = maintenance.held, []
+
+    @contextmanager
+    def held_once_the_other_is_done(paths):
+        said.append(capsys.readouterr().out)
+        other.__exit__(None, None, None)
+        with held(paths):
+            yield
+    other = held(box.paths)
+    other.__enter__()
+    monkeypatch.setattr(maintenance, "held", held_once_the_other_is_done)
+    assert run() == 0
+    assert said == [f"{set_aside.WAITING}\n"]
+    monkeypatch.setattr(maintenance, "held", held)
+    assert run() == 0 and "Waiting" not in capsys.readouterr().out
 
 
 def test_retry_start_up_waits_its_turn_behind_start_up_work(box, owner, capsys):

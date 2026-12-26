@@ -14,12 +14,16 @@ from boxmunge.identity import image_switch, maintenance, service
 from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.admin_starts import ADMIN, AdminStarts
 
+WAITING = ("Waiting for the identity service: a restore, an image switch or a start of it is under way. This goes on "
+           "once that is done.")
 PAUSE = "Admin operations pause briefly; sign-in continues."
 
 
 def retry(paths, idp: AdminClient, docker: service.Docker, progress: Callable[[str], None] = print) -> list[str]:
     """Let the set-aside realms go and restart admin; each realm's line afterwards. [] when none
     is set aside. Raises IdentityRefusal (`admin_starting`: nothing was changed) or ServiceError."""
+    if maintenance.busy(paths):
+        progress(WAITING)
     with maintenance.held(paths):
         if (stopped := maintenance.left_stopped(paths)) is not None:
             raise service.ServiceError(f"{stopped['why']} Fix: {stopped['fix']}")
