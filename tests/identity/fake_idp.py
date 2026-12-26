@@ -37,6 +37,7 @@ from tests.identity.fake_idp_apply import Realm, Refuse, apply, asset_put, brand
 
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 VERSION = "0.1.0"
+SET_ASIDE = "start_up_failed"   # contract 2.8: needs the `contract_28` fixture
 
 
 class FakeContractDrift(AssertionError):
@@ -61,6 +62,7 @@ class FakeIdp:
         self.store_schema = 4                    # the schema this image writes (an upgrade raises it)
         self.contract_23 = False                 # answers as a contract 2.3 image does
         self.starting = 0                        # seconds of start-up work left after the socket answers
+        self.released: set[str] = set()          # set-aside realms that realm.retry_start_up let go
         self.corrupt: dict = {}
         self.refuse_next: dict = {}
         self.before: dict = {}
@@ -214,6 +216,10 @@ class FakeIdp:
         if alone is not None and alone.state == "starting" and op != "realm.status":
             return self._refusal(req_id, "admin_starting", "/args/realm", f"Realm {alone.slug}'s store could not be "
                                  "checked. Nothing was changed.", "Retry in a moment.")
+        if alone is not None and alone.state == SET_ASIDE and op not in ("realm.status", "realm.tombstone",
+                                                                         "restore.finalise"):
+            return self._refusal(req_id, "realm_not_ready", "/args/realm", f"Realm {alone.slug} was set aside at "
+                                 "start-up.", "Run realm.retry_start_up, then restart admin.")
         saved = copy.deepcopy((self.realms, self.tombstones))
         try:
             result = getattr(self, "op_" + op.replace(".", "_"))(args)
@@ -268,14 +274,28 @@ class FakeIdp:
                 "users": {"active": sum(u["state"] == "active" for u in r.users),
                           "disabled": sum(u["state"] == "disabled" for u in r.users), "invited": len(r.invites)},
                 "realm_admins": len(admins), "realm_admins_signable": sum(u["passkeys"] > 0 for u in admins),
-                "keys": dict(r.keys), "created_at": r.created_at, "finalised_at": r.finalised_at}
+                "keys": dict(r.keys), "created_at": r.created_at, "finalised_at": r.finalised_at,
+                **({"display_name": None, "revision": None, "clients": None} if r.state == SET_ASIDE else {})}
 
     def op_realm_list(self, args):
         return {"realms": [{"realm_id": r.realm_id, "realm": r.slug, "auth_host": r.auth_host,
                             "display_name": r.display_name, "state": "starting" if self.starting else r.state,
                             "revision": r.revision,
-                            "clients": len(r.clients), "users_active": sum(u["state"] == "active" for u in r.users)}
+                            "clients": len(r.clients), "users_active": sum(u["state"] == "active" for u in r.users),
+                            **(dict.fromkeys(("display_name", "revision", "clients", "users_active"))
+                               if r.state == SET_ASIDE else {})}
                            for r in sorted(self.realms.values(), key=lambda r: r.slug)]}
+
+    def op_realm_retry_start_up(self, args):
+        """Takes effect at the next start of admin (`restarted`)."""
+        self.released = {r.slug for r in self.realms.values() if r.state == SET_ASIDE}
+        return {"retried": sorted(self.realms[slug].realm_id for slug in self.released)}
+
+    def restarted(self) -> None:
+        """Admin was started again: the realms let go before that come back."""
+        for slug in self.released:
+            self.set_state(slug, "ready")
+        self.released = set()
 
     def op_realm_prune(self, args):
         r = self.ready_realm(args["realm"])
@@ -469,6 +489,8 @@ class FakeIdp:
                 warnings.append({"code": "no_signable_admin", "message": f"Realm {r.slug} has no admin who can sign in."})
             if brand_images(r.brand) - set(r.assets):
                 warnings.append({"code": "brand_asset_missing", "message": f"Realm {r.slug} misses a brand image."})
+            if r.state == SET_ASIDE:
+                warnings.append({"code": "realm_start_up_failed", "message": "Admin stopped twice at step migrate."})
             if r.state == "starting" and not self.starting:
                 warnings.append({"code": "store_unsettled", "message": "The realm's store could not be checked: its main "
                                  f"file {r.realm_id}.sqlite could not be read steadily for 500 ms."})

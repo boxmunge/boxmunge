@@ -16,8 +16,9 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
+from boxmunge import safe_text
 from boxmunge.commands.health_cmd import HealthCheck
-from boxmunge.health_checks import identity_box, identity_journal
+from boxmunge.health_checks import identity_box, identity_journal, identity_start_up
 from boxmunge.health_checks.identity_findings import Findings as _Findings, as_root, utc as _utc
 from boxmunge.identity import gate_probe, host_paths, realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal
@@ -149,6 +150,10 @@ def _instance_warning(w: dict, found: _Findings) -> None:
         found.add("warn", "The identity service's signing log is full, so it records totals instead of each "
                           f"signature. Sign-in keeps working ({w['message']})",
                   "nothing to do: full detail resumes by itself once the oldest records are 7 days old")
+    elif code == identity_start_up.RUN_DIR_REFUSED:
+        identity_start_up.run_dir_findings(w, found)
+    elif code == identity_start_up.SET_ASIDE:
+        identity_start_up.gone_realm_findings(w, found)
     else:
         raise ValueError(f"unknown identity service warning code {code!r}")
 
@@ -163,6 +168,13 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
         found.add("error", f"Sign-in for realm {name} is paused: its data upgrade failed at start-up. "
                            f"The identity service tries again at every start. {why}".rstrip(),
                   identity_box.ROLLBACK)
+    elif state == identity_start_up.START_UP_FAILED:
+        identity_start_up.set_aside_findings(row, _restore(name), found)
+    elif state == "awaiting_finalise":
+        said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"] if w["code"] == "intent_open")
+        found.add("error", f"Realm {name} is awaiting finalise: a restore of it isn't finished, and nothing finishes "
+                           f"it by itself, so it is not serving sign-ins.{said}",
+                  f"run the restore again: {_restore(name, '<snapshot>')} (without a snapshot it lists them)")
     elif state not in ("ready", STARTING):   # starting: see _admin_findings
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
                   _restore(name, "--pre-upgrade") if state == "journal_too_new" else _restore(name))
@@ -220,10 +232,15 @@ def _warning(name: str, w: dict, found: _Findings, state: str) -> None:
     elif code == "migration_failed":
         found.add("warn", f"Realm {name} reports a failed data upgrade ({w['message']}) but is {state.replace('_', ' ')}.",
                   "roll the box back or upgrade again as for a paused realm, then check this row again")
-    elif code == identity_box.STORE_UNSETTLED:
-        return   # judged by whether it lasts (identity_box.unsettled_findings)
+    elif code in (identity_box.STORE_UNSETTLED, identity_start_up.NOT_READ_IN_TIME):
+        return   # judged with the realm's state (identity_box.unsettled_findings)
+    elif code == identity_start_up.SET_ASIDE:
+        return   # reported with the realm's state in _realm_problems
+    elif identity_start_up.store_findings(name, w, _restore(name), found):
+        return
     elif code == "intent_open":
-        return   # a deploy resumes it; boxmunge's own intent age is judged in _members
+        return   # a deploy resumes it (boxmunge's own intent age is judged in _members); a restore's
+        #          is reported with the realm's state in _realm_problems
     elif code not in _FROM_SIGNER:
         raise ValueError(f"realm {name}: unknown health warning code {code!r}")
 

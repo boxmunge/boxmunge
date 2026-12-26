@@ -82,6 +82,11 @@ def realm_lines(health: dict) -> tuple[list[str], list[str]]:
             text = (f"Sign-in for realm {realm} is paused: its data upgrade failed at start-up "
                     f"(migration_failed); identity service {version} tries again at every start. Roll the "
                     f"box back to the previous release, or upgrade again once a fixed release is out.")
+        elif state == "start_up_failed":
+            text = (f"Sign-in for realm {realm} is paused: identity service {version} stopped twice while it was "
+                    f"starting this realm, so it set the realm aside and its data is kept. Try it again with: sudo "
+                    f"boxmunge-server identity retry-start-up. If it is set aside again, restore it with: sudo "
+                    f"boxmunge-server identity restore {realm} <snapshot> (without a name it lists them).")
         else:   # journal_too_new
             text = (f"Sign-in for realm {realm} is paused: its journal was written by a newer identity "
                     f"service than {version}. Upgrade again.")

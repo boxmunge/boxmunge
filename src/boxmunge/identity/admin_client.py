@@ -24,9 +24,9 @@ from boxmunge.ulid import generate_ulid
 ADMIN_SOCKET = "/run/boxmunge-idp/admin/admin.sock"
 MAX_LINE = 524_288
 DEFAULT_TIMEOUT = 10.0
-LONG_TIMEOUT = 45.0
-# These read or convert a whole realm store, so they take longer the more members it has.
-LONG_OPS = ("export.snapshot", "restore.finalise")
+# These read or convert a whole realm store. An export answers within 100 s. A finalise has no
+# time limit of its own; giving up on it early would only make the owner run the restore again.
+TIMEOUTS = {"export.snapshot": 120.0, "restore.finalise": 900.0}
 ACTORS = ("operator:ssh", "operator:supervisor")
 
 
@@ -129,7 +129,7 @@ class AdminClient:
             raise IdentityRefusal(op, "request_too_large", None,
                                   f"The {op} request is {len(line)} bytes; the limit is 524,288.",
                                   "Declare fewer clients, routes or roles in this realm.")
-        timeout = LONG_TIMEOUT if op in LONG_OPS else DEFAULT_TIMEOUT
+        timeout = TIMEOUTS.get(op, DEFAULT_TIMEOUT)
         try:
             raw = self.transport.exchange(line, timeout)
         except socket.timeout as exc:
@@ -178,7 +178,7 @@ _LIST_ROW_READY = ("display_name", "revision", "clients", "users_active")
 # The only states whose counts may be null: a restore awaiting finalise, the
 # not-ready ones and a start-up still at work. Every other state, `ready` and any the schemas add, must count.
 NULLABLE_STATES = frozenset({"awaiting_finalise", "store_too_new", "store_not_migrated", "journal_too_new",
-                             "starting"})
+                             "starting", "start_up_failed"})
 _HEALTH_ROW_READY = ("store_schema", "active_kid", "key_rotation_due_at")
 
 

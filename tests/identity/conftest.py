@@ -11,6 +11,8 @@ from boxmunge.commands import identity_admin_cmd, identity_ensure
 from boxmunge.identity import image_check
 from boxmunge.identity.image_pin import IdpPin, load_source
 
+from tests.identity import contract_next
+
 REAL_START_SERVICE = identity_ensure.start_service
 REAL_STOP_SERVICE = identity_admin_cmd.stop_service
 REAL_SHIP_RETIREMENT = identity_admin_cmd.ship_retirement
@@ -32,3 +34,12 @@ def _release_image_pin(monkeypatch):
     file finds the pin a release would carry (its source is image_source.json)."""
     monkeypatch.setattr(image_check, "box_pin",
                         lambda: IdpPin("sha256:" + "4" * 64, load_source(), False))
+
+
+@pytest.fixture
+def contract_28(monkeypatch, tmp_path_factory):
+    """The names contract 2.8 adds (contract_next), for as long as the vendored schemas lack them."""
+    contract_next.install(monkeypatch, tmp_path_factory.mktemp("schemas"))
+    yield
+    monkeypatch.undo()
+    contract_next.clear()

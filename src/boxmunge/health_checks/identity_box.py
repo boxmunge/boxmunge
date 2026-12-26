@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge import safe_text
 from boxmunge.health_checks.identity_findings import Findings, as_root, logs
+from boxmunge.health_checks.identity_start_up import NOT_READ_IN_TIME, UNREADABLE
 from boxmunge.identity import host_paths
 from boxmunge.identity.idp_starting import ADMIN_STARTING
 
@@ -94,10 +95,15 @@ def starting_findings(started_at: datetime, now: datetime, warnings: list[dict],
 def unsettled_findings(row: dict, before: str | None, found: Findings) -> None:
     """A realm `starting` by itself: the service could not check its data and tries again at
     every op. Normally that passes at once, so a note, and a warning when the last health run
-    (`before`, its detail) said it too. Never an error, as for starting_findings."""
+    (`before`, its detail) said it too. Never an error, as for starting_findings. A file the
+    service can't read has its own warning (identity_start_up), and one it didn't get through
+    in time stays a note: it is large or the disk is busy, and the next look goes on."""
     name = row["realm"]
+    codes = {w["code"] for w in row["warnings"]}
+    if UNREADABLE in codes:
+        return
     text = f"Realm {name}'s data {UNSETTLED_TEXT}"
-    if before is None or text not in before:
+    if before is None or text not in before or (NOT_READ_IN_TIME in codes and STORE_UNSETTLED not in codes):
         found.notes.append(f"{text}; the identity service tries again by itself.")
         return
     said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"] if w["code"] == STORE_UNSETTLED)

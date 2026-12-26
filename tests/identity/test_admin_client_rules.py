@@ -150,8 +150,8 @@ def test_a_slow_answer_is_an_internal_refusal_naming_the_op(server, monkeypatch)
 
 @pytest.mark.parametrize("op, args, seconds", [
     ("ping", {}, 10.0),
-    ("export.snapshot", {"realm": "shop"}, 45.0),
-    ("restore.finalise", {"realm": "shop"}, 45.0),
+    ("export.snapshot", {"realm": "shop"}, 120.0),
+    ("restore.finalise", {"realm": "shop"}, 900.0),
 ])
 def test_ops_that_work_through_a_whole_store_get_longer(op, args, seconds):
     class Silent:
