@@ -140,8 +140,10 @@ def test_a_restore_that_left_its_file_behind_is_named_though_the_realm_serves(bo
     _restoring(box, "community")
     got, file = run(*box), host_paths.identity_root(box[0]) / "backups" / "finalise-community.json"
     assert got.status == "warn" and "Realm community serves sign-ins, but its last restore did not record" in got.detail
-    assert "may not have their new OIDC secrets: run it again" in got.detail
-    assert "identity restore community <snapshot>" in got.detail and f"did finish, remove {file} as root" in got.detail
+    # The safe steps first; the restore, which loses data again, last.
+    steps = ["wait for it", "sign in to each member app", "identity reconcile community",
+             "identity rotate-secret <project> and the redeploy", f"rm {file}", "run the restore again"]
+    assert [got.detail.index(s) for s in steps] == sorted(got.detail.index(s) for s in steps), got.detail
 
 
 @pytest.mark.parametrize("state, status", [("ready", "ok"), ("awaiting_finalise", "error")])

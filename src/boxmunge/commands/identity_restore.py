@@ -371,7 +371,7 @@ class Restore:
             mark(f"The restore of realm {args.realm} stopped while it was replacing the realm's data (the box "
                  f"restarted, for example). {STAYS_DOWN}")
             intact = False
-        clear_probation_if_active(self.paths, "identity restore")   # nothing left can refuse; nothing touched yet
+        clear_probation_if_active(self.paths, "identity restore")   # all is asked and checked; the steps below can still fail
         try:
             self.runtime.stop()
             try:
@@ -513,10 +513,11 @@ class Restore:
                     self.out(text)
                 raise Refused(f"Realm {args.realm} was finalised and serves again, but restoring its "
                               f"configuration stopped: {exc}",
-                              f"Run: sudo boxmunge-server identity reconcile {args.realm}, then deploy each "
-                              f"member project ({', '.join(m.project for m in members)}). boxmunge health names this "
-                              f"restore as possibly unfinished until you then remove "
-                              f"{self.store.root.path / file_name(args.realm)} as root, or run the restore again.") from exc
+                              f"Run: sudo boxmunge-server identity reconcile {args.realm}, then for each member "
+                              f"project ({', '.join(m.project for m in members)}) boxmunge identity rotate-secret "
+                              f"<project> and the redeploy it prints, or only a deploy where it finds no client. "
+                              f"boxmunge health names this restore as possibly unfinished until you then remove "
+                              f"{self.store.root.path / file_name(args.realm)} as root.") from exc
         for text in after.lines:
             self.out(text)
         failures = list(after.failures)
