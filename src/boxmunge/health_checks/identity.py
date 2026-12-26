@@ -202,9 +202,10 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
     elif state == "ready" and restore_file is not None:
         found.add("warn", f"Realm {name} serves sign-ins, but its last restore did not record that it finished "
                           f"({restore_file} is still there), so its apps may lack their new OIDC secrets.",
-                  f"if a restore of it is running now, wait for it. Otherwise sign in to each member app (boxmunge "
-                  f"identity realms lists them). Where that fails, {_reconcile(name)}, then for each app run boxmunge "
-                  f"identity rotate-secret <project> and the redeploy it prints. Once every app signs in, "
+                  f"if a restore of it is running now, wait for it. Otherwise {_reconcile(name)}, whether or not "
+                  f"the apps work; then sign in to each member app (boxmunge identity realms lists them), and where "
+                  f"that fails run boxmunge identity rotate-secret <project> and the redeploy it prints, or only a "
+                  f"deploy where it finds no client. Once every app signs in, "
                   f"{as_root(f'rm {restore_file}')}. Only if that doesn't help, run the restore again: everything since "
                   f"its snapshot is lost once more. IDENTITY.md, \"A restore that stopped near its end\", says more")
     elif state not in ("ready", STARTING):   # starting: see _admin_findings

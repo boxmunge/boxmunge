@@ -141,7 +141,7 @@ def test_a_restore_that_left_its_file_behind_is_named_though_the_realm_serves(bo
     got, file = run(*box), host_paths.identity_root(box[0]) / "backups" / "finalise-community.json"
     assert got.status == "warn" and "Realm community serves sign-ins, but its last restore did not record" in got.detail
     # The safe steps first; the restore, which loses data again, last.
-    steps = ["wait for it", "sign in to each member app", "identity reconcile community",
+    steps = ["wait for it", "identity reconcile community", "sign in to each member app",
              "identity rotate-secret <project> and the redeploy", f"rm {file}", "run the restore again"]
     assert [got.detail.index(s) for s in steps] == sorted(got.detail.index(s) for s in steps), got.detail
 
