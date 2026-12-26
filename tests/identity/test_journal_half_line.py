@@ -3,6 +3,7 @@
 at its next start, so the file gets shorter by what was never a whole entry."""
 import pytest
 
+from boxmunge.commands.identity_restore import Refused
 from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.backup_store import INSTANCE
@@ -10,6 +11,8 @@ from boxmunge.identity.idp_runtime import HostRuntime
 from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.journal_ship import tick
 from tests.identity.backup_box import IdentityBox
+from tests.identity.backup_fakes import FakeRuntime
+from tests.identity.test_identity_restore import Run, _finalise_args, _snapshot
 from tests.identity.test_reconcile import manifest
 
 HALF = b'{"jv":1,"seq":3,"at":"2026-12-'
@@ -54,3 +57,36 @@ def test_the_copy_and_the_head_follow_a_journal_that_lost_its_half_line(ibox, mo
     state, _ = tick(ibox.backups())
     assert state["failures"] == state["errors"] == []
     assert (ibox.store.head(INSTANCE)["seq"], ibox.store.head(INSTANCE)["hash"]) == (head["seq"], head["hash"])
+
+
+class HalfJournal(FakeRuntime):
+    """The box's instance journal is one half line, read as the real runtime reads it."""
+
+    def __init__(self, box):
+        super().__init__(box.fake)
+        self.host = HostRuntime(box.paths)
+        (host_paths.journal_dir(box.paths) / "instance.jsonl").write_bytes(HALF)
+
+    def read_journal(self, name):
+        return self.host.read_journal(name) if name == "instance.jsonl" else super().read_journal(name)
+
+
+def test_a_restore_puts_the_newest_copy_over_a_journal_of_one_half_line(ibox):
+    snap = _snapshot(ibox)
+    run = Run(ibox, runtime=HalfJournal(ibox))
+    assert run("shop", snap, "--yes") == 0
+    assert "place_journal instance.jsonl" in run.runtime.calls and "ends at entry 0: placing the newer" in run.text()
+    head = ibox.store.head(INSTANCE)
+    assert _finalise_args(ibox)[0]["expected_instance_head"] == {"seq": head["seq"], "hash": head["hash"]}
+
+
+def test_a_restore_asks_when_no_copy_can_take_the_place_of_a_journal_of_one_half_line(ibox):
+    snap = _snapshot(ibox)
+    for name in ibox.store.journals(INSTANCE).names():
+        ibox.store.journals(INSTANCE).remove_name(name)
+    assert ibox.store.journal_records(INSTANCE) == [] and ibox.store.head(INSTANCE)["seq"] > 0
+    run = Run(ibox, runtime=HalfJournal(ibox))              # the question is not answered
+    with pytest.raises(Refused):
+        run("shop", snap)
+    assert "Neither this box nor its newest copy has an instance journal with entry" in run.text()
+    assert run.runtime.calls == [] and _finalise_args(ibox) == []
