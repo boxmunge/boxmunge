@@ -11,7 +11,8 @@ from boxmunge.identity.journal_copies import JournalCopyError
 
 JOURNAL_LIMIT = 256 * 1024 * 1024
 STATE = "state.json"
-NOT_READY = ("awaiting_finalise", "store_too_new", "store_not_migrated", "journal_too_new")
+NOT_READY = ("awaiting_finalise", "store_too_new", "store_not_migrated", "journal_too_new",
+             "start_up_failed")
 LOCK_WAIT = 15 * 60         # a shipping tick that is copying off-box finishes well inside this
 BROKEN_COPY = "broken_copy"      # an error's kind: the journal doesn't extend the last copy kept
 LOST_INSTANCE = "lost_instance"  # an error's kind: the instance journal lacks the newest entry this box saw

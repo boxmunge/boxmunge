@@ -226,6 +226,56 @@ def test_no_answer_to_finalise_says_the_realm_may_serve_and_a_second_restore_com
         assert _secret(two, "shop") == two.fake.realms["shop"].clients["shop"].secret != old
 
 
+@pytest.mark.parametrize("yes", [False, True])
+def test_a_rerun_after_no_answer_asks_about_changes_that_never_reached_the_journal(two, monkeypatch, yes):
+    """The interrupted finalise stays open; run again, the service checks once more what may not
+    have reached the journal, and the owner decides (contract 2.9)."""
+    snap = _snapshot(two)
+    first = Run(two, answers=["shop"])
+    lost = NoAnswer("restore.finalise", "internal", None, "The identity service didn't answer.", "Retry.")
+    calls = []
+
+    def ends(op, args, real=first.restore.idp.call):
+        if op != "restore.finalise":
+            return real(op, args)
+        raise lost
+    monkeypatch.setattr(first.restore.idp, "call", ends)
+    with pytest.raises(Refused, match="didn't answer"):
+        first("shop", snap)
+    assert two.fake.realms["shop"].state == "awaiting_finalise"
+
+    again = Run(two, answers=["shop", "shop"])
+
+    def asks(op, args, real=again.restore.idp.call):
+        if op == "restore.finalise":
+            calls.append(dict(args))
+            if not args.get("accept_journal_gap"):
+                raise IdentityRefusal(op, "conflict", "/args/accept_journal_gap",
+                                      "Changes may not have reached the journal.", "Accept the gap.")
+            return {**real(op, args), "journal": "gap"}
+        return real(op, args)
+    monkeypatch.setattr(again.restore.idp, "call", asks)
+    if yes:
+        with pytest.raises(Refused, match="--yes stops here"):
+            again("shop", snap, "--yes")
+        assert len(calls) == 1 and two.fake.realms["shop"].state == "awaiting_finalise"
+        return
+    assert again("shop", snap) == 0
+    assert len(again.asked) == 2 and "accept the gap" in again.asked[1]
+    assert calls[1] == {**calls[0], "accept_journal_gap": True} and len(calls) == 2
+    assert "Finalised realm shop: journal incomplete (the gap was accepted), " in again.text()
+    assert again.runtime.calls.count("place_snapshot") == 1 and two.fake.realms["shop"].state == "ready"
+
+
+def test_a_set_aside_realm_is_restored(two):
+    from tests.identity.fake_idp import SET_ASIDE
+    snap = _snapshot(two)
+    two.fake.set_state("shop", SET_ASIDE)
+    run = Run(two, answers=["shop", "shop"])
+    assert run("shop", snap) == 0
+    assert two.fake.realms["shop"].state == "ready" and "Finalised realm shop" in run.text()
+
+
 def test_a_refusal_after_the_gap_is_accepted_says_the_realm_stays_paused(two, monkeypatch):
     snap = _snapshot(two)
     run = Run(two, answers=["shop", "shop"], runtime=_rebuilt(two, keep_journals=False))

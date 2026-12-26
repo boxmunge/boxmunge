@@ -3,10 +3,10 @@
 `CONTRACT.md`, `resource-budget.json`, `resource-budget.schema.json`, `schemas/` and `vectors/` are a
 copy of `contract/v2/` from the identity service repository (niobiumm), taken at:
 
-- tag: `contract-v2.5` (also the `m6.1` milestone tag)
-- tag object: `f2e1a90f8666008b13b13c66b0485461f392cdb5`
-- commit: `ea1695bc76e6b26e95bf443f751440f6823dc952`
-- `CONTRACT.md` sha256: `a9899e2c99da39bc2e58c331e04c73d09b5f2f1ecca0b689584f1df3ac6b195f`
+- tag: `contract-v2.9` (also the `m10` milestone tag)
+- tag object: `67aa9af77890d54ea030653255dff881e2f96353`
+- commit: `109e40b79c67e9027c2985354236d47798718f33`
+- `CONTRACT.md` sha256: `606c1717368caba09213e5052b340708cab1ff84e37a98a23f70808f5900a6b7`
 
 The copy is byte-identical to the tag, and every file was checked against the identity
 repository's `contract/FROZEN.sha256` before copying.
@@ -19,6 +19,12 @@ warning `admin_starting`, and ops that need the stores are refused with the code
 Contract 2.5 adds the realm warning `store_unsettled`: `admin` could not check that one realm's
 store, so the realm is `starting` by itself and its ops are refused with `admin_starting` until a
 check succeeds.
+Contracts 2.6 to 2.8 add the realm state `start_up_failed` and the op `realm.retry_start_up`,
+`starting_reason` in `realm.status` and `realm.list`, the error codes `snapshot_changed`,
+`store_settling`, `store_too_large` and `export_too_slow`, and warnings for a store that can't be
+read or exported well and for a refused `admin` run directory.
+Contract 2.9 changes no schema: it says when an interrupted `restore.finalise` goes on, asks again
+or is ended, and changes `front`'s limits and the enrolment page.
 The image label `niobiumm.contract` and `health.contract` stay `2`.
 
 Do not edit these files here: a change to the contract is a new tagged version, vendored the

@@ -30,6 +30,10 @@ def state_note(realm: str, state: str) -> str | None:
                               f"{ROOT_FIX.format(realm=realm)}, or upgrade again.",
         "starting": f"Realm {realm} is starting: the identity service is finishing its start-up work or checking the realm's data, normally in "
                     f"seconds. Nothing to do; if `{check}` still says so after 10 minutes, boxmunge health says why.",
+        "start_up_failed": f"Sign-in for realm {realm} is paused: the identity service stopped twice while it was "
+                           f"starting this realm, so it set the realm aside. Its data is kept. Try it again with: "
+                           f"sudo boxmunge-server identity retry-start-up. If it is set aside again, restore it with: "
+                           f"sudo boxmunge-server identity restore {realm} <snapshot>.",
         "journal_too_new": f"Sign-in for realm {realm} is paused: its journal is newer than this identity "
                            f"service understands. Upgrade boxmunge; see boxmunge health.",
     }

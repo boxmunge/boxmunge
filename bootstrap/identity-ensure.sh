@@ -3,9 +3,9 @@
 # Root's identity entry, refreshed with the other helpers on install and upgrade.
 # The wrapper checks the verb and the shape of its first argument; the Python
 # helper validates every argument again. Root-only verbs (and the gate probe)
-# are refused for the deploy user; restore, brand-clear, keys-rotate and
-# journal-quota are the owner's too (the helper itself checks their arguments). Only retire and offbox-adopt (the typed realm
-# name) and invite (an optional name hint, kept off argv) keep stdin; every
+# are refused for the deploy user; restore, brand-clear, keys-rotate,
+# journal-quota and retry-start-up are the owner's too (the helper itself checks
+# their arguments). Only retire and offbox-adopt (the typed realm name) and invite (an optional name hint, kept off argv) keep stdin; every
 # other verb runs with stdin closed.
 set -euo pipefail
 : "${BOXMUNGE_ROOT:?}"
@@ -22,6 +22,10 @@ case "$1" in
         [ "$#" -eq 1 ] || die 'probe takes no arguments'
         [ "${SUDO_USER:-}" != deploy ] \
             || die "probe is the owner's step; as the supervisor run: sudo $0 probe" ;;
+    retry-start-up)
+        [ "$#" -eq 1 ] || die 'retry-start-up takes no arguments'
+        [ "${SUDO_USER:-}" != deploy ] \
+            || die "retry-start-up is the owner's step; as the supervisor run: sudo boxmunge-server identity retry-start-up" ;;
     ensure|commit|revert|leave|membership|status|rotate|invite|members|disable|enable|reinvite) ;;
     reconcile|retire|prune|offbox-adopt|restore|brand-clear)
         SHOWN=$1; [ "$1" != brand-clear ] || SHOWN='brand clear'
@@ -37,9 +41,9 @@ case "$1" in
             || die "journal-quota is the owner's step; as the supervisor run: sudo boxmunge-server identity journal-quota <realm> <MiB>"
         [ "$#" -eq 3 ] || die 'usage: journal-quota <realm> <MiB>'
         case "$3" in ''|*[!0-9]*) die 'usage: journal-quota <realm> <MiB>' ;; esac ;;
-    *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune offbox-adopt restore brand-clear keys-rotate journal-quota" ;;
+    *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune offbox-adopt restore brand-clear keys-rotate journal-quota retry-start-up" ;;
 esac
-if [ "$1" != realms ] && [ "$1" != probe ]; then
+if [ "$1" != realms ] && [ "$1" != probe ] && [ "$1" != retry-start-up ]; then
     [ "$#" -ge 2 ] || die "$1 needs a project or realm name"
     case "$2" in ''|-*|*[!a-z0-9-]*)
         die 'project and realm names must be lowercase letters, digits and hyphens' ;;

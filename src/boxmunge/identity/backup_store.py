@@ -11,6 +11,7 @@ Layout under `<root>/identity/backups/` (root 0700, host_paths.backups_dir):
                                  past entries the owner accepted as lost (its `accepted`)
     state.json                   what the shipping timer last did (health reads it)
     image-switches.json          identity image switches (pre-upgrade retention)
+    finalise-<realm>.json        the arguments of an unfinished restore (finalise_record)
 
 Each `.age` file has a plaintext record beside it naming what it holds
 (hashes, journal heads, times): never a secret. The off-box copy mirrors

@@ -10,16 +10,21 @@ takes the owner and group of the directory it lands in.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Protocol
 
-from boxmunge.identity import host_paths
+from boxmunge.identity import host_paths, idp_starting
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
-from boxmunge.identity.idp_starting import LOOK, START_UP_WAIT, StillStarting, once_started
+from boxmunge.identity.admin_starts import AdminStarts
+from boxmunge.identity.idp_starting import LOOK, START_UP_WAIT, StillStarting, once_started, service_starting
 from boxmunge.identity.journal_copies import Parsed, parse
 from boxmunge.identity.root_dir import RootDir, RootDirError
+from boxmunge.state import StateError
 
 READY_WAIT_SECONDS = START_UP_WAIT
+SIDE_FILES = ("-wal", "-shm", "-journal")
+INSTANCE_JOURNAL = "instance.jsonl"
 
 
 class IdpRuntimeError(Exception):
@@ -37,10 +42,11 @@ class PlaceError(IdpRuntimeError):
 class Runtime(Protocol):
     def stop(self) -> None: ...
     def start(self) -> None: ...
+    def revive(self) -> bool: ...
     def resume_unit(self) -> str | None: ...
     def has_journal(self, name: str) -> bool: ...
     def read_journal(self, name: str) -> Parsed: ...
-    def place_snapshot(self, realm_id: str, plain_fd: int) -> None: ...
+    def place_snapshot(self, realm_id: str, plain_fd: int, before_replace: Callable[[], None]) -> None: ...
     def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None: ...
 
 
@@ -58,6 +64,7 @@ def _copy(src: int, dst: int) -> int:
 @dataclass
 class HostRuntime:
     paths: object
+    starts: AdminStarts = field(init=False)     # set by `start`
 
     def stop(self) -> None:
         """Front, then admin, then signer (identity.service): nothing is staged after
@@ -75,7 +82,16 @@ class HostRuntime:
         from boxmunge.identity import service
         try:
             service._prepare_host(self.paths)
-            service.start_idp_in_order()
+            self.starts = AdminStarts(service.Docker(), self.paths)
+            service.start_idp_in_order(self.starts)
+        except service.start_errors() as exc:
+            raise IdpRuntimeError(str(exc)) from exc
+
+    def revive(self) -> bool:
+        """After `start`: start admin again if it ended by itself during its start-up work."""
+        from boxmunge.identity import service
+        try:
+            return self.starts.again()
         except service.start_errors() as exc:
             raise IdpRuntimeError(str(exc)) from exc
 
@@ -100,28 +116,44 @@ class HostRuntime:
     def has_journal(self, name: str) -> bool:
         return self._journals().has(name)
 
-    def place_snapshot(self, realm_id: str, plain_fd: int) -> None:
+    def place_snapshot(self, realm_id: str, plain_fd: int, before_replace: Callable[[], None]) -> None:
         """data/realms/<realm_id>.sqlite becomes the snapshot; its -wal, -shm and -journal go (§9.2.2).
-        The snapshot is renamed into place first: until then the old store and its
-        side files are untouched (PlaceError intact=True); after it, the side files
-        belong to no store and are removed (a failure there is intact=False)."""
+        Every step is on the disk before the next, so a power cut never leaves the snapshot beside
+        the old store's side files. The whole snapshot is written under a temporary name first; a
+        failure up to there, or in `before_replace` (which records that the service must not
+        start), leaves the old store as it was (PlaceError intact=True). Then the side files go,
+        and with -wal may go changes the old store still needed, so from there on it is
+        intact=False. The rename into place comes last."""
         stores = self._stores()
+        name = f"{realm_id}.sqlite"
+        replacing = False
         try:
-            with stores.new_file(f"{realm_id}.sqlite", replace=True, mode=0o660, owner=stores.owner()) as fd:
+            for left in stores.names():     # what a power cut left of an earlier placement
+                if left.startswith(f".{name}.") and left.endswith(".tmp"):
+                    stores.remove_name(left)
+            with stores.new_file(name, replace=True, mode=0o660, owner=stores.owner()) as fd:
                 _copy(plain_fd, fd)
-        except (OSError, RootDirError) as exc:
+                os.fsync(fd)
+                before_replace()
+                replacing = True
+                for side in SIDE_FILES:
+                    stores.remove_name(f"{name}{side}", missing_ok=True)
+        except (OSError, RootDirError, StateError) as exc:
+            if replacing:
+                raise PlaceError(f"the old store in {stores.path} could not be replaced by it: {exc}",
+                                 intact=False) from exc
             raise PlaceError(f"the snapshot could not be written to {stores.path}: {exc}", intact=True) from exc
-        try:
-            for side in ("-wal", "-shm", "-journal"):
-                stores.remove_name(f"{realm_id}.sqlite{side}", missing_ok=True)
-        except (OSError, RootDirError) as exc:
-            raise PlaceError(f"the old store's -wal, -shm or -journal file in {stores.path} could not be removed: {exc}",
-                             intact=False) from exc
 
     def read_journal(self, name: str) -> Parsed:
-        """The journal at journal/<name>; JournalCopyError if it isn't one."""
+        """The journal at journal/<name>; JournalCopyError if it isn't one. In the instance journal a
+        last line without its newline was cut short by a power cut; the service drops it when it
+        next starts (contract v2 §6.23), so it isn't read here either. A realm's journal has no
+        such rule: the service settles it from its own record of what was interrupted."""
         from boxmunge.identity.backup_state import JOURNAL_LIMIT
-        return parse(self._journals().read(name, JOURNAL_LIMIT), f"journal/{name}")
+        data = self._journals().read(name, JOURNAL_LIMIT)
+        if name == INSTANCE_JOURNAL:
+            data = data[:data.rfind(b"\n") + 1]
+        return parse(data, f"journal/{name}")
 
     def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None:
         """A journal copy at journal/<name>: where none is (a rebuilt box, §9.2.3), or with
@@ -131,18 +163,26 @@ class HostRuntime:
             _copy(plain_fd, fd)
 
 
-def wait_for_realm(idp: AdminClient, realm: str, *, wait: float = READY_WAIT_SECONDS) -> dict:
-    """realm.status once the containers just started answer and their start-up work is done."""
+def wait_for_realm(idp: AdminClient, realm: str, revive: Callable[[], bool], *,
+                   wait: float = READY_WAIT_SECONDS) -> dict:
+    """realm.status once the containers just started answer, their start-up work is done and the
+    realm itself could be read. `revive` is the runtime's."""
+    until = idp_starting.clock() + wait
     try:
-        return once_started(idp, "realm.status", {"realm": realm}, wait=wait, containers_starting=True)
+        once_started(idp, "health", {}, wait=wait, revive=revive,
+                     starting=lambda _, result: service_starting(result))
+        return once_started(idp, "realm.status", {"realm": realm}, wait=max(0.0, until - idp_starting.clock()),
+                            revive=revive)
     except StillStarting as exc:
-        raise IdpRuntimeError(f"The snapshot is in place, but the identity service is still finishing its start-up "
-                              f"work after {wait:g} s, so the restore of realm {realm} waits to be finished (it "
-                              f"has not failed). {LOOK} Once health no longer says it is starting, run the same "
-                              f"restore again to finish it.") from exc
+        doing = ("is still finishing its start-up work" if exc.op == "health"
+                 else f"still can't read realm {realm}'s data")
+        raise IdpRuntimeError(f"The snapshot is in place, but the identity service {doing} after {wait:g} s, so the "
+                              f"restore of realm {realm} waits to be finished (it has not failed). {LOOK} Once "
+                              f"health no longer says it is starting, run the same restore again to finish it."
+                              ) from exc
     except IdentityRefusal as exc:
         if exc.op not in ("connect", "exchange") and exc.code != "internal":
             raise
-        raise IdpRuntimeError(f"The identity service didn't answer within {wait:g} s of starting "
+        raise IdpRuntimeError(f"The identity service gave no usable answer after it was started "
                               f"({exc.message}). Check boxmunge health; the realm stays paused until "
                               f"the restore is finalised.") from exc

@@ -25,6 +25,7 @@ Owner's steps, as root (sudo boxmunge-server identity ...):
        boxmunge identity keys-rotate <realm> [--retire-previous-now]
        boxmunge identity brand clear <realm>
        boxmunge identity journal-quota <realm> <MiB>
+       boxmunge identity retry-start-up
 
 Application identity: the realms (shared sign-in) that projects with an
 identity: block belong to. These run over SSH and reach the identity
@@ -34,7 +35,7 @@ realms lists each realm: its state, auth host, users and member projects.
 status shows one project's realm, state, roles, OIDC clients and brand,
 with any contrast advice for the brand's colours. A realm that is not
 ready (awaiting_finalise, store_too_new, store_not_migrated,
-journal_too_new) serves no sign-in; status says why and what to do. A
+journal_too_new, start_up_failed) serves no sign-in; status says why and what to do. A
 realm that is starting waits for the identity service to finish its
 start-up work, normally for seconds.
 invite prints a one-time enrolment link, with its # fragment, its expiry
@@ -67,6 +68,8 @@ suspected key leak. brand clear returns a realm to the built-in look; a
 project whose manifest still declares brand puts it back on its next
 deploy. journal-quota sets how large a realm's journal may grow (64 to
 65536 MiB, 1024 unless set); a journal never shrinks, and at its quota new
-sign-ups and other new access are refused. If the gate probe fails after a Caddy change, revert the Caddy
+sign-ups and other new access are refused. retry-start-up tries every realm
+again that the identity service set aside (start_up_failed); admin
+operations pause briefly and sign-in for the other realms goes on. If the gate probe fails after a Caddy change, revert the Caddy
 approval with: {CADDY_APPROVAL_REVERT}.""",
 }

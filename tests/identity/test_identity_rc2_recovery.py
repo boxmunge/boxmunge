@@ -173,14 +173,14 @@ def test_after_a_reboot_the_printed_rerun_finishes_and_leaves_the_unit_active(ib
     snap = _snapshot(ibox)
     with pytest.raises(Refused) as failed:
         Run(ibox, runtime=FailingPlace(ibox.fake, intact=False))("shop", snap, "--yes")
-    assert "Clear the cause named above, then run the restore again" in str(failed.value)
+    assert "Clear the cause named above first. Run the restore again" in str(failed.value)
     assert "Fix what it names" not in str(failed.value)
 
     run_dirs: set[str] = set()                    # the reboot: tmpfs empty, the unit failed
     unit = {"state": "failed", "calls": []}
     monkeypatch.setattr(service, "_prepare_host", lambda paths: run_dirs.update(host_paths.RUN_DIRS))
 
-    def start_in_order():
+    def start_in_order(starts):
         if not run_dirs:
             raise service.ServiceError("docker start boxmunge-idp-signer failed: bind source path does not exist: "
                                        "/run/boxmunge-idp/signer")

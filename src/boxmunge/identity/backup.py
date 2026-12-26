@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from boxmunge.identity import host_paths
+from boxmunge.identity import export_snapshot, host_paths
 from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.backup_retention import Retention
 from boxmunge.identity.backup_state import CollectError, hash_fd
@@ -64,7 +64,7 @@ class Backups(JournalCollecting, Retention, Shipping):
     # ---- snapshots ------------------------------------------------------------
     def snapshot(self, realm: str, kind: str, for_pin: str | None = None) -> dict:
         """export.snapshot of one realm, stored and encrypted; journal.export is the caller's next step."""
-        result = self.idp.call("export.snapshot", {"realm": realm})
+        result = export_snapshot.take(self.idp, realm)
         try:
             if result["journal_head"]["seq"] == 0:
                 raise CollectError(f"The snapshot of realm {realm} can't be tied to its journal, so it was not kept. "
