@@ -210,10 +210,10 @@ def _recreate(paths: BoxPaths) -> None:
 def _audit(paths: BoxPaths, from_image: str, to_image: str, probe_passed: bool | None,
            probe_said: str = "", *, failed: str | None = None) -> None:
     from boxmunge.api.audit import AuditLog, audit_record
-    from boxmunge.log import log_error, log_operation
+    from boxmunge.log import log_error, log_operation, log_warning
     if failed is None:
         message = f"Caddy reverted from {from_image} to {to_image}; gate probe {probe_said}"
-        log_operation("supply-chain", message, paths)
+        (log_warning if probe_passed is None else log_operation)("supply-chain", message, paths)
     else:
         message = (f"Caddy's approval and override were reverted from {from_image} to {to_image}, but the "
                    f"revert did not finish: {failed}")

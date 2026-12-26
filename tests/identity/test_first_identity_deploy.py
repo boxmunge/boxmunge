@@ -12,10 +12,11 @@ import pytest
 
 from boxmunge import ui_sites
 from boxmunge.commands import identity_ensure as helper
-from boxmunge.identity import auth_sites, gate_probe, host_paths, realms, service
+from boxmunge.identity import auth_sites, gate_probe, gate_probe_cmd, host_paths, realms, service
 from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.gate_probe_checks import Problem
 from boxmunge.paths import BoxPaths
+from boxmunge.state import StateError
 from tests.identity.conftest import REAL_SERVE_AUTH_HOSTS, REAL_START_SERVICE
 from tests.identity.test_gate_probe import IMAGE, run_digest
 from tests.identity.test_reconcile import Box, manifest
@@ -117,6 +118,23 @@ def test_a_probe_unit_that_cannot_start_or_run_refuses_naming_its_journal(probe_
     with pytest.raises(service.ServiceError, match=f"journalctl -u {service.PROBE_UNIT}"):
         _probed(probe_paths, unit, monkeypatch)
     assert gate_probe.deploy_blocked(probe_paths) is not None
+
+
+@pytest.mark.parametrize("cause", ["restore", "damaged"])
+def test_a_probe_that_ended_without_a_result_says_what_it_waits_for(probe_paths, monkeypatch, cause):
+    def waiting(paths):
+        if cause == "damaged":
+            raise StateError("realms.json is not valid JSON")
+        return gate_probe_cmd.Waiting(["shop"], ["shop"], False)
+    monkeypatch.setattr(gate_probe_cmd, "waiting_restores", waiting)
+    with pytest.raises(service.ServiceError) as no:
+        _probed(probe_paths, ProbeUnit(probe_paths, fails_unrecorded=True), monkeypatch)
+    said = str(no.value)
+    if cause == "restore":
+        assert "a restore of realm shop is not finished" in said and "boxmunge health names the command" in said
+        assert gate_probe.probe_command(probe_paths) in said and "journalctl" not in said
+    else:
+        assert "realms.json is not valid JSON" in said and f"journalctl -u {service.PROBE_UNIT}" in said
 
 
 def test_the_start_hook_starts_the_service_before_the_probe_inside_the_helper_budget(paths, monkeypatch):

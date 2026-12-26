@@ -333,8 +333,9 @@ def test_run_live_reports_a_live_failure(paths) -> None:
     assert gate_probe.last_result(paths)["ok"] is False
 
 
-def test_run_live_probes_every_realms_routes(paths, monkeypatch) -> None:
-    monkeypatch.setattr(gate_probe, "fleet_targets", lambda p: ([GATE], [AUTH]))
+@pytest.mark.parametrize("auth", [[AUTH], []])      # with no realm left out, no gate is either
+def test_run_live_probes_every_realms_routes(paths, monkeypatch, auth) -> None:
+    monkeypatch.setattr(gate_probe, "fleet_targets", lambda p: ([GATE], list(auth)))
     problems = gate_probe.run_live(paths, transport=FakeCaddy(stub=False, front_answer=(503, "misconfigured")),
                                    sandbox=fake_sandbox(FakeCaddy()))
     assert problems and "https://shop.example.com/admin" in problems[0]

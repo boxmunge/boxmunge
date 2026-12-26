@@ -314,10 +314,10 @@ def run_live(paths: BoxPaths, leave_out: Collection[str] = (), *, transport: Tra
     image = running_image(paths)
     gate, auth, problems = _fleet_or_problem(paths)
     problems += _throwaway_problems(paths, image, gate, auth, sandbox)
-    asked = [a for a in auth if a.realm not in leave_out]
-    issuers = {a.issuer for a in asked}
-    problems += run_steps(transport or live_transport,
-                          live_steps([g for g in gate if g.issuer in issuers], asked))
+    if leave_out:
+        auth = [a for a in auth if a.realm not in leave_out]
+        gate = [g for g in gate if g.issuer in {a.issuer for a in auth}]
+    problems += run_steps(transport or live_transport, live_steps(gate, auth))
     if problems or not leave_out:
         record(paths, image, problems)
     return [p.message for p in problems]

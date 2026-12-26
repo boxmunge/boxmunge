@@ -108,12 +108,16 @@ def test_the_live_probe_waits_for_an_unfinished_restore(box, image_checked):
 
 @pytest.mark.parametrize("problems, passed", [([], None), (["cookie check failed."], False)])
 def test_only_the_realm_that_waits_is_left_out(box, monkeypatch, problems, passed):
+    from boxmunge import log
+    warned = []
+    monkeypatch.setattr(log, "log_warning", lambda component, message, paths: warned.append(message))
     from boxmunge.identity import gate_probe_cmd
     waiting = gate_probe_cmd.Waiting(["shop"], ["shop"], False)
     monkeypatch.setattr(gate_probe_cmd, "waiting_restores", lambda paths: waiting)
     lines = caddy_revert.revert(box, recreate=lambda p: None,
                                 probe=lambda p, leave_out: problems if leave_out == ["shop"] else pytest.fail("all"))
     assert _audited(box)["params"]["probe_passed"] is passed
+    assert warned == ([] if problems else [_audited(box)["message"]])
     if problems:
         assert "still fails on it: cookie check failed." in lines[1] and "Not asked: the gates of shop" in lines[1]
     else:

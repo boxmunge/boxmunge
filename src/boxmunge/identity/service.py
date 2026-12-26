@@ -462,8 +462,7 @@ def ensure_probed(paths, *, deadline: float, sleep: Callable[[float], None] = ti
                            f"journalctl -u {PROBE_UNIT}, fix what it names, then deploy again.")
     while gate_probe.probe_due(paths):
         if systemctl("is-failed", "--quiet", PROBE_UNIT) == 0:
-            raise ServiceError(f"The gate probe could not run, so identity deploys stay stopped. Read "
-                               f"journalctl -u {PROBE_UNIT}, fix what it names, then deploy again.")
+            raise ServiceError(_probe_incomplete(paths))
         if clock() >= deadline:
             raise ServiceError(f"The gate probe is still checking the Caddy that runs (identity deploys wait "
                                f"for it once per Caddy version). Deploy again in a minute; journalctl -u "
@@ -473,6 +472,23 @@ def ensure_probed(paths, *, deadline: float, sleep: Callable[[float], None] = ti
     if blocked is not None:
         raise ServiceError(blocked)
     return ["Gate probe passed on the Caddy that runs."]
+
+
+def _probe_incomplete(paths) -> str:
+    """Why the probe's unit ended with no result, and what to do: a realm that waits for its restore
+    leaves the live checks incomplete; anything else is in the unit's journal."""
+    from boxmunge.identity.gate_probe import probe_command
+    from boxmunge.identity.gate_probe_cmd import waiting_restores
+    from boxmunge.state import StateError
+    journal = f"Read journalctl -u {PROBE_UNIT}, fix what it names, then deploy again."
+    try:
+        waiting = waiting_restores(paths)
+    except StateError as e:
+        return f"The gate probe could not run, so identity deploys stay stopped: {e}. {journal}"
+    if waiting.restores:
+        return (f"The gate probe can't be completed: {waiting.why()}, so identity deploys stay stopped. Finish the "
+                f"restore (boxmunge health names the command), run {probe_command(paths)}, then deploy again.")
+    return f"The gate probe could not run, so identity deploys stay stopped. {journal}"
 
 
 def stop_after_last_retire(paths) -> list[str]:
