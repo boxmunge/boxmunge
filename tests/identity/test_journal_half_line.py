@@ -43,6 +43,17 @@ def test_the_box_journal_is_read_up_to_its_last_whole_line(ibox):
         runtime.read_journal("instance.jsonl")
 
 
+def test_a_realm_journal_with_half_a_line_is_not_read(ibox):
+    """Only the instance journal's half line is dropped by the service (contract v2 §6.23)."""
+    path = host_paths.journal_dir(ibox.paths) / "r1.jsonl"
+    whole = ibox.fake._render(ibox.fake._instance_lines())
+    path.write_bytes(whole)
+    assert HostRuntime(ibox.paths).read_journal("r1.jsonl").last_seq > 0
+    path.write_bytes(whole + HALF)
+    with pytest.raises(JournalCopyError):
+        HostRuntime(ibox.paths).read_journal("r1.jsonl")
+
+
 def test_the_copy_and_the_head_follow_a_journal_that_lost_its_half_line(ibox, monkeypatch):
     tick(ibox.backups())
     head = ibox.store.head(INSTANCE)

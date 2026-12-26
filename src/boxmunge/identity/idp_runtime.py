@@ -24,6 +24,7 @@ from boxmunge.state import StateError
 
 READY_WAIT_SECONDS = START_UP_WAIT
 SIDE_FILES = ("-wal", "-shm", "-journal")
+INSTANCE_JOURNAL = "instance.jsonl"
 
 
 class IdpRuntimeError(Exception):
@@ -144,12 +145,15 @@ class HostRuntime:
             raise PlaceError(f"the snapshot could not be written to {stores.path}: {exc}", intact=True) from exc
 
     def read_journal(self, name: str) -> Parsed:
-        """The journal at journal/<name>; JournalCopyError if it isn't one. A last line without its
-        newline was cut short by a power cut; the service drops it when it next starts, so it
-        isn't read here either."""
+        """The journal at journal/<name>; JournalCopyError if it isn't one. In the instance journal a
+        last line without its newline was cut short by a power cut; the service drops it when it
+        next starts (contract v2 §6.23), so it isn't read here either. A realm's journal has no
+        such rule: the service settles it from its own record of what was interrupted."""
         from boxmunge.identity.backup_state import JOURNAL_LIMIT
         data = self._journals().read(name, JOURNAL_LIMIT)
-        return parse(data[:data.rfind(b"\n") + 1], f"journal/{name}")
+        if name == INSTANCE_JOURNAL:
+            data = data[:data.rfind(b"\n") + 1]
+        return parse(data, f"journal/{name}")
 
     def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None:
         """A journal copy at journal/<name>: where none is (a rebuilt box, §9.2.3), or with
