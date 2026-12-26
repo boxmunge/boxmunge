@@ -17,8 +17,9 @@ Root only, as the supervisor; it changes nothing it can't name:
    failure puts the ledger back and changes nothing else.
 4. Caddy is recreated through the site files' check, the gate probe runs on
    the live Caddy, and an audit line records the revert and its result. While
-   a realm restore is unfinished the live gates can't answer, so the live probe
-   is left out and said so: a failure recorded then would outlast the restore.
+   a realm restore is unfinished that realm's gates can't answer (nor any
+   realm's while the identity service is down): they are left out, which the
+   lines and the audit say, and the run is no pass.
 """
 from __future__ import annotations
 
@@ -127,8 +128,8 @@ def _put_back(paths: BoxPaths, entry) -> None:
 
 def revert(paths: BoxPaths, *, recreate=None, probe=None) -> list[str]:
     """Steps 1-4 under container-update's lock. Raises StateError naming the fix."""
-    from boxmunge.identity.gate_probe import probe_command, run_live, running_image
-    from boxmunge.identity.gate_probe_cmd import waiting_restore
+    from boxmunge.identity.gate_probe import deploy_blocked, probe_command, run_live, running_image
+    from boxmunge.identity.gate_probe_cmd import waiting_restores
     from boxmunge.lock_file import open_root_lock
     from boxmunge.supply_chain.caddy_digest import REPOSITORY, render
     from boxmunge.supply_chain.refs import parse_image_ref
@@ -160,25 +161,37 @@ def revert(paths: BoxPaths, *, recreate=None, probe=None) -> list[str]:
         _write(paths, doc)
         try:
             (recreate or _recreate)(paths)
-            waiting = waiting_restore(paths)
-            problems = [] if waiting is not None else (probe or run_live)(paths)
         except (StateError, OSError) as e:
             # The ledger and the override already name the previous digest: say so in the audit.
             _audit(paths, current, previous, False, failed=str(e))
             raise
+        try:
+            waiting = waiting_restores(paths)
+            problems = [] if waiting.every else (probe or run_live)(paths, waiting.left_out)
+        except (StateError, OSError) as e:
+            unprobed = (f"Caddy runs {previous} again, but the gate probe could not run on it: {e}. Fix that, then "
+                        f"run {probe_command(paths)}")
+            _audit(paths, current, previous, None, failed=unprobed)
+            raise StateError(unprobed) from e
     finally:
         os.close(lock)
     lines = [f"Caddy runs {previous} again (reverted from {current}, which is not offered again)."]
-    if waiting is not None:
-        lines.append(f"The gate probe did not run on it: a restore of realm {waiting} is not finished, so its gates "
-                     f"can't answer yet. Finish the restore (boxmunge health names the command), then run "
-                     f"{probe_command(paths)}.")
-    elif problems:
+    if problems:
         lines.append(f"The gate probe still fails on it: {problems[0]} Identity deploys stay stopped; "
-                     f"boxmunge health names the check.")
+                     f"boxmunge health names the check.{waiting.beside()}")
+    elif waiting.restores:
+        live = "did not run" if waiting.every else "is not complete"
+        gates = "no gate can answer yet" if waiting.every else (
+            f"the gates of {', '.join(waiting.left_out)} were left out; every other check passed")
+        lines.append(f"The gate probe {live} on it: {waiting.why()}, so {gates}. "
+                     + ("" if deploy_blocked(paths) else "Until it is complete, identity deploys may go ahead on the "
+                        "check of that Caddy image alone. ")
+                     + f"Finish the restore (boxmunge health names the command), then run {probe_command(paths)}.")
     else:
         lines.append("The gate probe passed on it; identity deploys may go ahead.")
-    _audit(paths, current, previous, None if waiting is not None else not problems)
+    said = "failed" if problems else "passed" if not waiting.restores else (
+        f"{'not run' if waiting.every else 'not complete'} ({waiting.why()})")
+    _audit(paths, current, previous, {"passed": True, "failed": False}.get(said), said)
     return lines
 
 
@@ -194,16 +207,12 @@ def _recreate(paths: BoxPaths) -> None:
                          f"name it already. Start it with: {restore_command(paths, target)}") from e
 
 
-_PROBE_SAYS = {True: "passed", False: "failed", None: "not run (a realm restore is unfinished)"}
-
-
-def _audit(paths: BoxPaths, from_image: str, to_image: str, probe_passed: bool | None, *,
-           failed: str | None = None) -> None:
+def _audit(paths: BoxPaths, from_image: str, to_image: str, probe_passed: bool | None,
+           probe_said: str = "", *, failed: str | None = None) -> None:
     from boxmunge.api.audit import AuditLog, audit_record
     from boxmunge.log import log_error, log_operation
     if failed is None:
-        message = (f"Caddy reverted from {from_image} to {to_image}; gate probe "
-                   f"{_PROBE_SAYS[probe_passed]}")
+        message = f"Caddy reverted from {from_image} to {to_image}; gate probe {probe_said}"
         log_operation("supply-chain", message, paths)
     else:
         message = (f"Caddy's approval and override were reverted from {from_image} to {to_image}, but the "

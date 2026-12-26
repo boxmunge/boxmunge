@@ -60,6 +60,7 @@ class FakeCaddy:
     strip_case_variants: bool = False
     front_answer: tuple[int, str] | None = None   # front's (status, body) for the gate check
     issuer: str | None = None         # None = built from Host and realm
+    sent_to: str = "https://auth.example.com/r/shop"   # the box's issuer a navigation is sent to
     reachable: bool = True
 
     def __call__(self, reqs: list[Request]) -> list[Response]:
@@ -90,7 +91,7 @@ class FakeCaddy:
             status, body = self.front_answer
             return Response(status, self._reflect(req), body)
         if headers.get("sec-fetch-mode") == "navigate":
-            issuer = STUB_ISSUER if self.stub else "https://auth.example.com/r/shop"
+            issuer = STUB_ISSUER if self.stub else self.sent_to
             callback = quote(f"https://{req.host}/__boxmunge/gate/callback", safe="")
             location = f"{issuer}/authorize?client_id=gate&redirect_uri={callback}&state=s"
             return Response(302, (("Location", location), *self._reflect(req)), "")

@@ -25,6 +25,8 @@ depend on the Caddy version, so the probe runs wherever either changes:
   realm's gated routes. The owner runs it as `probe_command` (the root
   helper's `probe` verb, gate_probe_cmd.run). Seam for P3 (install seed,
   first enable) and P6 (daily): call gate_probe_cmd.run, or run_live.
+  Realms it is told to leave out (their restore is not finished) are not
+  asked, and such a run is recorded only when it fails.
 
 The last image or live result is recorded in config/gate-probe.json (root's,
 0644 in root's config/, root:deploy 0750, so deploy reads it but can't plant
@@ -37,7 +39,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -301,15 +303,21 @@ def probe_caddy_image(paths: BoxPaths, image: str, *,
     return [p.message for p in problems]
 
 
-def run_live(paths: BoxPaths, *, transport: Transport | None = None,
+def run_live(paths: BoxPaths, leave_out: Collection[str] = (), *, transport: Transport | None = None,
              sandbox: sandbox_mod.Sandbox | None = None) -> list[str]:
     """The full probe of the Caddy that runs: the throwaway checks on its
-    digest and the live checks on every realm's gated routes. Records the
-    result (a failure stops identity deploys) and returns the problems.
+    digest and the live checks on every realm's gated routes, but those of
+    the realms in `leave_out`. Records the result (a failure stops identity
+    deploys) and returns the problems. With realms left out, no problem is
+    not a pass, and nothing is recorded.
     Raises StateError when the running digest cannot be told."""
     image = running_image(paths)
     gate, auth, problems = _fleet_or_problem(paths)
     problems += _throwaway_problems(paths, image, gate, auth, sandbox)
-    problems += run_steps(transport or live_transport, live_steps(gate, auth))
-    record(paths, image, problems)
+    asked = [a for a in auth if a.realm not in leave_out]
+    issuers = {a.issuer for a in asked}
+    problems += run_steps(transport or live_transport,
+                          live_steps([g for g in gate if g.issuer in issuers], asked))
+    if problems or not leave_out:
+        record(paths, image, problems)
     return [p.message for p in problems]
