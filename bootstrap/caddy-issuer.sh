@@ -54,7 +54,6 @@ if os.geteuid() == 0:
 fcntl.flock(fd, fcntl.LOCK_EX)
 os.set_inheritable(fd, True)
 os.environ["CADDY_ISSUER_LOCKED"] = "1"
-os.environ["CADDY_ISSUER_LOCK_FD"] = str(fd)
 os.execvp("bash", ["bash", script, *args])
 PY
 fi
@@ -68,35 +67,9 @@ LINE="    ${DIRECTIVE}"
 DOCKER_TIMEOUT="${CADDY_ISSUER_DOCKER_TIMEOUT:-60}"
 TIMED_OUT=124
 
-# capped <command...>: run it, killed after DOCKER_TIMEOUT seconds (exit 124).
-capped() {
-    local flag pid watcher rc=0
-    flag="$(mktemp)"
-    "$@" &
-    pid=$!
-    # The verdict is written before the TERM: once the command dies, the main
-    # shell stops the watcher, which on a busy machine may not have run again.
-    # Its output goes nowhere, so a command substitution never waits on it,
-    # and it closes the lock's descriptor, so its sleep never holds the lock.
-    # Stopped, it ends its sleep too: that one still has the caller's descriptors,
-    # and the upgrade's own lock is among them.
-    ( eval "exec ${CADDY_ISSUER_LOCK_FD}>&-"
-      before="$!"      # no sleep to end while this is still the newest child
-      trap '[[ "$!" == "${before}" ]] || { kill "$!"; wait "$!"; }; exit 0' TERM
-      sleep "${DOCKER_TIMEOUT}" &
-      wait "$!" && kill -0 "${pid}" 2>/dev/null \
-          && echo x > "${flag}" && kill -TERM "${pid}" 2>/dev/null ) \
-        >/dev/null 2>&1 &
-    watcher=$!
-    wait "${pid}" || rc=$?
-    kill "${watcher}" 2>/dev/null || true
-    wait "${watcher}" 2>/dev/null || true
-    if [[ -s "${flag}" ]]; then
-        rc=${TIMED_OUT}
-    fi
-    rm -f "${flag}"
-    return "${rc}"
-}
+# capped <command...>: run it, ended after DOCKER_TIMEOUT seconds (exit 124).
+# In the foreground, so that Ctrl-C ends the call too and frees the Caddy lock.
+capped() { timeout --foreground "${DOCKER_TIMEOUT}" "$@" </dev/null; }
 
 timed_out() {
     echo "ERROR: \`$*\` did not finish within ${DOCKER_TIMEOUT}s; Caddy may be wedged." \

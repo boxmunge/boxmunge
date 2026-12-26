@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.timeout_command import provide_timeout
+
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "bootstrap" / "caddy-acme-contact.sh"
 TAIL = "\nimport /etc/caddy/sites/*.conf\n"
@@ -61,6 +63,7 @@ class Box:
         fake = self.bin / "docker"
         fake.write_text(FAKE)
         fake.chmod(0o755)
+        provide_timeout(self.bin)
         (self.bin / "accounts").write_text("".join(f"{a}\n" for a in accounts))
         if running:
             self.flag("running")
