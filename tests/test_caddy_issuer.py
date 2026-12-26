@@ -237,5 +237,12 @@ def test_ctrl_c_ends_the_docker_call_and_frees_the_caddy_lock(tmp_path) -> None:
     os.killpg(proc.pid, signal.SIGINT)      # what a terminal sends
     assert proc.wait(timeout=20) != 0
     with open(tmp_path / "state" / ".caddy.lock") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + 10    # the call may end just after the script
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                assert time.monotonic() < deadline, "the docker call still holds the lock"
+                time.sleep(0.02)
     assert caddyfile.read_text() == INSTALLED
