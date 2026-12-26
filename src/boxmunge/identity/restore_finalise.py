@@ -16,8 +16,9 @@ An acceptance covers only what it was asked about and holds for the calls after 
 refusal is recognised by its code and field alone. The same one again after it was
 accepted, or any other refusal (a cut the snapshot doesn't fit, say), ends the restore
 with the identity service's own message and what to do next (`_refused`). The identity
-service never resumes a finalise by itself; the same restore run again places the snapshot
-again, which is safe whatever the first one left open (§9.3).
+service never resumes a finalise by itself. The same restore run again places the snapshot
+again; a finalise that had only begun then resumes with the same arguments (a gap may be
+accepted on top), and any later one is ended and starts over (§9.3).
 
 A realm set aside at start-up (`start_up_failed`) takes a finalise too, but answers
 `realm_not_ready` while the service reads the store just placed, so that is asked again a
@@ -44,6 +45,8 @@ SET_ASIDE = "start_up_failed"
 STILL_WORKING_EVERY = 60.0
 READING_TRIES, READING_WAIT = 12, 5.0
 sleep = time.sleep
+JOURNAL_WORDS = {"complete": "journal complete", "gap": "journal incomplete (the gap was accepted)",
+                 "missing": "no journal (its loss was accepted)"}
 AGAIN = "Fix what the identity service names, then run the restore again."
 
 
@@ -144,8 +147,11 @@ def _refused(exc: IdentityRefusal, stays: str, set_aside: bool) -> Refused:
            "internal": "Check boxmunge health, then run the restore again.",
            "realm_not_ready": "Check boxmunge health for the realm, then run the restore again."}.get(exc.code, AGAIN)
     if exc.code == "conflict" and exc.field == "/args":
-        fix = ("An earlier restore of this realm stopped half-way with other arguments. Run the restore again: it "
-               "places the snapshot again, which ends the earlier one.")
+        # The snapshot was just placed, which ends an open finalise unless that one had only begun on
+        # this same snapshot: then only its recorded arguments, or another snapshot, get further.
+        fix = ("An earlier restore of this realm from the same snapshot stopped early on, with other arguments. If you "
+               "gave another --incident-cut then, run the restore again with that one. Otherwise restore another "
+               "snapshot, which ends the earlier restore.")
     elif exc.code == "conflict" and exc.field == "/args/realm":
         fix = (f"{AGAIN} It is not tried again on its own: a sign-in gate host that another realm holds, say, has to "
                f"be freed there first.")

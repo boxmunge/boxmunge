@@ -252,6 +252,7 @@ def test_a_rerun_after_no_answer_asks_about_changes_that_never_reached_the_journ
             if not args.get("accept_journal_gap"):
                 raise IdentityRefusal(op, "conflict", "/args/accept_journal_gap",
                                       "Changes may not have reached the journal.", "Accept the gap.")
+            return {**real(op, args), "journal": "gap"}
         return real(op, args)
     monkeypatch.setattr(again.restore.idp, "call", asks)
     if yes:
@@ -262,6 +263,7 @@ def test_a_rerun_after_no_answer_asks_about_changes_that_never_reached_the_journ
     assert again("shop", snap) == 0
     assert len(again.asked) == 2 and "accept the gap" in again.asked[1]
     assert calls[1] == {**calls[0], "accept_journal_gap": True} and len(calls) == 2
+    assert "Finalised realm shop: journal incomplete (the gap was accepted), " in again.text()
     assert again.runtime.calls.count("place_snapshot") == 1 and two.fake.realms["shop"].state == "ready"
 
 

@@ -56,7 +56,7 @@ from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefi
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
 from boxmunge.identity.restore_finalise import (
-    INSTANCE_HEAD, SET_ASIDE, Refused, finalise, head_arg, loss_notice)
+    INSTANCE_HEAD, JOURNAL_WORDS, SET_ASIDE, Refused, finalise, head_arg, loss_notice)
 from boxmunge.identity.restore_flush import CopiesNotCleared, flush
 from boxmunge.identity.restore_instance import INSTANCE_JOURNAL, START_OVER, head_to_check
 from boxmunge.identity.restore_source import (
@@ -484,8 +484,8 @@ class Restore:
             result, accepted = self._finalise(args, journal_placed, instance, head, behind,
                                               set_aside=status["state"] == SET_ASIDE)
             self.notice(f"Realm {args.realm} was restored from snapshot {record['file']} by the owner.")
-            self.out(f"Finalised realm {args.realm}: journal {result['journal']}, {result['journal_entries_replayed']} "
-                     f"entries replayed, {result['sessions_ended']} sessions ended, "
+            self.out(f"Finalised realm {args.realm}: {JOURNAL_WORDS[result['journal']]}, "
+                     f"{result['journal_entries_replayed']} entries replayed, {result['sessions_ended']} sessions ended, "
                      f"{result['secrets_invalidated']} secrets invalidated.")
             self._settle_instance_loss(gone_on=instance is None or INSTANCE_HEAD in accepted)
             for text in baseline(self.store, view, args.realm):

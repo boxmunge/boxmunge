@@ -8,6 +8,7 @@ import pytest
 
 from boxmunge.commands.identity_restore import Refused
 from boxmunge.identity import host_paths, idp_heal, maintenance, service
+from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.idp_runtime import HostRuntime, PlaceError
 from boxmunge.identity.root_dir import RootDir
 from boxmunge.state import StateError
@@ -125,6 +126,33 @@ def test_after_a_cut_the_boot_starts_only_a_whole_store_and_a_rerun_completes(ib
     assert _files(store) == [""] and not store.read_bytes().startswith(b"old")
     assert [p.name for p in store.parent.iterdir() if p.name.endswith(".tmp")] == []
     assert maintenance.left_stopped(ibox.paths) is None
+
+
+def test_the_same_snapshot_over_its_own_interrupted_finalise_never_meets_a_left_over_wal(ibox, monkeypatch):
+    """Such a finalise resumes in place, so what it finds beside the store would become part of it."""
+    snap, store = _snapshot(ibox), _old_store(ibox)
+    call = AdminClient.call
+
+    def _cut_in_finalise(mp):
+        mp.setattr(AdminClient, "call", lambda self, op, args, **k: _die() if op == "restore.finalise"
+                   else call(self, op, args, **k))
+    _restore_until_the_cut(ibox, snap, _cut_in_finalise, monkeypatch)
+    placed = store.read_bytes()
+    assert maintenance.left_stopped(ibox.paths) is None and placed != b"old"      # the service started on it
+    for side in SIDES[1:]:
+        (store.parent / f"{store.name}{side}").write_bytes(b"left over")
+
+    replaced, started = [], []
+    rename, start = os.rename, FakeRuntime.start
+
+    def watched(src, dst, **k):
+        if str(dst).endswith(".sqlite"):
+            replaced.append([s for s in _files(store) if s in SIDES])
+        return rename(src, dst, **k)
+    monkeypatch.setattr(os, "rename", watched)
+    monkeypatch.setattr(FakeRuntime, "start", lambda self: (started.append(_files(store)), start(self))[1])
+    assert Run(ibox, runtime=DiskRuntime(ibox))("shop", snap, "--yes") == 0
+    assert replaced == [[""]] and started == [[""]] and store.read_bytes() == placed
 
 
 def _stop_here():

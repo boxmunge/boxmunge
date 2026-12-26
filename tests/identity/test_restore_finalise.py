@@ -132,7 +132,7 @@ def test_leaving_before_the_end_says_that_health_keeps_the_missing_instance_entr
 @pytest.mark.parametrize("field, code, says", [
     ("/args/realm", "snapshot_changed", "Run the same restore again: it puts the snapshot back"),
     ("/args/realm", "export_too_slow", "doesn't mean that the snapshot is damaged"),
-    ("/args", "conflict", "stopped half-way with other arguments"),
+    ("/args", "conflict", "restore another snapshot"),
     ("/args/realm", "conflict", "not tried again on its own: a sign-in gate host that another realm holds"),
     (None, "internal", "then run the restore again"),
     ("/args/realm", "realm_not_ready", "Check boxmunge health for the realm")])
