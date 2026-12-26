@@ -33,9 +33,9 @@ def test_manifest_is_for_the_pinned_tag():
 
 def test_provenance_names_tag_and_both_shas():
     text = (CONTRACT_DIR / "PROVENANCE.md").read_text()
-    assert "contract-v2.5" in text
-    assert "f2e1a90f8666008b13b13c66b0485461f392cdb5" in text
-    assert "ea1695bc76e6b26e95bf443f751440f6823dc952" in text
+    assert "contract-v2.9" in text
+    assert "67aa9af77890d54ea030653255dff881e2f96353" in text
+    assert "109e40b79c67e9027c2985354236d47798718f33" in text
     assert PINNED_SHA256["CONTRACT.md"] in text   # the sha256 the pin was cut from
 
 
@@ -50,3 +50,40 @@ def test_brand_limits_in_model_equal_the_vendored_schema():
     assert list(model.BRAND_RADII) == brand["radius"]["enum"]
     description = cs.load("asset.put.args.json")["properties"]["data"]["description"]
     assert f"{model.BRAND_IMAGE_MAX_BYTES:,} bytes" in description
+
+
+def _keywords(schema: dict):
+    """Every keyword of a schema and of the schemas in it."""
+    yield from (k for k in schema if not k.startswith("x-"))
+    for key, value in schema.items():
+        if key in ("properties", "$defs"):
+            subs = list(value.values())
+        elif key in ("allOf", "anyOf", "oneOf"):
+            subs = value
+        elif key in ("items", "additionalProperties", "propertyNames", "if", "then", "else", "not"):
+            subs = [value]
+        else:
+            continue
+        for sub in subs:
+            if isinstance(sub, dict):
+                yield from _keywords(sub)
+
+
+def test_the_validator_knows_every_keyword_the_vendored_schemas_use():
+    from boxmunge.identity import contract_schema as cs
+    used = {k for p in cs.SCHEMA_DIR.glob("*.json") if p.name != "index.json"
+            for k in _keywords(json.loads(p.read_text()))}
+    assert "else" in used
+    assert used - cs._VALIDATING - cs._ANNOTATIONS == set()
+    assert [v.keyword for v in cs._matches({}, {"minProperties": 1}, "")] == ["minProperties"]
+    assert cs._matches({"a": 1}, {"minProperties": 1}, "") == []
+
+
+def test_a_health_warning_names_a_realm_only_when_its_start_up_failed():
+    from boxmunge.identity import contract_schema as cs
+    item = cs.load("health.result.json")["properties"]["warnings"]["items"]
+    realm_id = "rlm_" + "0" * 26
+    failed, starting = ({"code": c, "message": "x."} for c in ("realm_start_up_failed", "admin_starting"))
+    assert [v.keyword for v in cs._matches(failed, item, "")] == ["required"]
+    assert [v.keyword for v in cs._matches(starting | {"realm_id": realm_id}, item, "")] == ["not"]
+    assert cs._matches(starting, item, "") == cs._matches(failed | {"realm_id": realm_id}, item, "") == []

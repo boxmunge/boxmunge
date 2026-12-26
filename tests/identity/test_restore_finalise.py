@@ -150,14 +150,14 @@ def test_leaving_before_the_end_says_that_health_keeps_the_missing_instance_entr
     ("/args/realm", "conflict", "not tried again on its own: a sign-in gate host that another realm holds"),
     (None, "internal", "then run the restore again"),
     ("/args/realm", "realm_not_ready", "Check boxmunge health for the realm")])
-def test_each_refusal_nobody_can_accept_says_what_to_do_next(contract_28, field, code, says):
+def test_each_refusal_nobody_can_accept_says_what_to_do_next(field, code, says):
     go, asked, _ = run(Service(refusal(field, code, "No.")))
     with pytest.raises(Refused, match="No.*stays paused") as no:
         go()
     assert asked == [] and says in no.value.fix and "retry-start-up" not in no.value.fix
 
 
-def test_a_set_aside_realm_is_asked_again_while_its_store_is_read(contract_28, monkeypatch):
+def test_a_set_aside_realm_is_asked_again_while_its_store_is_read(monkeypatch):
     slept = []
     monkeypatch.setattr(restore_finalise, "sleep", slept.append)
     reading = [refusal("/args/realm", "realm_not_ready", "Being read.") for _ in range(3)]
@@ -171,7 +171,7 @@ def test_a_set_aside_realm_is_asked_again_while_its_store_is_read(contract_28, m
     assert len(service.calls) == restore_finalise.READING_TRIES + 1
 
 
-def test_a_set_aside_realm_that_waits_for_no_restore_names_the_way_back(contract_28):
+def test_a_set_aside_realm_that_waits_for_no_restore_names_the_way_back():
     with pytest.raises(Refused) as no:
         restore_finalise.finalise(Service(refusal("/args/realm")), CALL, None, lambda *_: None, lambda _: None,
                                   Unkept(), set_aside=True)

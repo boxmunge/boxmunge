@@ -93,7 +93,7 @@ def no_waiting(monkeypatch):
 
 
 @pytest.fixture
-def box(tmp_path, monkeypatch, contract_28):
+def box(tmp_path, monkeypatch):
     box = IdentityBox(tmp_path, monkeypatch)
     box.deploy("shop", manifest("shop"))
     box.deploy("forum", manifest("forum"))
@@ -303,7 +303,7 @@ def test_each_heal_try_has_the_whole_limit(box, installed, monkeypatch):
 
 @pytest.mark.parametrize("target", [B, A])
 @pytest.mark.parametrize("ends, runs_new", [(2, True), (3, False)])       # one realm: the limit is 3
-def test_a_switch_counts_the_new_images_ends_from_one(tmp_path, monkeypatch, contract_28, target, ends, runs_new):
+def test_a_switch_counts_the_new_images_ends_from_one(tmp_path, monkeypatch, target, ends, runs_new):
     from boxmunge.identity.image_switch import SwitchFailed
     box = SwitchBox(tmp_path, monkeypatch)
     if target == A:
@@ -381,7 +381,7 @@ def test_a_refusal_does_not_stop_the_switch_and_is_said(box):
     assert "sudo boxmunge-server identity retry-start-up" in line
 
 
-def test_a_way_back_asks_the_old_image_just_before_it_stops(tmp_path, monkeypatch, contract_28):
+def test_a_way_back_asks_the_old_image_just_before_it_stops(tmp_path, monkeypatch):
     box = SwitchBox(tmp_path, monkeypatch)
     box.to(B)
     box.fake.set_state("shop", "start_up_failed")

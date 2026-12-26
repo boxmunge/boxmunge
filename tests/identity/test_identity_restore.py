@@ -267,7 +267,7 @@ def test_a_rerun_after_no_answer_asks_about_changes_that_never_reached_the_journ
     assert again.runtime.calls.count("place_snapshot") == 1 and two.fake.realms["shop"].state == "ready"
 
 
-def test_a_set_aside_realm_is_restored(two, contract_28):
+def test_a_set_aside_realm_is_restored(two):
     from tests.identity.fake_idp import SET_ASIDE
     snap = _snapshot(two)
     two.fake.set_state("shop", SET_ASIDE)

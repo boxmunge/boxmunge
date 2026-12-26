@@ -7,7 +7,6 @@ import pytest
 
 from boxmunge.commands.identity_render import state_note
 from boxmunge.health_checks import identity as check
-from boxmunge.identity import contract_schema as cs
 from boxmunge.identity import export_snapshot, host_paths
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_state import CollectError
@@ -15,7 +14,6 @@ from boxmunge.identity.backup_store import AgeCipher, Store
 from boxmunge.identity.finalise_record import mark_placed
 from boxmunge.identity.image_switch import realm_lines
 from boxmunge.identity.pre_upgrade import pre_upgrade
-from tests.identity import contract_next
 from tests.identity.backup_box import IdentityBox
 from tests.identity.health_fakes import install
 from tests.identity.test_identity_root_check import corrupt_health, make_box, run
@@ -25,19 +23,14 @@ FRESH = "2026-12-20T09:58:00Z"
 RETRY = "sudo boxmunge-server identity retry-start-up"
 
 
-def test_the_vendored_schemas_lack_what_this_adds():
-    """When this fails, the new schemas are vendored: delete contract_next and its fixture."""
-    assert contract_next.RETRY not in cs.op_names()
-
-
 @pytest.fixture
-def box(tmp_path, monkeypatch, contract_28):
+def box(tmp_path, monkeypatch):
     install(monkeypatch, check, FRESH)
     return make_box(tmp_path)
 
 
 @pytest.fixture
-def two(tmp_path, monkeypatch, contract_28):
+def two(tmp_path, monkeypatch):
     box = IdentityBox(tmp_path, monkeypatch)
     box.deploy("shop", manifest("shop"))
     box.deploy("forum", manifest("forum"))

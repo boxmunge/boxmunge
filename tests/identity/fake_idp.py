@@ -37,7 +37,7 @@ from tests.identity.fake_idp_apply import Realm, Refuse, apply, asset_put, brand
 
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 VERSION = "0.1.0"
-SET_ASIDE = "start_up_failed"   # contract 2.8: needs the `contract_28` fixture
+SET_ASIDE = "start_up_failed"
 
 
 class FakeContractDrift(AssertionError):

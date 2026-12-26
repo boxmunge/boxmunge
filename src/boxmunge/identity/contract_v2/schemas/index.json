@@ -113,6 +113,10 @@
     "asset.put": {
       "args": "asset.put.args.json",
       "result": "asset.put.result.json"
+    },
+    "realm.retry_start_up": {
+      "args": "realm.retry_start_up.args.json",
+      "result": "realm.retry_start_up.result.json"
     }
   }
 }
