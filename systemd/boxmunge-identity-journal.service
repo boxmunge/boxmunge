@@ -15,7 +15,9 @@ User=root
 Environment=LC_ALL=C PYTHONSAFEPATH=1
 WorkingDirectory=/
 ExecStart=/opt/boxmunge/env-active/bin/python -I -m boxmunge.identity.journal_ship
-# A tick snapshots realms (up to 30 s each, 64 at most) and copies them off-box.
+# A tick starts snapshots for 5 minutes at most (the last one may run for some minutes more
+# on a slow disk), exports the journals and copies everything new off-box. The next runs take
+# the realms that are left.
 TimeoutStartSec=1h
 StandardOutput=journal
 StandardError=journal
