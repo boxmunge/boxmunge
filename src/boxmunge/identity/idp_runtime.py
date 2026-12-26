@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from boxmunge.identity import host_paths, idp_starting
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
+from boxmunge.identity.admin_starts import AdminStarts
 from boxmunge.identity.idp_starting import LOOK, START_UP_WAIT, StillStarting, once_started, service_starting
 from boxmunge.identity.journal_copies import Parsed, parse
 from boxmunge.identity.root_dir import RootDir, RootDirError
@@ -40,6 +41,7 @@ class PlaceError(IdpRuntimeError):
 class Runtime(Protocol):
     def stop(self) -> None: ...
     def start(self) -> None: ...
+    def revive(self) -> bool: ...
     def resume_unit(self) -> str | None: ...
     def has_journal(self, name: str) -> bool: ...
     def read_journal(self, name: str) -> Parsed: ...
@@ -61,6 +63,7 @@ def _copy(src: int, dst: int) -> int:
 @dataclass
 class HostRuntime:
     paths: object
+    starts: AdminStarts = field(init=False)     # set by `start`
 
     def stop(self) -> None:
         """Front, then admin, then signer (identity.service): nothing is staged after
@@ -78,7 +81,16 @@ class HostRuntime:
         from boxmunge.identity import service
         try:
             service._prepare_host(self.paths)
-            service.start_idp_in_order()
+            self.starts = AdminStarts(service.Docker(), self.paths)
+            service.start_idp_in_order(self.starts)
+        except service.start_errors() as exc:
+            raise IdpRuntimeError(str(exc)) from exc
+
+    def revive(self) -> bool:
+        """After `start`: start admin again if it ended by itself during its start-up work."""
+        from boxmunge.identity import service
+        try:
+            return self.starts.again()
         except service.start_errors() as exc:
             raise IdpRuntimeError(str(exc)) from exc
 
@@ -147,14 +159,16 @@ class HostRuntime:
             _copy(plain_fd, fd)
 
 
-def wait_for_realm(idp: AdminClient, realm: str, *, wait: float = READY_WAIT_SECONDS) -> dict:
+def wait_for_realm(idp: AdminClient, realm: str, revive: Callable[[], bool], *,
+                   wait: float = READY_WAIT_SECONDS) -> dict:
     """realm.status once the containers just started answer, their start-up work is done and the
-    realm itself could be read."""
+    realm itself could be read. `revive` is the runtime's."""
     until = idp_starting.clock() + wait
     try:
-        once_started(idp, "health", {}, wait=wait, containers_starting=True,
+        once_started(idp, "health", {}, wait=wait, revive=revive,
                      starting=lambda _, result: service_starting(result))
-        return once_started(idp, "realm.status", {"realm": realm}, wait=max(0.0, until - idp_starting.clock()))
+        return once_started(idp, "realm.status", {"realm": realm}, wait=max(0.0, until - idp_starting.clock()),
+                            revive=revive)
     except StillStarting as exc:
         doing = ("is still finishing its start-up work" if exc.op == "health"
                  else f"still can't read realm {realm}'s data")
@@ -165,6 +179,6 @@ def wait_for_realm(idp: AdminClient, realm: str, *, wait: float = READY_WAIT_SEC
     except IdentityRefusal as exc:
         if exc.op not in ("connect", "exchange") and exc.code != "internal":
             raise
-        raise IdpRuntimeError(f"The identity service didn't answer within {wait:g} s of starting "
+        raise IdpRuntimeError(f"The identity service gave no usable answer after it was started "
                               f"({exc.message}). Check boxmunge health; the realm stays paused until "
                               f"the restore is finalised.") from exc

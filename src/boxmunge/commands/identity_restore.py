@@ -477,7 +477,7 @@ class Restore:
                         behind: dict | None) -> int:
         with realm_lock(self.paths, args.realm, "identity restore"):
             journal_placed, instance = self._place(args, view, record)
-            status = wait_for_realm(self.idp, args.realm)
+            status = wait_for_realm(self.idp, args.realm, self.runtime.revive)
             if status["state"] not in ("awaiting_finalise", SET_ASIDE):
                 raise Refused(f"Realm {args.realm} is {status['state']} after the snapshot was placed, not "
                               f"awaiting finalise.", "Check boxmunge health; report it if the realm is ready.")

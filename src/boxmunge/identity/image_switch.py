@@ -12,7 +12,8 @@ rollback (probation or a slot switch) to an older one. Contract §9.4:
    `done` the previous pin's pre-upgrade snapshots start their retention
    clock; reused ones, and those from a switch this one undoes, are kept with
    the new pin.
-3. Stop front, then admin, then signer (nothing is staged after admin's final
+3. Let the realms go that the old image set aside at start-up, so the new one tries them.
+   Stop front, then admin, then signer (nothing is staged after admin's final
    journal flush), and start the new image: signer, admin, front. A new image
    that doesn't start is stopped and the old one brought back (the switch is
    `failed`). One still finishing its start-up work when the wait ends keeps running
@@ -44,6 +45,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timezone
 
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup import Backups
 from boxmunge.identity.idp_starting import service_starting
 from boxmunge.identity.pre_upgrade import pre_upgrade
@@ -103,6 +105,24 @@ class SwitchFailed(Exception):
         self.old_runs = old_runs
 
 
+def let_set_aside_go(idp: AdminClient, progress: Callable[[str], None]) -> None:
+    """Before the image that runs is stopped: the realms it set aside at start-up are tried again
+    by the next one (contract §6.23). A refusal doesn't stop the switch. An image that gives no
+    `health` can't be asked; a realm that is still set aside after the switch is reported then."""
+    try:
+        health = idp.call("health", {})
+    except IdentityRefusal:
+        return
+    aside = [row["realm"] for row in health["realms"] if row["state"] == "start_up_failed"]
+    if not aside and all(w["code"] != "realm_start_up_failed" for w in health["warnings"]):
+        return
+    try:
+        idp.call("realm.retry_start_up", {})
+    except IdentityRefusal as exc:
+        progress(f"The realms set aside at start-up ({', '.join(aside) or 'one being retired'}) stay set aside for "
+                 f"now: {exc.message} After the switch, run: sudo boxmunge-server identity retry-start-up")
+
+
 def switch(backups: Backups, from_digest: str, to_digest: str, *, release: str,
            schemas: dict[str, int | None] | None, stop: Callable[[], None],
            start: Callable[[], None], fallback: Callable[[], None],
@@ -123,6 +143,7 @@ def switch(backups: Backups, from_digest: str, to_digest: str, *, release: str,
     record_switch(backups.store, from_digest, to_digest, now(), reused=reused, state="pending", kept=kept,
                   release=release, schemas=schemas)
     progress(f"Switching the identity service to {to_digest[:19]}…; every realm pauses for a few seconds.")
+    let_set_aside_go(backups.idp, progress)
     stop()
     try:
         start()

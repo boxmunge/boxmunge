@@ -13,7 +13,7 @@ from boxmunge.mcp_server import _TOOL_DEFS
 URL = "https://auth.example.com/r/shop/invite#nbmiv_" + "A" * 43
 USER = "0" * 26
 OWNER = ("reconcile", "retire", "prune", "restore", "offbox-adopt", "keys-rotate", "brand",
-         "journal-quota")
+         "journal-quota", "retry-start-up")
 
 
 class Calls(list):
@@ -168,12 +168,13 @@ def test_owner_steps_reach_the_helper_and_the_restore_as_root(monkeypatch) -> No
     monkeypatch.setattr("boxmunge.commands.identity_ensure.main", lambda argv: ran.append(("helper", argv)) or 0)
     monkeypatch.setattr("boxmunge.commands.identity_restore.main", lambda argv: ran.append(("restore", argv)) or 0)
     for args in (["retire", "shop"], ["keys-rotate", "shop", "--retire-previous-now"], ["brand", "clear", "shop"],
-                 ["journal-quota", "shop", "2048"], ["restore", "shop", "--pre-upgrade"]):
+                 ["journal-quota", "shop", "2048"], ["retry-start-up"], ["restore", "shop", "--pre-upgrade"]):
         with pytest.raises(SystemExit) as e:
             identity_cmd.cmd_identity(args)
         assert e.value.code == 0
     assert ran == [("helper", ["retire", "shop"]), ("helper", ["keys-rotate", "shop", "--retire-previous-now"]),
                    ("helper", ["brand-clear", "shop"]), ("helper", ["journal-quota", "shop", "2048"]),
+                   ("helper", ["retry-start-up"]),
                    ("restore", ["shop", "--pre-upgrade"])]
 
 

@@ -180,7 +180,7 @@ def test_after_a_reboot_the_printed_rerun_finishes_and_leaves_the_unit_active(ib
     unit = {"state": "failed", "calls": []}
     monkeypatch.setattr(service, "_prepare_host", lambda paths: run_dirs.update(host_paths.RUN_DIRS))
 
-    def start_in_order():
+    def start_in_order(starts):
         if not run_dirs:
             raise service.ServiceError("docker start boxmunge-idp-signer failed: bind source path does not exist: "
                                        "/run/boxmunge-idp/signer")

@@ -11,7 +11,7 @@ import pytest
 
 from boxmunge import platform_services
 from boxmunge.backup import BackupError
-from boxmunge.identity import host_paths, image_switch, service, switch_back
+from boxmunge.identity import host_paths, idp_starting, image_switch, service, switch_back
 from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup_retention import PRE_UPGRADE_GRACE
 from boxmunge.identity.backup_state import STATE, CollectError, empty_state
@@ -63,6 +63,10 @@ class SwitchBox(IdentityBox):
         monkeypatch.setattr(self.fake, "op_health", op_health)
         monkeypatch.setattr("boxmunge.log.log_warning", lambda component, text, paths, **kw: self.warned.append(text))
         monkeypatch.setattr(service, "box_pin", lambda: None)
+        monkeypatch.setattr(service, "_admin", lambda: self.backups().idp)
+        waited = []                                   # the waits for an answer take no time
+        monkeypatch.setattr(idp_starting, "sleep", waited.append)
+        monkeypatch.setattr(idp_starting, "clock", lambda: float(sum(waited)))
         monkeypatch.setattr(image_switch, "switch", partial(image_switch.switch, now=lambda: self.fake.clock))
         monkeypatch.setattr("boxmunge.log.log_error", lambda component, text, paths: self.logged.append(text))
         monkeypatch.setattr("boxmunge.notify.notify", lambda paths, title, text, **kw: self.alerts.append((title, text)))

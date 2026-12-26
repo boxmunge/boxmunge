@@ -39,6 +39,7 @@ from importlib import resources
 
 from boxmunge.health_checks.hardening import IDENTITY_TIMERS
 from boxmunge.identity import host_paths, idp_starting
+from boxmunge.identity.admin_starts import AdminStarts
 from boxmunge.identity.image_check import ImageRefused, Verified, box_pin, ensure_image, verified_for
 
 INGRESS = "boxmunge-idp-ingress"
@@ -105,6 +106,12 @@ class Docker:
         result = self.run("container", "inspect", "--format", "{{.State.Status}}", name)
         return result.stdout.strip() if result.returncode == 0 else None
 
+    def exit_code(self, name: str) -> int | None:
+        """How the container ended, or None while it hasn't (or there is none)."""
+        result = self.run("container", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", name)
+        state, _, code = result.stdout.strip().partition(" ")
+        return int(code) if result.returncode == 0 and state == "exited" else None
+
     def health(self, name: str) -> str:
         return self.check("container", "inspect", "--format", "{{.State.Health.Status}}", name).strip()
 
@@ -112,6 +119,8 @@ class Docker:
                      clock=time.monotonic) -> None:
         deadline = clock() + wait
         while (status := self.health(name)) != "healthy":
+            if (code := self.exit_code(name)) is not None:
+                raise ServiceError(f"{name} ended while it was starting (exit code {code}). Read docker logs {name}.")
             if status == "unhealthy" or clock() >= deadline:
                 raise ServiceError(f"{name} did not become healthy within {wait:g} s (it is "
                                    f"{status or 'not reporting health'}). Read docker logs {name}; every realm "
@@ -149,13 +158,20 @@ def stop_containers(docker: Docker | None = None) -> None:
         docker.stop(name)
 
 
-def start_idp_in_order(docker: Docker | None = None, *, wait: float = HEALTHY_WAIT,
+def start_idp_in_order(starts: AdminStarts, *, wait: float = HEALTHY_WAIT,
                        sleep: Callable[[float], None] = time.sleep, clock=time.monotonic) -> None:
-    """Signer, then admin, then front, each healthy before the next starts."""
-    docker = docker or Docker()
+    """Signer, then admin, then front, each healthy before the next starts. An admin that ends
+    by itself is started again (admin_starts)."""
+    def up(name: str) -> None:
+        starts.docker.start(name)
+        starts.docker.wait_healthy(name, wait, sleep, clock)
     for name in host_paths.CONTAINERS:
-        docker.start(name)
-        docker.wait_healthy(name, wait, sleep, clock)
+        starts.through(lambda name=name: up(name))
+
+
+def start_admin(docker: Docker) -> None:
+    docker.start(host_paths.CONTAINERS[1])
+    docker.wait_healthy(host_paths.CONTAINERS[1])
 
 
 # ---- start ---------------------------------------------------------------------------------------
@@ -203,12 +219,13 @@ def _write_compose(paths, image: str, profiles: dict[str, bytes] | None = None, 
 
 
 def _up(paths, image: str, docker: Docker, *, exists: bool, profiles: dict[str, bytes] | None = None,
-        protect: str | None = None) -> None:
+        protect: str | None = None) -> AdminStarts:
     """compose up on `image`. Compose leaves a running container running, so
     whatever runs is stopped first, in order, when the definition changed
     (Compose would recreate signer and admin while front still runs) or when
     only some of the three run (one started outside the unit, say): the unit
-    starts all three, signer first. `profiles` and `protect` as for _write_compose."""
+    starts all three, signer first. `profiles` and `protect` as for _write_compose. Returns
+    the count of admin's starts, for the wait for its start-up work."""
     changed = _write_compose(paths, image, profiles, protect)
     if exists:
         states = {name: docker.status(name) for name in host_paths.STOP_ORDER}
@@ -216,7 +233,9 @@ def _up(paths, image: str, docker: Docker, *, exists: bool, profiles: dict[str, 
         if running and (changed or len(running) < len(states)):
             for name in running:
                 docker.stop(name)
-    docker.bring_up(host_paths.compose_file(paths))
+    starts = AdminStarts(docker, paths)
+    starts.through(lambda: docker.bring_up(host_paths.compose_file(paths)))
+    return starts
 
 
 def _release() -> str:
@@ -232,13 +251,17 @@ def _prepare_host(paths) -> None:
     ensure_token(paths, mapped)
 
 
-def _backups(paths):
+def _admin():
     from boxmunge.commands.identity_ensure import admin_client
+    return admin_client("operator:supervisor")
+
+
+def _backups(paths):
     from boxmunge.identity.backup import Backups
     from boxmunge.identity.backup_store import AgeCipher, Store
     from boxmunge.identity.offbox import from_config
     from boxmunge.identity.offbox_seal import Sealer
-    return Backups(paths, admin_client("operator:supervisor"), Store(paths, AgeCipher(paths)),
+    return Backups(paths, _admin(), Store(paths, AgeCipher(paths)),
                    from_config(paths), Sealer(paths))
 
 
@@ -277,29 +300,32 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
     prepare_host(paths)
     running = docker.container_image(host_paths.CONTAINERS[1])
     if running is None or _digest_of(running) == verified.digest:
-        _up(paths, verified.reference, docker, exists=running is not None)
+        start_up_done(_admin(), progress, _up(paths, verified.reference, docker, exists=running is not None),
+                       "The service runs, and each realm is served once it is done.")
         return []
     from_digest = _digest_of(running)
     backups = backups_factory(paths)
     back = switch_back.plan(backups, from_digest, verified.digest, release, lambda: _realm_ids(paths),
-                            lambda: _start_running_image(docker, backups.idp))
+                            lambda: _start_running_image(AdminStarts(docker, paths), backups.idp))
     if back is None:
         snapshots = _forward_snapshots(paths, docker, backups, from_digest, progress)
         schemas = switch_back.read_schemas(backups)
     else:
         snapshots, schemas = lambda: back.snapshots(progress), back.schemas
+    new = []        # the count of the new image's admin starts, once it was brought up
     try:
         image_switch.switch(backups, from_digest, verified.digest, release=release, schemas=schemas,
                             stop=lambda: stop_containers(docker),
-                            start=lambda: _up(paths, verified.reference, docker, exists=False, protect=from_digest),
+                            start=lambda: new.append(_up(paths, verified.reference, docker, exists=False,
+                                                         protect=from_digest)),
                             fallback=lambda: _up(paths, running, docker, exists=False,
                                                  profiles=seccomp_record.recall(paths, from_digest), protect=from_digest),
-                            started=lambda: _start_up_done(backups.idp, progress),
+                            started=lambda: start_up_done(backups.idp, progress, new[-1]),
                             snapshots=snapshots, kept=back.kept if back else None, progress=progress)
     except image_switch.SwitchFailed as failed:
         if failed.old_runs:
             # A realm the new image migrated before it failed is store_too_new on the old one: alert it.
-            _start_up_done(backups.idp, progress, "The old image runs; health reports each realm once it is done.")
+            start_up_done(backups.idp, progress, AdminStarts(docker, paths), "The old image runs; health reports each realm once it is done.")
             lines, alerts = image_switch.realm_lines(backups.idp.call("health", {}))
             image_switch.alert(paths, alerts)
             for line in lines:
@@ -310,18 +336,19 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
     return lines
 
 
-def _start_running_image(docker: Docker, idp, realm_wait: float = idp_starting.REALM_WAIT) -> None:
+def _start_running_image(starts: AdminStarts, idp, realm_wait: float = idp_starting.REALM_WAIT) -> None:
     """The image that runs now, healthy and done with its start-up work, so it can be asked for snapshots."""
-    start_idp_in_order(docker)
-    idp_starting.wait_until_started(idp, realm_wait=realm_wait)
+    start_idp_in_order(starts)
+    idp_starting.wait_until_started(idp, realm_wait=realm_wait, revive=starts.again)
 
 
-def _start_up_done(idp, progress, later: str = "The new image runs, and the switch is recorded as finished once "
-                                               "it is done.") -> bool:
+def start_up_done(idp, progress, starts: AdminStarts, later: str = "The new image runs, and the switch is recorded as finished once "
+                                                                    "it is done.") -> bool:
     """Whether the image just started finished its start-up work in time; False, after saying
-    so, when it is still at it. Raises StartUpStopped when it stopped answering."""
+    so, when it is still at it. Raises StartUpStopped when it stopped answering, and
+    ServiceError when admin ended as often as it may."""
     try:
-        idp_starting.wait_until_started(idp)
+        idp_starting.wait_until_started(idp, revive=starts.again)
     except idp_starting.StillStarting as exc:
         progress(f"{exc.message} {later} {idp_starting.LOOK}")
         return False
@@ -332,7 +359,7 @@ def _forward_snapshots(paths, docker: Docker, backups, from_digest: str, progres
     """None (the running image serves the snapshots), or what stands in for them when it isn't healthy.
     A realm still `starting` by itself after the wait stops pre_upgrade, which names it."""
     try:
-        _start_running_image(docker, backups.idp, realm_wait=idp_starting.START_UP_WAIT)
+        _start_running_image(AdminStarts(docker, paths), backups.idp, realm_wait=idp_starting.START_UP_WAIT)
     except idp_starting.StillStarting as exc:
         raise ServiceError(f"{exc.message} It can't be snapshotted yet, so nothing was switched and it goes on "
                            f"running. {idp_starting.LOOK} Then run: sudo boxmunge-server upgrade --apply") from exc

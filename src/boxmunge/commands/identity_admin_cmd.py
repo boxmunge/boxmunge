@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Root-only identity verbs, reached through the root identity helper:
-`reconcile`, `retire`, `prune`, `offbox-adopt`, `keys-rotate`, `brand-clear` and
-`journal-quota`.
+`reconcile`, `retire`, `prune`, `offbox-adopt`, `keys-rotate`, `brand-clear`,
+`journal-quota` and `retry-start-up` (the one about every realm at once).
 
 They are the owner's explicit steps (brief §4.1). The helper refuses them
 when the deploy user asks. `retire` is the only way a realm is tombstoned: it
@@ -253,6 +253,18 @@ def run_journal_quota(paths, idp: AdminClient, realm: str, actor: str, *,
             [f"The journal quota of realm {realm} was set to {journal_quota_mib} MiB by the owner."])
 
 
+def run_retry_start_up(paths, idp: AdminClient, realm: None, actor: str) -> tuple[list[str], list[str]]:
+    """Try the realms set aside at start-up again, restarting admin alone; (lines, notices)."""
+    from boxmunge.identity import service, set_aside
+    try:
+        lines = set_aside.retry(paths, idp, service.Docker())
+    except service.ServiceError as exc:
+        raise HelperError(EXIT_REFUSED, str(exc), "Do what it names, then see boxmunge health.") from exc
+    if not lines:
+        return ["No realm is set aside; nothing was restarted."], []
+    return lines, ["The owner had the realms that were set aside at start-up tried again."]
+
+
 ROOT = {"reconcile": run_reconcile, "retire": run_retire, "prune": run_prune, "offbox-adopt": run_offbox_adopt,
         "keys-rotate": run_keys_rotate, "brand-clear": run_brand_clear,
-        "journal-quota": run_journal_quota}
+        "journal-quota": run_journal_quota, "retry-start-up": run_retry_start_up}

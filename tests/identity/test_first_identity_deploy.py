@@ -253,6 +253,9 @@ class Stack(service.Docker):
     def status(self, name):
         return self.states.get(name)
 
+    def exit_code(self, name):
+        return None
+
     def stop(self, name):
         self.calls.append(("stop", name))
 

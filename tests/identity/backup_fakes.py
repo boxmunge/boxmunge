@@ -179,6 +179,9 @@ class FakeRuntime:
             self.fake.instance_journal = [{"event": x["event"], "realm": x["subject"]["slug"],
                                            "realm_id": x["realm_id"], "at": x["at"]} for x in lines]
 
+    def revive(self) -> bool:
+        return False
+
     def resume_unit(self) -> str | None:
         self.calls.append("resume_unit")
         return None

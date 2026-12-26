@@ -85,7 +85,7 @@ def test_a_restore_that_outwaits_its_deadline_says_it_has_not_failed(box, monkey
     box.fake.start_up_work(monkeypatch, 1000)
     with pytest.raises(IdpRuntimeError, match="still finishing its start-up work after 180 s.*has not failed.*"
                                               "boxmunge health.*run the same restore again"):
-        wait_for_realm(AdminClient(box.fake), "shop")
+        wait_for_realm(AdminClient(box.fake), "shop", lambda: False)
 
 
 def test_a_restore_still_waits_for_the_socket_after_a_start(box, monkeypatch):
@@ -96,7 +96,7 @@ def test_a_restore_still_waits_for_the_socket_after_a_start(box, monkeypatch):
             raise NoAnswer("connect", "internal", None, "Can't reach it.", "Look.")
         return real(line, timeout)
     monkeypatch.setattr(box.fake, "exchange", later)
-    assert wait_for_realm(AdminClient(box.fake), "shop")["state"] == "ready"
+    assert wait_for_realm(AdminClient(box.fake), "shop", lambda: False)["state"] == "ready"
 
 
 def test_a_restore_waits_before_its_flush_and_changes_nothing_when_it_takes_too_long(box, monkeypatch):
