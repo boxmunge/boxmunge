@@ -9,6 +9,7 @@ import pytest
 from boxmunge.commands.identity_restore import Refused
 from boxmunge.identity import host_paths, idp_heal, maintenance, service
 from boxmunge.identity.admin_client import AdminClient
+from boxmunge.identity.finalise_record import unfinished
 from boxmunge.identity.idp_runtime import HostRuntime, PlaceError
 from boxmunge.identity.root_dir import RootDir
 from boxmunge.state import StateError
@@ -139,6 +140,7 @@ def test_the_same_snapshot_over_its_own_interrupted_finalise_never_meets_a_left_
     _restore_until_the_cut(ibox, snap, _cut_in_finalise, monkeypatch)
     placed = store.read_bytes()
     assert maintenance.left_stopped(ibox.paths) is None and placed != b"old"      # the service started on it
+    assert unfinished(ibox.store.root) == {"shop"}
     for side in SIDES[1:]:
         (store.parent / f"{store.name}{side}").write_bytes(b"left over")
 
@@ -153,6 +155,18 @@ def test_the_same_snapshot_over_its_own_interrupted_finalise_never_meets_a_left_
     monkeypatch.setattr(FakeRuntime, "start", lambda self: (started.append(_files(store)), start(self))[1])
     assert Run(ibox, runtime=DiskRuntime(ibox))("shop", snap, "--yes") == 0
     assert replaced == [[""]] and started == [[""]] and store.read_bytes() == placed
+    assert unfinished(ibox.store.root) == set()
+
+
+def test_a_cut_right_after_the_start_already_says_the_restore_is_unfinished(ibox, monkeypatch):
+    """The realm awaits finalise from here on, before any finalise is sent."""
+    def _cut_after_the_start(mp):
+        start = FakeRuntime.start
+        mp.setattr(FakeRuntime, "start", lambda self: (start(self), _die()))
+    snap = _snapshot(ibox)
+    _old_store(ibox)
+    _restore_until_the_cut(ibox, snap, _cut_after_the_start, monkeypatch)
+    assert unfinished(ibox.store.root) == {"shop"}
 
 
 def _stop_here():

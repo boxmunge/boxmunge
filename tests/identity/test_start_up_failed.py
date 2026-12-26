@@ -8,15 +8,17 @@ import pytest
 from boxmunge.commands.identity_render import state_note
 from boxmunge.health_checks import identity as check
 from boxmunge.identity import contract_schema as cs
-from boxmunge.identity import export_snapshot
+from boxmunge.identity import export_snapshot, host_paths
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_state import CollectError
+from boxmunge.identity.backup_store import AgeCipher, Store
+from boxmunge.identity.finalise_record import mark_placed
 from boxmunge.identity.image_switch import realm_lines
 from boxmunge.identity.pre_upgrade import pre_upgrade
 from tests.identity import contract_next
 from tests.identity.backup_box import IdentityBox
 from tests.identity.health_fakes import install
-from tests.identity.test_identity_root_check import make_box, run
+from tests.identity.test_identity_root_check import corrupt_health, make_box, run
 from tests.identity.test_reconcile import manifest
 
 FRESH = "2026-12-20T09:58:00Z"
@@ -97,13 +99,40 @@ def test_a_realm_that_is_gone_is_named_by_its_id(box):
     assert got.status == "warn" and rid in got.detail and RETRY in got.detail
 
 
+def _restoring(box, realm):
+    host_paths.identity_root(box[0]).mkdir(mode=0o700, exist_ok=True)
+    mark_placed(Store(box[0], AgeCipher(box[0])), realm, print)
+
+
 def test_an_unfinished_restore_names_the_realm_and_the_command(box):
+    _restoring(box, "community")
     box[1].set_state("community", "awaiting_finalise")
     warned(box[1], {"code": "intent_open", "message": "restore.finalise is open."})
     got = run(*box)
-    assert got.status == "error" and "Realm community is awaiting finalise" in got.detail
+    assert got.status == "warn" and "Realm community is awaiting finalise" in got.detail
     assert "nothing finishes it by itself" in got.detail and "restore.finalise is open." in got.detail
     assert "identity restore community <snapshot>" in got.detail
+
+
+def test_a_finalise_stopped_between_its_keys_is_the_same_warning(box):
+    _restoring(box, "community")
+    box[1].set_state("community", "awaiting_finalise")
+    corrupt_health(box[1], keys_consistent=False)
+    got = run(*box)
+    assert got.status == "warn" and "signing keys" not in got.detail, got.detail
+
+
+@pytest.mark.parametrize("restoring, state, more", [
+    (None, "awaiting_finalise", {}), ("another", "awaiting_finalise", {}),       # damaged data, say
+    ("community", "store_too_new", {}), ("community", "ready", {"keys_consistent": False}),
+    ("community", "awaiting_finalise", {"journal_head_ok": False})])
+def test_every_other_fault_of_a_realm_stays_an_error(box, restoring, state, more):
+    if restoring:
+        _restoring(box, restoring)
+    box[1].set_state("community", state)
+    corrupt_health(box[1], **more)
+    got = run(*box)
+    assert got.status == "error", got.detail
 
 
 def test_the_owner_views_say_what_it_means(box):

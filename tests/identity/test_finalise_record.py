@@ -274,7 +274,7 @@ def test_a_file_that_cannot_be_written_or_removed_does_not_stop_the_restore(box,
         raise OSError("read-only")
     monkeypatch.setattr(type(box.store.root), "remove_name", fails)
     assert box.restore()
-    assert "could not be removed (read-only). It does no harm" in box.text() and box.path.exists()
+    assert "could not be removed (read-only). While it is there" in box.text() and box.path.exists()
 
 
 # ---- the commands ----------------------------------------------------------------------

@@ -158,8 +158,40 @@ def test_maintenance_with_running_containers_does_not_say_sign_in_is_down(box, p
 def test_left_stopped_with_running_containers_keeps_its_own_recovery(box, probes):
     left = {"by": "restore", "why": "Placing failed.", "fix": "Run the restore again.", "at": "2026-12-22T10:00:00Z"}
     got, row = _one_row(box, probes, left_stopped=left)
-    assert "left stopped on purpose" in row and "containers are running" in row
+    assert got.status == "warn" and "left stopped on purpose" in row and "containers are running" in row
     assert "Placing failed. Run the restore again." in got.detail and "nobody can sign in" not in got.detail
+
+
+def _left(by):
+    return {"by": by, "why": "It stopped half-way.", "fix": "Run the restore again.", "at": "2026-12-22T10:00:00Z"}
+
+
+STOPPED = {n: "exited" for n in host_paths.CONTAINERS}
+
+
+@pytest.mark.parametrize("state", [
+    {"active": False, "states": STOPPED}, {"active": False, "starting": True, "states": STOPPED, "heal_tries": 1},
+    {"active": False}, {"active": True, "states": STOPPED}])
+def test_a_service_stopped_by_an_interrupted_restore_is_a_warning(box, probes, state):
+    """The whole check: an error in probation would roll the upgrade back, which finishes no restore."""
+    def never(*_a, **_k):
+        raise AssertionError("a stopped service was asked")
+    box[1].exchange = never
+    probes(service=service(**state, left_stopped=_left("restore")))
+    got = run(*box)
+    assert got.status == "warn" and "Run the restore again." in got.detail, got.detail
+    for other in ({"left_stopped": _left("switch")}, {"left_stopped": None},
+                  {"left_stopped": _left("restore"), "maintenance": True}):
+        probes(service=service(**state, **other))
+        assert run(*box).status == "error", other
+
+
+def test_a_missing_container_stays_an_error_beside_an_interrupted_restore(box, probes):
+    first, *rest = host_paths.CONTAINERS
+    probes(service=service(left_stopped=_left("restore"), states={first: None} | {n: "exited" for n in rest},
+                           containers=service()["containers"] | {first: None}))
+    got = run(*box)
+    assert got.status == "error" and f"{first} container is missing" in got.detail
 
 
 def test_a_version_other_than_the_pin_is_an_error(box, probes):

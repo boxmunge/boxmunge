@@ -157,6 +157,18 @@ def _heal_fix(state: dict, names: str) -> str:
             f"the docker logs of {names} (both may need root). Once the cause is fixed, {RESTART}")
 
 
+def _restore_stopped_it(state: dict) -> bool:
+    """The owner's restore was interrupted (a power cut, say) or could not finish, so the service
+    waits for the owner to run it again. A warning, not an error: an error in probation rolls the
+    upgrade back, and no release starts the service while the marker stands."""
+    stopped = state["left_stopped"]
+    return stopped is not None and stopped["by"] == "restore" and not state["maintenance"]
+
+
+def _down_level(state: dict) -> str:
+    return "warn" if _restore_stopped_it(state) else "error"
+
+
 def _all_running(state: dict) -> bool:
     return all(state["states"][n] == "running" for n in host_paths.CONTAINERS)
 
@@ -174,7 +186,7 @@ def _unit_down_containers_up(state: dict, found: Findings) -> bool:
                   "Nothing to run: it finishes by itself. Check boxmunge health again in a few minutes")
         return False
     if stopped is not None:
-        found.add("error", f"{running}, but it was marked as left stopped on purpose.",
+        found.add(_down_level(state), f"{running}, but it was marked as left stopped on purpose.",
                   f"{stopped['why']} {stopped['fix']}")
         return False
     if state["stopping"] and state["heal_tries"] == 0:
@@ -195,7 +207,7 @@ def _unit_down_containers_up(state: dict, found: Findings) -> bool:
 
 
 def service_findings(state: dict, found: Findings) -> bool:
-    """Containers against this release's pin. False when the service is not up at all."""
+    """Containers against this release's pin. False when the service can't be asked."""
     if state["starting"] and state["heal_tries"] == 0:
         # A first start (a boot, an upgrade's image fetch) is not a fault, and its unit's own
         # timeout ends it. A restart by the heal follows a failure, so it stays an error.
@@ -205,7 +217,7 @@ def service_findings(state: dict, found: Findings) -> bool:
         return False
     if not state["active"]:
         if state["starting"] or not _all_running(state):
-            found.add("error", "The identity service is not running, so nobody can sign in through it.",
+            found.add(_down_level(state), "The identity service is not running, so nobody can sign in through it.",
                       _heal_fix(state, "its containers"))
             return False
         if not _unit_down_containers_up(state, found):
@@ -214,7 +226,7 @@ def service_findings(state: dict, found: Findings) -> bool:
             if state["containers"][n] is not None and state["states"][n] != "running"]
     if down:
         what = ", ".join(f"{n} ({state['states'][n]})" for n in down)
-        found.add("error", f"The identity service's {what} is not running, so sign-in is down until it is.",
+        found.add(_down_level(state), f"The identity service's {what} is not running, so sign-in is down until it is.",
                   _heal_fix(state, ", ".join(down)))
     if state["version"] is None and (state["active"] or not state["enabled"]):   # a failed start's row covers it
         found.add("warn", "This release's identity service image has not been checked on this box yet.",
@@ -227,7 +239,7 @@ def service_findings(state: dict, found: Findings) -> bool:
             found.add("error", f"The identity service's {name} container runs another image than this "
                                f"release's ({_digest(reference)[:19]}, not {pin[:19]}).",
                       f"{RESTART}; it switches images after taking snapshots")
-    return True
+    return not (down and _restore_stopped_it(state))   # it can't answer until the restore has run again
 
 
 def release_findings(health: dict, state: dict, found: Findings) -> None:

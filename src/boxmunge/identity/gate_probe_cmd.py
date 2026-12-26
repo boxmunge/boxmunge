@@ -10,14 +10,37 @@ client enters the container's network namespace.
 """
 from __future__ import annotations
 
-from boxmunge.identity import gate_probe
+from boxmunge.identity import gate_probe, host_paths, maintenance, realms
+from boxmunge.identity.finalise_record import unfinished
 from boxmunge.identity.helper_args import EXIT_REFUSED, HelperError
+from boxmunge.identity.root_dir import RootDir
 from boxmunge.state import StateError
+
+
+def _waiting_restore(paths) -> str | None:
+    """The realm whose restore is not finished. The gates then answer with a maintenance page: that
+    says nothing about Caddy, and a failure recorded for it would outlast the restore by a day."""
+    try:
+        stopped = maintenance.left_stopped(paths)
+        every = (realms.load(paths) or realms.empty())["realms"]
+    except StateError as e:
+        raise HelperError(EXIT_REFUSED, f"The gate probe did not run: {e}. The last result stands.",
+                          f"Fix that file, then run {gate_probe.probe_command(paths)}.") from e
+    if stopped is not None and stopped["by"] == "restore":
+        return stopped["realm"]
+    waiting = unfinished(RootDir(host_paths.identity_root(paths), "backups"))
+    return next((n for n in sorted(waiting) if n in every and every[n]["state"] == "ready"), None)
 
 
 def run(paths) -> list[str]:
     """The lines to print on a pass. Raises HelperError on a failure, after
     the failure is recorded (identity deploys then stay stopped)."""
+    waiting = _waiting_restore(paths)
+    if waiting is not None:
+        raise HelperError(EXIT_REFUSED, f"The gate probe did not run: a restore of realm {waiting} is not "
+                          f"finished, so its gates can't answer yet. The last result stands.",
+                          f"Finish the restore (boxmunge health names the command), then run "
+                          f"{gate_probe.probe_command(paths)}.")
     try:
         image = gate_probe.running_image(paths)
         problems = gate_probe.run_live(paths)

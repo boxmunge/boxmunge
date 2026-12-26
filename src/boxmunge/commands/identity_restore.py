@@ -48,7 +48,7 @@ from boxmunge.identity import maintenance, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_state import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
-from boxmunge.identity.finalise_record import SentArgs
+from boxmunge.identity.finalise_record import SentArgs, mark_placed
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
 from boxmunge.identity.idp_starting import StartUpStopped, StillStarting, wait_until_started
 from boxmunge.identity.offbox import Offbox, OffboxError
@@ -387,6 +387,7 @@ class Restore:
                    f"Placing the snapshot of realm {args.realm} failed ({exc}), and an earlier restore of it had "
                    f"stopped half-way. {STAYS_DOWN}")
             raise self._stays_down(mark, why, fix) from exc
+        mark_placed(self.store, args.realm, self.out)
         try:
             self.runtime.start()
         except IdpRuntimeError as exc:

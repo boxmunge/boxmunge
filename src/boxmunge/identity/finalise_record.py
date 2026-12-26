@@ -18,6 +18,10 @@ finalise by itself, the next finalise does.
 `expected_instance_head` is not kept. The service neither records nor compares it, and an
 earlier one, or the owner's going on without it, could hide an entry lost since.
 
+The file is there from the moment a snapshot is placed until its finalise is done, with no
+set in it at first. So it also says that a realm awaiting finalise waits for the owner's
+restore (`unfinished`): the service puts a realm in that state for damaged data too.
+
 A file that can't be read or written never stops a restore; it is said, and the restore goes
 on with what it knows itself.
 """
@@ -27,9 +31,10 @@ import re
 from collections.abc import Callable
 
 from boxmunge.identity.backup_store import SNAPSHOT_FILE, Store
-from boxmunge.identity.root_dir import RootDirError
+from boxmunge.identity.root_dir import RootDir, RootDirError
 
 INSTANCE_ARG = "expected_instance_head"
+_FILE = re.compile(r"finalise-(.+)\.json")
 _HASH = re.compile(r"[0-9a-f]{64}")
 
 
@@ -102,6 +107,21 @@ class SentArgs:
             self.out(line)
 
 
+def mark_placed(store: Store, realm: str, out: Callable[[str], None]) -> None:
+    """A snapshot of `realm` is placed: its restore is unfinished until the finalise is done."""
+    try:
+        if not store.root.has(file_name(realm)):
+            store.write_json(file_name(realm), {"sent": []})
+    except (OSError, RootDirError) as exc:
+        out(f"WARNING: {store.root.path / file_name(realm)} could not be written ({exc}). If this restore is "
+            f"interrupted, boxmunge health can't tell that the realm waits for it.")
+
+
+def unfinished(root: RootDir) -> set[str]:
+    """The realms with a snapshot placed and no finalise done; `root` is the backup store's directory."""
+    return {found[1] for name in root.names() if (found := _FILE.fullmatch(name))}
+
+
 def forget(store: Store, realm: str) -> list[str]:
     """Remove the kept sets of `realm`; a warning when that fails."""
     try:
@@ -109,5 +129,6 @@ def forget(store: Store, realm: str) -> list[str]:
             store.root.remove_name(file_name(realm), missing_ok=True)
     except (OSError, RootDirError) as exc:
         return [f"WARNING: {store.root.path / file_name(realm)} is no longer needed but could not be removed ({exc}). "
-                f"It does no harm: a later restore asks everything again. Remove it as root."]
+                f"While it is there, boxmunge health takes realm {realm} for one with an unfinished restore. Remove "
+                f"it as root."]
     return []
