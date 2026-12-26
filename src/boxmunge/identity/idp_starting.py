@@ -21,7 +21,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
 
 STARTING = "starting"               # the realm state
 ADMIN_STARTING = "admin_starting"   # the error code, and health's warning
@@ -51,7 +51,7 @@ class StillStarting(IdentityRefusal):
 
 
 class StartUpStopped(IdentityRefusal):
-    """It said `starting`, then gave no answer up to the deadline."""
+    """It was starting, then gave no answer up to the deadline."""
 
     def __init__(self, op: str, cause: IdentityRefusal):
         super().__init__(op, "internal", None,
@@ -77,15 +77,18 @@ def is_starting(op: str, result: dict) -> bool:
             or op == "health" and service_starting(result))
 
 
-def _no_answer(exc: IdentityRefusal) -> bool:
-    return exc.op in ("connect", "exchange") or exc.code == "internal"
+def _silent(exc: IdentityRefusal) -> bool:
+    return isinstance(exc, NoAnswer) or exc.op in ("connect", "exchange")
 
 
-def once_started(idp: AdminClient, op: str, args: dict, *, wait: float, containers_starting: bool = False,
-                 starting=is_starting) -> dict:
+def once_started(idp: AdminClient, op: str, args: dict, *, wait: float, starting=is_starting,
+                 revive: Callable[[], bool] | None = None) -> dict:
     """The answer to `op` (one that only reads) once it doesn't say `starting`. Raises StillStarting or StartUpStopped
     after `wait` seconds, and any other refusal at once. No answer is waited out too, but only
-    after one that said `starting`, or when the containers were started just now."""
+    after one that said `starting`, or with `revive` (AdminStarts.again), which says that the
+    containers were started just now. It is called each time there is no answer: it starts an
+    admin that ended by itself again, or raises when it may not. `internal` counts as no answer
+    only after `starting`."""
     deadline, seen = clock() + wait, False
     while True:
         silent = None
@@ -95,32 +98,37 @@ def once_started(idp: AdminClient, op: str, args: dict, *, wait: float, containe
                 return result
             seen = True
         except IdentityRefusal as exc:
-            if not (_no_answer(exc) and (seen or containers_starting)):
+            if not (_silent(exc) and revive is not None or seen and (_silent(exc) or exc.code == "internal")):
                 raise
+            if revive is not None:
+                revive()
             silent = exc
         if clock() >= deadline:
             if silent is None:
                 raise StillStarting(op, wait)
-            raise (StartUpStopped(op, silent) if seen else silent) from silent
+            raise StartUpStopped(op, silent) from silent
         sleep(1)
 
 
 def wait_until_started(idp: AdminClient, wait: float = START_UP_WAIT, *, realm_wait: float = REALM_WAIT,
-                       about: Callable[[str], bool] = lambda realm: True) -> None:
+                       about: Callable[[str], bool] = lambda realm: True,
+                       revive: Callable[[], bool] | None = None) -> None:
     """Return once `health` doesn't say `starting`. Raises StillStarting (the service's own
     start-up work) or StartUpStopped. A realm that stays `starting` by itself is waited for up
     to `realm_wait`, within `wait`, and only when it is one the caller is `about`; an op on it
     is then refused by the service. A `health` that can't be had for another reason says
-    nothing about starting: the caller's own next op reports it."""
+    nothing about starting: the caller's own next op reports it. `revive` as for once_started."""
     def waits(_op: str, health: dict) -> bool:
         return service_starting(health) or any(r["state"] == STARTING and about(r["realm"]) for r in health["realms"])
     until = clock() + wait
     try:
-        health = once_started(idp, "health", {}, wait=wait, starting=lambda _, result: service_starting(result))
+        health = once_started(idp, "health", {}, wait=wait, starting=lambda _, result: service_starting(result),
+                              revive=revive)
         if not waits("health", health):
             return
         try:
-            once_started(idp, "health", {}, wait=min(realm_wait, max(0.0, until - clock())), starting=waits)
+            once_started(idp, "health", {}, wait=min(realm_wait, max(0.0, until - clock())), starting=waits,
+                         revive=revive)
         except StillStarting:
             return
     except (StillStarting, StartUpStopped):

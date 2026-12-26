@@ -87,7 +87,7 @@ def run_caddy_revert(args: list[str]) -> int:
     try:
         lines = revert(paths)
     except (StateError, OSError) as e:
-        message = f"Caddy was not reverted: {e}"
+        message = f"The Caddy revert did not finish: {e}"
         log_error("supply-chain", message, paths)
         print(f"ERROR: {message}", file=sys.stderr)
         return 1

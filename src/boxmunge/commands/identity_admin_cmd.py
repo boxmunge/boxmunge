@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Root-only identity verbs, reached through the root identity helper:
-`reconcile`, `retire`, `prune`, `offbox-adopt`, `keys-rotate`, `brand-clear` and
-`journal-quota`.
+`reconcile`, `retire`, `prune`, `offbox-adopt`, `keys-rotate`, `brand-clear`,
+`journal-quota` and `retry-start-up` (the one about every realm at once).
 
 They are the owner's explicit steps (brief §4.1). The helper refuses them
 when the deploy user asks. `retire` is the only way a realm is tombstoned: it
@@ -18,6 +18,9 @@ from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.helper_args import EXIT_REFUSED, EXIT_TRANSPORT, HelperError
 from boxmunge.identity.provision import realm_lock
 from boxmunge.identity.reconcile import reconcile
+
+
+ROTATE_TRIES = 3
 
 
 def serve_auth_hosts(paths, retry: str) -> None:
@@ -43,8 +46,16 @@ def _finish_retire(paths, realm: str) -> tuple[list[str], list[str]]:
     with realm_lock(paths, realm, "retire"):
         lines, finished = retire.unfinished(paths, realm)
         serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
+        lines += _forget_restore(paths, realm)
     notices = [f"The retire of realm {realm} was finished on this box by the owner."] if finished else []
     return lines + ship_retirement(paths) + stop_service(paths), notices
+
+
+def _forget_restore(paths, realm: str) -> list[str]:
+    """A retired realm is never restored: what an interrupted restore of it kept goes."""
+    from boxmunge.identity.backup_store import AgeCipher, Store
+    from boxmunge.identity.finalise_record import forget
+    return forget(Store(paths, AgeCipher(paths)), realm)
 
 
 def _tombstone_failed(idp: AdminClient, realm: str, exc: IdentityRefusal) -> HelperError | None:
@@ -99,6 +110,7 @@ def run_retire(paths, idp: AdminClient, realm: str, actor: str,
             entry = realms.new_entry(result["realm_id"], status["auth_host"], status["revision"] or 0)
         lines, projects = retire.finish(paths, realm, entry, projects)
         serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
+        lines += _forget_restore(paths, realm)
     if "instance_journal_head" in result:
         lines += retire_ship.keep_head(paths, result["instance_journal_head"], result["tombstoned_at"])
     lines.append(f"Realm {realm} was retired at {result['tombstoned_at']}.")
@@ -158,12 +170,28 @@ def run_offbox_adopt(paths, idp: AdminClient, realm: str, actor: str,
                           f"Fix what it names, then run: sudo boxmunge-server identity offbox-adopt {realm}") from exc
 
 
+def _rotate(idp: AdminClient, args: dict) -> None:
+    """keys.rotate writes the realm's waiting changes to its journal first and answers
+    `conflict` when they are too many for one call: each call gets further (contract §9.5)."""
+    for left in reversed(range(ROTATE_TRIES)):
+        try:
+            idp.call("keys.rotate", args)
+            return
+        except IdentityRefusal as exc:
+            if exc.code != "conflict":
+                raise
+            if not left:
+                raise HelperError(EXIT_REFUSED, f"The signing key of realm {args['realm']} was not changed after "
+                                  f"{ROTATE_TRIES} tries: {exc.message}",
+                                  "Wait a few minutes, then run the same command again.") from exc
+
+
 def run_keys_rotate(paths, idp: AdminClient, realm: str, actor: str, *,
                     retire_previous_now: bool = False) -> tuple[list[str], list[str]]:
     """A new signing key for `realm` at once (contract §6.15); (lines, notices)."""
     args = {"realm": realm, **({"retire_previous_now": True} if retire_previous_now else {})}
     with realm_lock(paths, realm, "keys-rotate"):
-        idp.call("keys.rotate", args)
+        _rotate(idp, args)
     if retire_previous_now:
         lines = [f"Realm {realm} now signs with a new key. The previous key was dropped at once: every token "
                  f"it signed stops validating as apps refetch the realm's keys, so people sign in again."]
@@ -234,6 +262,18 @@ def run_journal_quota(paths, idp: AdminClient, realm: str, actor: str, *,
             [f"The journal quota of realm {realm} was set to {journal_quota_mib} MiB by the owner."])
 
 
+def run_retry_start_up(paths, idp: AdminClient, realm: None, actor: str) -> tuple[list[str], list[str]]:
+    """Try the realms set aside at start-up again, restarting admin alone; (lines, notices)."""
+    from boxmunge.identity import service, set_aside
+    try:
+        lines = set_aside.retry(paths, idp, service.Docker())
+    except service.ServiceError as exc:
+        raise HelperError(EXIT_REFUSED, str(exc), "Do what it names, then see boxmunge health.") from exc
+    if not lines:
+        return ["No realm is set aside; nothing was restarted."], []
+    return lines, ["The owner had the realms that were set aside at start-up tried again."]
+
+
 ROOT = {"reconcile": run_reconcile, "retire": run_retire, "prune": run_prune, "offbox-adopt": run_offbox_adopt,
         "keys-rotate": run_keys_rotate, "brand-clear": run_brand_clear,
-        "journal-quota": run_journal_quota}
+        "journal-quota": run_journal_quota, "retry-start-up": run_retry_start_up}

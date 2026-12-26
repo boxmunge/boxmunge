@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/realm.retry_start_up.args.json",
+  "title": "realm.retry_start_up args",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

@@ -18,12 +18,12 @@ SCHEMA_DIR = Path(__file__).parent / "contract_v2" / "schemas"
 _BASE = "https://niobiumm.example/contract/v2/"
 
 # Keywords that carry no validation meaning.
-_ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "$defs"})
+_ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "default", "$defs"})
 _VALIDATING = frozenset({
     "type", "$ref", "properties", "required", "additionalProperties", "items",
-    "pattern", "anyOf", "oneOf", "allOf", "if", "then", "not", "enum", "const",
+    "pattern", "anyOf", "oneOf", "allOf", "if", "then", "else", "not", "enum", "const",
     "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems",
-    "uniqueItems", "maxProperties", "propertyNames",
+    "uniqueItems", "minProperties", "maxProperties", "propertyNames",
 })
 
 
@@ -158,6 +158,8 @@ def _check_object(value: dict, schema: dict, ptr: str, out: list[Violation]) -> 
     for key in schema.get("required", ()):
         if key not in value:
             out.append(Violation(f"{ptr}/{_escape(key)}", "required", "is required"))
+    if "minProperties" in schema and len(value) < schema["minProperties"]:
+        out.append(Violation(ptr, "minProperties", f"needs at least {schema['minProperties']} members"))
     if "maxProperties" in schema and len(value) > schema["maxProperties"]:
         out.append(Violation(ptr, "maxProperties", f"allows at most {schema['maxProperties']} members"))
     extra = schema.get("additionalProperties", True)
@@ -194,9 +196,10 @@ def _check_combinators(value, schema: dict, ptr: str, out: list[Violation]) -> N
                        [Violation(ptr, "oneOf", "matches more than one alternative")])
     if "not" in schema and not _matches(value, schema["not"], ptr):
         out.append(Violation(ptr, "not", "matches a forbidden form"))
-    if "if" in schema and not _matches(value, schema["if"], ptr):
-        if "then" in schema:
-            _check(value, schema["then"], ptr, out)
+    if "if" in schema:
+        branch = "else" if _matches(value, schema["if"], ptr) else "then"
+        if branch in schema:
+            _check(value, schema[branch], ptr, out)
 
 
 def validate(instance, schema_name: str, base_pointer: str = "") -> list[Violation]:

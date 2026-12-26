@@ -29,6 +29,21 @@
     "state": {
       "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_state"
     },
+    "starting_reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "admin_starting",
+            "store_unsettled",
+            "store_not_read_in_time"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Why `state` is `starting` (null in every other state): `admin_starting` while admin's start-up work runs, `store_not_read_in_time` when this report's time for the stores ran out before the realm was read (says nothing about the store), `store_unsettled` when the store could not be read for now. Optional: absent from answers of releases before contract 2.8."
+    },
     "revision": {
       "anyOf": [
         {

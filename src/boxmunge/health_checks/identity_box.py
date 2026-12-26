@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge import safe_text
 from boxmunge.health_checks.identity_findings import Findings, as_root, logs
+from boxmunge.health_checks.identity_start_up import NOT_READ_IN_TIME, UNREADABLE
 from boxmunge.identity import host_paths
 from boxmunge.identity.idp_starting import ADMIN_STARTING
 
@@ -94,10 +95,15 @@ def starting_findings(started_at: datetime, now: datetime, warnings: list[dict],
 def unsettled_findings(row: dict, before: str | None, found: Findings) -> None:
     """A realm `starting` by itself: the service could not check its data and tries again at
     every op. Normally that passes at once, so a note, and a warning when the last health run
-    (`before`, its detail) said it too. Never an error, as for starting_findings."""
+    (`before`, its detail) said it too. Never an error, as for starting_findings. A file the
+    service can't read has its own warning (identity_start_up), and one it didn't get through
+    in time stays a note: it is large or the disk is busy, and the next look goes on."""
     name = row["realm"]
+    codes = {w["code"] for w in row["warnings"]}
+    if UNREADABLE in codes:
+        return
     text = f"Realm {name}'s data {UNSETTLED_TEXT}"
-    if before is None or text not in before:
+    if before is None or text not in before or (NOT_READ_IN_TIME in codes and STORE_UNSETTLED not in codes):
         found.notes.append(f"{text}; the identity service tries again by itself.")
         return
     said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"] if w["code"] == STORE_UNSETTLED)
@@ -129,15 +135,17 @@ def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=N
 
 
 def _heal_fix(state: dict, names: str) -> str:
-    """While root's tick is still restarting it (idp_heal), the owner only waits. A unit
+    """A restore writes its left-stopped marker before it replaces a store, so while one still runs
+    (maintenance) the marker says nothing yet.
+    While root's tick is still restarting it (idp_heal), the owner only waits. A unit
     that is not enabled is never started by the heal (it is off on purpose, or by hand)."""
     from boxmunge.heal_tries import MAX_TRIES
     stopped = state["left_stopped"]
-    if stopped is not None:
-        return f"It was left stopped on purpose, and nothing restarts it on its own: {stopped['why']} {stopped['fix']}"
     if state["maintenance"]:
         return ("Nothing to run: a realm restore or an image switch has the identity service stopped while it "
                 "works, and starts it when it is done. Check boxmunge health again in a few minutes")
+    if stopped is not None:
+        return f"It was left stopped on purpose, and nothing restarts it on its own: {stopped['why']} {stopped['fix']}"
     if not state["enabled"]:
         return f"It is not enabled, so nothing starts it on its own: {ENABLE}; if it fails, {logs(UNIT)}"
     tries = state["heal_tries"]
@@ -147,6 +155,18 @@ def _heal_fix(state: dict, names: str) -> str:
                 f"Check boxmunge health again in a few minutes")
     return (f"Automatic restarts stopped after {MAX_TRIES} tries. To see why, read journalctl -u {UNIT} and "
             f"the docker logs of {names} (both may need root). Once the cause is fixed, {RESTART}")
+
+
+def _restore_stopped_it(state: dict) -> bool:
+    """The owner's restore was interrupted (a power cut, say) or could not finish, so the service
+    waits for the owner to run it again. A warning, not an error: an error in probation rolls the
+    upgrade back, and no release starts the service while the marker stands."""
+    stopped = state["left_stopped"]
+    return stopped is not None and stopped["by"] == "restore" and not state["maintenance"]
+
+
+def _down_level(state: dict) -> str:
+    return "warn" if _restore_stopped_it(state) else "error"
 
 
 def _all_running(state: dict) -> bool:
@@ -161,13 +181,13 @@ def _unit_down_containers_up(state: dict, found: Findings) -> bool:
     True when the later checks can go on."""
     running = "The identity service's containers are running"
     stopped = state["left_stopped"]
-    if stopped is not None:
-        found.add("error", f"{running}, but it was marked as left stopped on purpose.",
-                  f"{stopped['why']} {stopped['fix']}")
-        return False
     if state["maintenance"]:
         found.add("error", f"{running}, but a restore or an image switch holds the service while it works.",
                   "Nothing to run: it finishes by itself. Check boxmunge health again in a few minutes")
+        return False
+    if stopped is not None:
+        found.add(_down_level(state), f"{running}, but it was marked as left stopped on purpose.",
+                  f"{stopped['why']} {stopped['fix']}")
         return False
     if state["stopping"] and state["heal_tries"] == 0:
         # A stop or a restart in progress; the unit's own timeout ends it. A restart by the heal
@@ -187,7 +207,7 @@ def _unit_down_containers_up(state: dict, found: Findings) -> bool:
 
 
 def service_findings(state: dict, found: Findings) -> bool:
-    """Containers against this release's pin. False when the service is not up at all."""
+    """Containers against this release's pin. False when the service can't be asked."""
     if state["starting"] and state["heal_tries"] == 0:
         # A first start (a boot, an upgrade's image fetch) is not a fault, and its unit's own
         # timeout ends it. A restart by the heal follows a failure, so it stays an error.
@@ -197,7 +217,7 @@ def service_findings(state: dict, found: Findings) -> bool:
         return False
     if not state["active"]:
         if state["starting"] or not _all_running(state):
-            found.add("error", "The identity service is not running, so nobody can sign in through it.",
+            found.add(_down_level(state), "The identity service is not running, so nobody can sign in through it.",
                       _heal_fix(state, "its containers"))
             return False
         if not _unit_down_containers_up(state, found):
@@ -206,7 +226,7 @@ def service_findings(state: dict, found: Findings) -> bool:
             if state["containers"][n] is not None and state["states"][n] != "running"]
     if down:
         what = ", ".join(f"{n} ({state['states'][n]})" for n in down)
-        found.add("error", f"The identity service's {what} is not running, so sign-in is down until it is.",
+        found.add(_down_level(state), f"The identity service's {what} is not running, so sign-in is down until it is.",
                   _heal_fix(state, ", ".join(down)))
     if state["version"] is None and (state["active"] or not state["enabled"]):   # a failed start's row covers it
         found.add("warn", "This release's identity service image has not been checked on this box yet.",
@@ -219,7 +239,7 @@ def service_findings(state: dict, found: Findings) -> bool:
             found.add("error", f"The identity service's {name} container runs another image than this "
                                f"release's ({_digest(reference)[:19]}, not {pin[:19]}).",
                       f"{RESTART}; it switches images after taking snapshots")
-    return True
+    return not (down and _restore_stopped_it(state))   # it can't answer until the restore has run again
 
 
 def release_findings(health: dict, state: dict, found: Findings) -> None:

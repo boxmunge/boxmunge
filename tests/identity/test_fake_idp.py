@@ -63,6 +63,7 @@ def _walk(fake: FakeIdp) -> list[tuple[str, dict]]:
     snap = go("export.snapshot", {"realm": "shop"})
     go("realm.apply", apply_args(expected=2, logo=sha, roles=["admin", "member"], retire=["editor"]))
     go("realm.prune", {"realm": "shop"})
+    go("realm.retry_start_up", {})
     fake.place_snapshot(snap["file"])
     go("realm.status", {"realm": "shop"})          # not ready: nulls allowed
     go("restore.finalise", {"realm": "shop", "expected_journal_head": snap["journal_head"]})

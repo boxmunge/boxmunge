@@ -23,9 +23,12 @@ EXIT_BUSY = 75
 
 PROJECT_VERBS = ("ensure", "commit", "revert", "leave", "membership", "status", "rotate")
 REALM_VERBS = ("invite", "members", "disable", "enable", "reinvite")
-ROOT_VERBS = ("reconcile", "retire", "prune", "offbox-adopt", "keys-rotate", "brand-clear", "journal-quota")
+ROOT_VERBS = ("reconcile", "retire", "prune", "offbox-adopt", "keys-rotate", "brand-clear", "journal-quota",
+              "retry-start-up")
 # Root verbs that ask the owner to type the realm name (they keep stdin).
 TYPED_VERBS = ("retire", "offbox-adopt")
+# The root verb about every realm at once: it takes no name, and waits for a restart.
+RETRY_VERB = "retry-start-up"
 # The owner's gate probe of the running Caddy (writes the record identity deploys need).
 PROBE_VERB = "probe"
 OWNER_VERBS = ROOT_VERBS + (PROBE_VERB,)
@@ -60,7 +63,7 @@ _USAGE = {
     "reconcile": "reconcile <realm>", "retire": "retire <realm>", "prune": "prune <realm>",
     "offbox-adopt": "offbox-adopt <realm>",
     "keys-rotate": "keys-rotate <realm> [--retire-previous-now]", "brand-clear": "brand-clear <realm>",
-    "journal-quota": "journal-quota <realm> <MiB>",
+    "journal-quota": "journal-quota <realm> <MiB>", "retry-start-up": "retry-start-up",
 }
 
 
@@ -188,7 +191,7 @@ def parse_argv(argv: list[str]) -> Request:
     verb, rest = argv[0], list(argv[1:])
     if verb not in VERBS:
         raise usage(f"unknown verb {verb!r}; verbs are {', '.join(VERBS)}")
-    if verb in ("realms", PROBE_VERB):
+    if verb in ("realms", PROBE_VERB, RETRY_VERB):
         if rest:
             raise usage(f"{verb} takes no arguments", verb)
         return Request(verb)
