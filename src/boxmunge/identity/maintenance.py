@@ -8,9 +8,10 @@ one of those left them stopped on purpose:
 
 - `held`: a root-only flock (upgrade-root/idp-maintenance.lock) taken for the whole
   stop-to-start span. `busy` is the heal's try-lock.
-- the left-stopped marker (identity/left-stopped.json, root's 0600): written when a
-  restore could not finish placing a store (every realm stays paused rather than
-  serving a half-placed store) or a switch could not start the old image again. It
+- the left-stopped marker (identity/left-stopped.json, root's 0600): written by every
+  restore just before it replaces a store, so that a power cut half-way leaves every
+  realm paused rather than serving a half-placed store; and by a switch that could not
+  start the old image again. While the lock is held, the marker says nothing yet. It
   says which (`by`), why, and the owner's recovery. A restore marker also records its
   realm and the store schema the stopped service reads, so the restore that finishes it
   runs with the service down (it can't ask the service); it is cleared only by a

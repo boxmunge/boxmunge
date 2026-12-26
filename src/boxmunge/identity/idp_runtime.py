@@ -10,16 +10,19 @@ takes the owner and group of the directory it lands in.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from boxmunge.identity import host_paths
+from boxmunge.identity import host_paths, idp_starting
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
-from boxmunge.identity.idp_starting import LOOK, START_UP_WAIT, StillStarting, once_started
+from boxmunge.identity.idp_starting import LOOK, START_UP_WAIT, StillStarting, once_started, service_starting
 from boxmunge.identity.journal_copies import Parsed, parse
 from boxmunge.identity.root_dir import RootDir, RootDirError
+from boxmunge.state import StateError
 
 READY_WAIT_SECONDS = START_UP_WAIT
+SIDE_FILES = ("-wal", "-shm", "-journal")
 
 
 class IdpRuntimeError(Exception):
@@ -40,7 +43,7 @@ class Runtime(Protocol):
     def resume_unit(self) -> str | None: ...
     def has_journal(self, name: str) -> bool: ...
     def read_journal(self, name: str) -> Parsed: ...
-    def place_snapshot(self, realm_id: str, plain_fd: int) -> None: ...
+    def place_snapshot(self, realm_id: str, plain_fd: int, before_replace: Callable[[], None]) -> None: ...
     def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None: ...
 
 
@@ -100,23 +103,33 @@ class HostRuntime:
     def has_journal(self, name: str) -> bool:
         return self._journals().has(name)
 
-    def place_snapshot(self, realm_id: str, plain_fd: int) -> None:
+    def place_snapshot(self, realm_id: str, plain_fd: int, before_replace: Callable[[], None]) -> None:
         """data/realms/<realm_id>.sqlite becomes the snapshot; its -wal, -shm and -journal go (§9.2.2).
-        The snapshot is renamed into place first: until then the old store and its
-        side files are untouched (PlaceError intact=True); after it, the side files
-        belong to no store and are removed (a failure there is intact=False)."""
+        Every step is on the disk before the next, so a power cut never leaves the snapshot beside
+        the old store's side files. The whole snapshot is written under a temporary name first; a
+        failure up to there, or in `before_replace` (which records that the service must not
+        start), leaves the old store as it was (PlaceError intact=True). Then the side files go,
+        and with -wal may go changes the old store still needed, so from there on it is
+        intact=False. The rename into place comes last."""
         stores = self._stores()
+        name = f"{realm_id}.sqlite"
+        replacing = False
         try:
-            with stores.new_file(f"{realm_id}.sqlite", replace=True, mode=0o660, owner=stores.owner()) as fd:
+            for left in stores.names():     # what a power cut left of an earlier placement
+                if left.startswith(f".{name}.") and left.endswith(".tmp"):
+                    stores.remove_name(left)
+            with stores.new_file(name, replace=True, mode=0o660, owner=stores.owner()) as fd:
                 _copy(plain_fd, fd)
-        except (OSError, RootDirError) as exc:
+                os.fsync(fd)
+                before_replace()
+                replacing = True
+                for side in SIDE_FILES:
+                    stores.remove_name(f"{name}{side}", missing_ok=True)
+        except (OSError, RootDirError, StateError) as exc:
+            if replacing:
+                raise PlaceError(f"the old store in {stores.path} could not be replaced by it: {exc}",
+                                 intact=False) from exc
             raise PlaceError(f"the snapshot could not be written to {stores.path}: {exc}", intact=True) from exc
-        try:
-            for side in ("-wal", "-shm", "-journal"):
-                stores.remove_name(f"{realm_id}.sqlite{side}", missing_ok=True)
-        except (OSError, RootDirError) as exc:
-            raise PlaceError(f"the old store's -wal, -shm or -journal file in {stores.path} could not be removed: {exc}",
-                             intact=False) from exc
 
     def read_journal(self, name: str) -> Parsed:
         """The journal at journal/<name>; JournalCopyError if it isn't one."""
@@ -132,14 +145,20 @@ class HostRuntime:
 
 
 def wait_for_realm(idp: AdminClient, realm: str, *, wait: float = READY_WAIT_SECONDS) -> dict:
-    """realm.status once the containers just started answer and their start-up work is done."""
+    """realm.status once the containers just started answer, their start-up work is done and the
+    realm itself could be read."""
+    until = idp_starting.clock() + wait
     try:
-        return once_started(idp, "realm.status", {"realm": realm}, wait=wait, containers_starting=True)
+        once_started(idp, "health", {}, wait=wait, containers_starting=True,
+                     starting=lambda _, result: service_starting(result))
+        return once_started(idp, "realm.status", {"realm": realm}, wait=max(0.0, until - idp_starting.clock()))
     except StillStarting as exc:
-        raise IdpRuntimeError(f"The snapshot is in place, but the identity service is still finishing its start-up "
-                              f"work after {wait:g} s, so the restore of realm {realm} waits to be finished (it "
-                              f"has not failed). {LOOK} Once health no longer says it is starting, run the same "
-                              f"restore again to finish it.") from exc
+        doing = ("is still finishing its start-up work" if exc.op == "health"
+                 else f"still can't read realm {realm}'s data")
+        raise IdpRuntimeError(f"The snapshot is in place, but the identity service {doing} after {wait:g} s, so the "
+                              f"restore of realm {realm} waits to be finished (it has not failed). {LOOK} Once "
+                              f"health no longer says it is starting, run the same restore again to finish it."
+                              ) from exc
     except IdentityRefusal as exc:
         if exc.op not in ("connect", "exchange") and exc.code != "internal":
             raise

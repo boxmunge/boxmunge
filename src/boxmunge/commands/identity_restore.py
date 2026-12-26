@@ -69,6 +69,10 @@ USAGE = ("sudo boxmunge-server identity restore <realm> (<snapshot> | --pre-upgr
          "[--incident-cut <seq>] [--yes]")
 
 
+STAYS_DOWN = ("The identity service is left stopped, so every realm on this box stays paused rather than serving a "
+              "half-placed store.")
+
+
 @dataclass(frozen=True)
 class Args:
     realm: str
@@ -340,34 +344,61 @@ class Restore:
 
     def _swap_held(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]],
                    snapshot: str) -> bool:
-        """True when this finished a restore that had left the service stopped."""
+        """True when this finished an earlier restore that had left the service stopped.
+
+        The left-stopped mark is written before anything of the old store is removed, so after
+        a power cut the boot starts nothing until the restore has run again; it goes once the
+        service started on what was placed."""
+        earlier = maintenance.left_stopped(self.paths)
+        fix = (f"Run the restore again (it works with the service stopped and places everything again): "
+               f"sudo boxmunge-server identity restore {args.realm} {snapshot}")
+
+        def mark(why: str) -> None:
+            maintenance.mark_left_stopped(self.paths, "restore", why, fix, realm=args.realm,
+                                          store_schema=self.readable)
+
         intact = True
+
+        def before_replace() -> None:
+            nonlocal intact
+            mark(f"The restore of realm {args.realm} stopped while it was replacing the realm's data (the box "
+                 f"restarted, for example). {STAYS_DOWN}")
+            intact = False
         try:
             self.runtime.stop()
             try:
-                self.runtime.place_snapshot(realm_id, plain)
+                self.runtime.place_snapshot(realm_id, plain, before_replace)
             except PlaceError as exc:
                 intact = exc.intact
                 raise
-            intact = False
             for name, fd, replace in journals:
                 self.runtime.place_journal(name, fd, replace=replace)
         except BaseException as exc:
-            if intact:
+            if intact and earlier is None:
+                maintenance.clear_left_stopped(self.paths, "restore")   # the old store is whole
                 self.runtime.start()
                 raise
-            why = (f"Placing the snapshot of realm {args.realm} failed after its store was replaced ({exc}). The "
-                   f"identity service is left stopped, so every realm on this box stays paused rather than "
-                   f"serving a half-placed store.")
-            fix = (f"Clear the cause named above, then run the restore again (it works with the service stopped "
-                   f"and places everything again): sudo boxmunge-server identity restore {args.realm} {snapshot}")
-            maintenance.mark_left_stopped(self.paths, "restore", why, fix, realm=args.realm,
-                                          store_schema=self.readable)
-            raise Refused(why, fix) from exc
-        self.runtime.start()
-        finished = maintenance.left_stopped(self.paths) is not None
+            why = (f"Placing the snapshot of realm {args.realm} failed after its store was replaced ({exc}). "
+                   f"{STAYS_DOWN}" if not intact else
+                   f"Placing the snapshot of realm {args.realm} failed ({exc}), and an earlier restore of it had "
+                   f"stopped half-way. {STAYS_DOWN}")
+            raise self._stays_down(mark, why, fix) from exc
+        try:
+            self.runtime.start()
+        except IdpRuntimeError as exc:
+            raise self._stays_down(mark, f"The snapshot of realm {args.realm} is in place, but the identity service "
+                                         f"did not start on it ({exc}). {STAYS_DOWN}", fix) from exc
         maintenance.clear_left_stopped(self.paths, "restore")
-        return finished
+        return earlier is not None
+
+    def _stays_down(self, mark: Callable[[str], None], why: str, fix: str) -> Refused:
+        """What the owner is told, and health too: the mark that stands gets the reason."""
+        try:
+            mark(why)
+        except (OSError, StateError) as exc:
+            self.out(f"ERROR: the reason could not be recorded, so boxmunge health names only that the restore "
+                     f"stopped: {exc}")
+        return Refused(why, f"Clear the cause named above first. {fix}")
 
     def _accept_keys(self, args: Args, view: View) -> None:
         """Records signed by keys this box doesn't trust: each key's fingerprint is shown and

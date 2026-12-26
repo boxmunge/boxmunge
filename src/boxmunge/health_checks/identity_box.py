@@ -135,15 +135,17 @@ def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=N
 
 
 def _heal_fix(state: dict, names: str) -> str:
-    """While root's tick is still restarting it (idp_heal), the owner only waits. A unit
+    """A restore writes its left-stopped marker before it replaces a store, so while one still runs
+    (maintenance) the marker says nothing yet.
+    While root's tick is still restarting it (idp_heal), the owner only waits. A unit
     that is not enabled is never started by the heal (it is off on purpose, or by hand)."""
     from boxmunge.heal_tries import MAX_TRIES
     stopped = state["left_stopped"]
-    if stopped is not None:
-        return f"It was left stopped on purpose, and nothing restarts it on its own: {stopped['why']} {stopped['fix']}"
     if state["maintenance"]:
         return ("Nothing to run: a realm restore or an image switch has the identity service stopped while it "
                 "works, and starts it when it is done. Check boxmunge health again in a few minutes")
+    if stopped is not None:
+        return f"It was left stopped on purpose, and nothing restarts it on its own: {stopped['why']} {stopped['fix']}"
     if not state["enabled"]:
         return f"It is not enabled, so nothing starts it on its own: {ENABLE}; if it fails, {logs(UNIT)}"
     tries = state["heal_tries"]
@@ -167,13 +169,13 @@ def _unit_down_containers_up(state: dict, found: Findings) -> bool:
     True when the later checks can go on."""
     running = "The identity service's containers are running"
     stopped = state["left_stopped"]
-    if stopped is not None:
-        found.add("error", f"{running}, but it was marked as left stopped on purpose.",
-                  f"{stopped['why']} {stopped['fix']}")
-        return False
     if state["maintenance"]:
         found.add("error", f"{running}, but a restore or an image switch holds the service while it works.",
                   "Nothing to run: it finishes by itself. Check boxmunge health again in a few minutes")
+        return False
+    if stopped is not None:
+        found.add("error", f"{running}, but it was marked as left stopped on purpose.",
+                  f"{stopped['why']} {stopped['fix']}")
         return False
     if state["stopping"] and state["heal_tries"] == 0:
         # A stop or a restart in progress; the unit's own timeout ends it. A restart by the heal
