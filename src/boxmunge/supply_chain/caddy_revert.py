@@ -213,7 +213,7 @@ def _audit(paths: BoxPaths, from_image: str, to_image: str, probe_passed: bool |
     from boxmunge.log import log_error, log_operation, log_warning
     if failed is None:
         message = f"Caddy reverted from {from_image} to {to_image}; gate probe {probe_said}"
-        (log_warning if probe_passed is None else log_operation)("supply-chain", message, paths)
+        (log_operation if probe_passed else log_warning)("supply-chain", message, paths)
     else:
         message = (f"Caddy's approval and override were reverted from {from_image} to {to_image}, but the "
                    f"revert did not finish: {failed}")

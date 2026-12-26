@@ -117,7 +117,7 @@ def test_only_the_realm_that_waits_is_left_out(box, monkeypatch, problems, passe
     lines = caddy_revert.revert(box, recreate=lambda p: None,
                                 probe=lambda p, leave_out: problems if leave_out == ["shop"] else pytest.fail("all"))
     assert _audited(box)["params"]["probe_passed"] is passed
-    assert warned == ([] if problems else [_audited(box)["message"]])
+    assert warned == [_audited(box)["message"]]
     if problems:
         assert "still fails on it: cookie check failed." in lines[1] and "Not asked: the gates of shop" in lines[1]
     else:

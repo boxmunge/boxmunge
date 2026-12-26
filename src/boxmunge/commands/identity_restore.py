@@ -516,8 +516,8 @@ class Restore:
                               f"Run: sudo boxmunge-server identity reconcile {args.realm}. Then sign in to the "
                               f"app of each member project ({', '.join(m.project for m in members)}), and where that "
                               f"fails run boxmunge identity rotate-secret <project> and the redeploy it prints, or "
-                              f"only a deploy where it finds no client. boxmunge health names this restore as possibly unfinished until you then remove "
-                              f"{self.store.root.path / file_name(args.realm)} as root.") from exc
+                              f"only a deploy where it finds no client. boxmunge health names this restore as "
+                              f"possibly unfinished until you then remove {self.store.root.path / file_name(args.realm)} as root.") from exc
         for text in after.lines:
             self.out(text)
         failures = list(after.failures)
