@@ -173,8 +173,8 @@ def _not_this_one(exc: IdentityRefusal, stays: str, realm: str, cut: int | None,
     then = cuts[0]
     same = "without --incident-cut" if then is None else f"with --incident-cut {then}"
     return Refused(
-        f"An earlier restore of realm {realm} from this snapshot was interrupted while it finished. Its --incident-cut "
-        f"was {_cut_text(then)} and this run's is {_cut_text(cut)}, so this run did not go on with it. {stays}",
+        f"An earlier restore of realm {realm} from this snapshot was interrupted while it finished. By the answers kept "
+        f"on this box, its --incident-cut was {_cut_text(then)} and this run's is {_cut_text(cut)}, so this run did not go on with it. {stays}",
         f"Either run the restore again {same}, which finishes the earlier one: the realm comes back as that choice "
         f"asks, and serves sign-ins that way. Or restore another snapshot, which ends the earlier one. After either, "
         f"this snapshot can be restored with the --incident-cut you want. To list them: sudo boxmunge-server identity "
