@@ -132,9 +132,12 @@ class HostRuntime:
             raise PlaceError(f"the snapshot could not be written to {stores.path}: {exc}", intact=True) from exc
 
     def read_journal(self, name: str) -> Parsed:
-        """The journal at journal/<name>; JournalCopyError if it isn't one."""
+        """The journal at journal/<name>; JournalCopyError if it isn't one. A last line without its
+        newline was cut short by a power cut; the service drops it when it next starts, so it
+        isn't read here either."""
         from boxmunge.identity.backup_state import JOURNAL_LIMIT
-        return parse(self._journals().read(name, JOURNAL_LIMIT), f"journal/{name}")
+        data = self._journals().read(name, JOURNAL_LIMIT)
+        return parse(data[:data.rfind(b"\n") + 1], f"journal/{name}")
 
     def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None:
         """A journal copy at journal/<name>: where none is (a rebuilt box, §9.2.3), or with
