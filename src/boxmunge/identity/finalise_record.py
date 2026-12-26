@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The arguments a restore finalises with, kept until the finalise is done.
+"""The arguments a restore finalises with, kept until the restore has finished.
 
 The identity service records the arguments of a finalise that was interrupted, and goes on
 with it only when it is called with the same ones (contract v2 §9.3). The same restore run
@@ -11,16 +11,18 @@ write and the service's own record. A set goes from the list only once it can't 
 - the service refused it at `/args`: another one is recorded (`not_recorded`);
 - the service refused a later set over the journal: it compares the arguments first, so that
   later set is the recorded one, or none is (`only`);
-- the finalise is done (`done`).
+- the restore has finished (`forget`).
 The sets of other snapshots stay until then too: placing a snapshot doesn't end the open
 finalise by itself, the next finalise does.
 
 `expected_instance_head` is not kept. The service neither records nor compares it, and an
 earlier one, or the owner's going on without it, could hide an entry lost since.
 
-The file is there from the moment a snapshot is placed until its finalise is done, with no
-set in it at first. So it also says that a realm awaiting finalise waits for the owner's
-restore (`unfinished`): the service puts a realm in that state for damaged data too.
+The file is there from the moment a snapshot is placed until the whole restore has finished,
+with no set in it at first. So it also says that a realm awaiting finalise waits for the
+owner's restore (`unfinished`): the service puts a realm in that state for damaged data too.
+And it outlasts the finalise itself, which ends every member app's OIDC secret: a restore that
+stops before it has delivered the new ones is still named by health, though the realm serves.
 
 A file that can't be read or written never stops a restore; it is said, and the restore goes
 on with what it knows itself.
@@ -84,6 +86,9 @@ class SentArgs:
         """`args` are about to be sent: on the disk, as the newest set, before they are."""
         entry = self._entry(args)
         self.sets = [entry, *(s for s in self.sets if s != entry)]
+        self._keep()
+
+    def _keep(self) -> None:
         try:
             self.store.write_json(file_name(self.realm), {"sent": self.sets})
         except (OSError, RootDirError) as exc:
@@ -94,21 +99,25 @@ class SentArgs:
 
     def not_recorded(self, args: dict) -> None:
         self.sets = [s for s in self.sets if s != self._entry(args)]
+        self._keep()
 
     def only(self, args: dict) -> None:
         self.sets = [self._entry(args)]
 
-    def newest(self) -> dict | None:
-        """The newest kept set of this snapshot."""
-        return next((dict(s["args"]) for s in self.sets if s["snapshot"] == self.snapshot), None)
+    def _of_this_snapshot(self) -> list[dict]:
+        return [s["args"] for s in self.sets if s["snapshot"] == self.snapshot]
 
-    def done(self) -> None:
-        for line in forget(self.store, self.realm):
-            self.out(line)
+    def newest(self, cut: int | None) -> dict | None:
+        """The newest kept set of this snapshot with the --incident-cut `cut`."""
+        return next((dict(a) for a in self._of_this_snapshot() if a.get("replay_until_seq") == cut), None)
+
+    def cuts(self) -> list[int | None]:
+        """The --incident-cut (None: without one) of each kept set of this snapshot, newest first."""
+        return [a.get("replay_until_seq") for a in self._of_this_snapshot()]
 
 
 def mark_placed(store: Store, realm: str, out: Callable[[str], None]) -> None:
-    """A snapshot of `realm` is placed: its restore is unfinished until the finalise is done."""
+    """A snapshot of `realm` is placed: its restore is unfinished until `forget`."""
     try:
         if not store.root.has(file_name(realm)):
             store.write_json(file_name(realm), {"sent": []})
@@ -118,12 +127,13 @@ def mark_placed(store: Store, realm: str, out: Callable[[str], None]) -> None:
 
 
 def unfinished(root: RootDir) -> set[str]:
-    """The realms with a snapshot placed and no finalise done; `root` is the backup store's directory."""
+    """The realms with a snapshot placed whose restore has not finished; `root` is the backup store's directory."""
     return {found[1] for name in root.names() if (found := _FILE.fullmatch(name))}
 
 
 def forget(store: Store, realm: str) -> list[str]:
-    """Remove the kept sets of `realm`; a warning when that fails."""
+    """The restore of `realm` has finished, or the realm is retired: remove what it kept. A
+    warning when that fails."""
     try:
         if store.root.exists():
             store.root.remove_name(file_name(realm), missing_ok=True)

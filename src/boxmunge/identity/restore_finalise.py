@@ -26,6 +26,10 @@ from the earlier run (finalise_record). Those never go first: without an open fi
 accepted earlier would be accepted again without a question. The instance journal's head is
 this run's own at every call, with what the owner said about it in this run.
 
+Kept arguments are sent only when they have this run's --incident-cut. The cut decides which
+entries are replayed, so another one would bring the realm back, and serve it, in a way this
+run didn't ask for: the restore stops before it sends them and names both (`_not_this_one`).
+
 A realm set aside at start-up (`start_up_failed`) takes a finalise too, but answers
 `realm_not_ready` while the service reads the store just placed, so that is asked again a
 few times (`READING_TRIES`).
@@ -121,9 +125,7 @@ def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable
     while True:
         sent.sending(call)
         try:
-            result = _call(idp, call, out, READING_TRIES if set_aside else 0)
-            sent.done()
-            return result, accepted
+            return _call(idp, call, out, READING_TRIES if set_aside else 0), accepted
         except IdentityRefusal as exc:
             if exc.code == "unknown_field" and exc.field == INSTANCE_HEAD and "expected_instance_head" in call:
                 del call["expected_instance_head"]
@@ -131,10 +133,11 @@ def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable
                 continue
             if exc.code == "conflict" and exc.field == "/args":
                 sent.not_recorded(call)
-                earlier = sent.newest()
+                earlier = sent.newest(cut)
                 if earlier is None:
-                    raise Refused(f"{exc} {stays}", _no_earlier_answers(realm, sent)) from exc
-                out(_going_on(realm, cut, earlier))
+                    raise _not_this_one(exc, stays, realm, cut, sent) from exc
+                out(f"An earlier restore of realm {realm} from this snapshot was interrupted while it finished: "
+                    f"going on with it, with the answers given then.")
                 call = earlier | {k: v for k, v in call.items() if k == "expected_instance_head"}
                 settled |= {JOURNAL_HEAD} | ({JOURNAL_GAP} if "accept_journal_gap" in call else set())
                 continue
@@ -162,16 +165,24 @@ def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable
             accept(exc.message, prompt, stays)
 
 
-def _going_on(realm: str, cut: int | None, earlier: dict) -> str:
-    text = (f"An earlier restore of realm {realm} from this snapshot was interrupted while it finished: going on with "
-            f"it, with the answers given then.")
-    then = earlier.get("replay_until_seq")
-    if then == cut:
-        return text
-    used = f"--incident-cut {then}" if then is not None else "no --incident-cut"
-    wanted = f"--incident-cut {cut}" if cut is not None else "none"
-    return (f"{text} That one had {used}, and this run has {wanted}: the realm comes back as the earlier one asked. "
-            f"To have it as this run asks, run the restore again once this one has finished.")
+def _not_this_one(exc: IdentityRefusal, stays: str, realm: str, cut: int | None, sent: SentArgs) -> Refused:
+    """A finalise is open, and no kept arguments with this run's cut are the ones it has."""
+    cuts = sent.cuts()
+    if not cuts:
+        return Refused(f"{exc} {stays}", _no_earlier_answers(realm, sent))
+    then = cuts[0]
+    same = "without --incident-cut" if then is None else f"with --incident-cut {then}"
+    return Refused(
+        f"An earlier restore of realm {realm} from this snapshot was interrupted while it finished. Its --incident-cut "
+        f"was {_cut_text(then)} and this run's is {_cut_text(cut)}, so this run did not go on with it. {stays}",
+        f"Either run the restore again {same}, which finishes the earlier one: the realm comes back as that choice "
+        f"asks, and serves sign-ins that way. Or restore another snapshot, which ends the earlier one. After either, "
+        f"this snapshot can be restored with the --incident-cut you want. To list them: sudo boxmunge-server identity "
+        f"restore {realm}")
+
+
+def _cut_text(cut: int | None) -> str:
+    return "none" if cut is None else str(cut)
 
 
 def _no_earlier_answers(realm: str, sent: SentArgs) -> str:

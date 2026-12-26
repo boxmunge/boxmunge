@@ -49,7 +49,7 @@ from boxmunge.identity import maintenance, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_state import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
-from boxmunge.identity.finalise_record import SentArgs, mark_placed
+from boxmunge.identity.finalise_record import SentArgs, file_name, forget, mark_placed
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
 from boxmunge.identity.idp_starting import StartUpStopped, StillStarting, wait_until_started
 from boxmunge.identity.offbox import Offbox, OffboxError
@@ -514,7 +514,9 @@ class Restore:
                 raise Refused(f"Realm {args.realm} was finalised and serves again, but restoring its "
                               f"configuration stopped: {exc}",
                               f"Run: sudo boxmunge-server identity reconcile {args.realm}, then deploy each "
-                              f"member project ({', '.join(m.project for m in members)}).") from exc
+                              f"member project ({', '.join(m.project for m in members)}). boxmunge health names this "
+                              f"restore as possibly unfinished until you then remove "
+                              f"{self.store.root.path / file_name(args.realm)} as root, or run the restore again.") from exc
         for text in after.lines:
             self.out(text)
         failures = list(after.failures)
@@ -522,6 +524,9 @@ class Restore:
         self._summary(args.realm, result)
         for problem in failures:
             self.out(f"ERROR: {problem}")
+        # Last: until here a stop could leave an app without its new secret, or its owner untold.
+        for text in forget(self.store, args.realm):
+            self.out(text)
         return 1 if failures else 0
 
     def _next_steps(self, members, minted: list[tuple[str, bool]]) -> None:

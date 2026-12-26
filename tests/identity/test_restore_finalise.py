@@ -42,8 +42,11 @@ class Unkept:
     """Keeps nothing: what finalise does with kept arguments is test_finalise_record's."""
     unreadable, path = False, "kept.json"
 
-    def newest(self):
+    def newest(self, _cut):
         return None
+
+    def cuts(self):
+        return []
 
     def __getattr__(self, _name):
         return lambda *_: None

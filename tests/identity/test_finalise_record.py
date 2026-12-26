@@ -10,6 +10,7 @@ from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_store import INSTANCE
 from boxmunge.identity.finalise_record import SentArgs, file_name, forget
 from boxmunge.identity.journal_ship import tick
+from boxmunge.identity.restore_apply import AfterFinalise, RestoreError
 from boxmunge.identity.restore_finalise import INSTANCE_HEAD, JOURNAL_GAP, JOURNAL_HEAD, Refused, finalise
 from tests.identity.backup_box import IdentityBox
 from tests.identity.test_identity_restore import Run, _snapshot
@@ -95,8 +96,11 @@ class Box:
             self.asked.append(prompt)
             if not accept:
                 raise Refused(f"no. {stays}", "fix")
-        return finalise(self.service, call, behind, ask, self.out.append,
+        done = finalise(self.service, call, behind, ask, self.out.append,
                         SentArgs(self.store, "shop", snapshot, self.out.append))[0]["with"]
+        assert self.path.exists() or "could not be kept in" in self.text()     # the restore isn't finished yet
+        self.out += forget(self.store, "shop")
+        return done
 
     def interrupted(self, at, *args, **kw):
         self.service.cut = at
@@ -205,7 +209,7 @@ def test_a_resumed_finalise_asks_about_its_gap_and_the_answer_joins_the_earlier_
 def test_every_kept_set_is_tried_once_newest_first(box):
     for head in (OLD, NEW):
         box.interrupted("before-record", head)
-    box.service.open = {"snapshot": FIRST, "args": {"realm": "shop", "accept_journal_gap": False, "replay_until_seq": 3}}
+    box.service.open = {"snapshot": FIRST, "args": {"realm": "shop", "accept_journal_gap": False}}
     with pytest.raises(Refused, match="Refused at /args.*stays paused") as no:
         box.restore(MOVED)
     assert [c["expected_journal_head"] for c in box.service.calls] == [MOVED, NEW, OLD]
@@ -214,13 +218,51 @@ def test_every_kept_set_is_tried_once_newest_first(box):
     assert box.asked == [] and box.text().count("was interrupted while it finished") == 2
 
 
-def test_another_incident_cut_is_named_when_the_earlier_one_goes_on(box):
-    box.interrupted("early", replay_until_seq=3)
-    assert box.restore()["replay_until_seq"] == 3
-    assert "That one had --incident-cut 3, and this run has none" in box.text()
+def _with(cut):
+    return {} if cut is None else {"replay_until_seq": cut}
+
+
+@pytest.mark.parametrize("then, now, was, again", [
+    (None, 4, "was none and this run's is 4", "again without --incident-cut,"),
+    (3, None, "was 3 and this run's is none", "again with --incident-cut 3,"),
+    (3, 4, "was 3 and this run's is 4", "again with --incident-cut 3,")])
+def test_another_incident_cut_is_refused_before_the_earlier_arguments_are_sent(box, then, now, was, again):
+    box.interrupted("early", **_with(then))
+    kept, recorded = box.kept(), box.service.open
+    for _ in range(2):                          # the refused run leaves nothing that changes the answer
+        with pytest.raises(Refused) as no:
+            box.restore(MOVED, **_with(now))
+        assert [c.get("replay_until_seq") for c in box.service.calls] == [now]
+        assert box.kept() == kept and box.service.open == recorded and box.asked == []
+        assert was in no.value.message and "Realm shop stays paused (awaiting finalise)" in no.value.message
+        assert again in no.value.fix and "comes back as that choice asks, and serves sign-ins" in no.value.fix
+        assert "restore another snapshot, which ends the earlier one" in no.value.fix
+    assert box.restore(MOVED, **_with(then)).get("replay_until_seq") == then     # the first way out
+    assert box.restore(MOVED, **_with(now)).get("replay_until_seq") == now
+
+
+def test_another_snapshot_is_the_second_way_out_of_another_incident_cut(box):
     box.interrupted("early")
-    assert "replay_until_seq" not in box.restore(replay_until_seq=4)
-    assert "had no --incident-cut, and this run has --incident-cut 4" in box.text()
+    with pytest.raises(Refused, match="was none and this run's is 4"):
+        box.restore(replay_until_seq=4)
+    assert box.restore(snapshot=SECOND, replay_until_seq=4)["replay_until_seq"] == 4
+    assert box.restore(replay_until_seq=4)["replay_until_seq"] == 4
+
+
+@pytest.mark.parametrize("cut", [None, 3])
+def test_the_same_incident_cut_goes_on(box, cut):
+    box.interrupted("early", **_with(cut))
+    done = box.restore(MOVED, **_with(cut))
+    assert done["expected_journal_head"] == NEW and done.get("replay_until_seq") == cut
+
+
+def test_only_kept_arguments_with_the_same_incident_cut_are_tried(box):
+    box.interrupted("before-record", replay_until_seq=4)
+    box.interrupted("early")
+    with pytest.raises(Refused, match="was none and this run's is 4"):
+        box.restore(MOVED, replay_until_seq=4)
+    assert [(c["expected_journal_head"], c.get("replay_until_seq")) for c in box.service.calls] == [(MOVED, 4), (NEW, 4)]
+    assert "expected_journal_head" in box.service.open["args"] and [a.get("replay_until_seq") for a in box.kept()] == [None]
 
 
 def test_the_instance_head_is_this_runs_own(box):
@@ -318,6 +360,37 @@ def test_the_same_restore_run_again_goes_on_after_both_journals_moved(ibox, monk
     now = ibox.store.head(INSTANCE)
     assert resumed == {**first, "expected_instance_head": {"seq": now["seq"], "hash": now["hash"]}}
     assert "going on with it, with the answers given then" in run.text() and not path.exists()
+
+
+def test_yes_does_not_go_on_with_another_incident_cut(ibox, monkeypatch):
+    ibox.deploy("shop", manifest("shop"))
+    snap, service = _snapshot(ibox), _through(ibox, monkeypatch)
+    service.cut = "early"
+    with pytest.raises(Cut):
+        Run(ibox)("shop", snap, "--yes")
+    cut, path = ibox.store.head("shop")["seq"], ibox.store.root.path / file_name("shop")
+    before, run = path.read_text(), Run(ibox)
+    with pytest.raises(Refused, match=f"was none and this run's is {cut}"):
+        run("shop", snap, "--incident-cut", str(cut), "--yes")
+    assert len(service.calls) == 2 and json.loads(path.read_text()) == json.loads(before)
+    assert ibox.fake.realms["shop"].state == "awaiting_finalise"
+
+
+@pytest.mark.parametrize("step", ["reapply", "rebuild_entry"])
+@pytest.mark.parametrize("stop", [Cut, RestoreError])
+def test_the_file_stays_until_the_new_secrets_are_delivered(ibox, monkeypatch, step, stop):
+    ibox.deploy("shop", manifest("shop"))
+    snap = _snapshot(ibox)
+    path = ibox.store.root.path / file_name("shop")
+    with monkeypatch.context() as mp:
+        def stops(*_a):
+            raise stop("It stops.")
+        mp.setattr(AfterFinalise, step, stops)
+        with pytest.raises(Cut if stop is Cut else Refused) as no:
+            Run(ibox)("shop", snap, "--yes")
+    assert ibox.fake.realms["shop"].state == "ready" and path.exists()
+    assert stop is Cut or f"until you then remove {path} as root" in no.value.fix
+    assert Run(ibox)("shop", snap, "--yes") == 0 and not path.exists()
 
 
 def test_a_retire_removes_what_an_interrupted_restore_kept(ibox, monkeypatch):
