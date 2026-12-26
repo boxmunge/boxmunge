@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.caddy_step_helpers import interrupt, provide_timeout
+
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "bootstrap" / "caddy-issuer.sh"
 INSTALLED = "{\n    email admin@example.com\n}\n\nimport /etc/caddy/sites/*.conf\n"
@@ -26,6 +28,7 @@ def _box(tmp_path: Path, caddyfile: str, docker: str) -> tuple[Path, dict[str, s
     fake = bin_dir / "docker"
     fake.write_text("#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\n" + docker)
     fake.chmod(0o755)
+    provide_timeout(bin_dir)
     env = {**os.environ, "BOXMUNGE_ROOT": str(tmp_path), "CADDY_SITES_CHECK": "true",
            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
     return tmp_path / "caddy" / "Caddyfile", env
@@ -187,21 +190,6 @@ def test_a_wedged_inspect_leaves_the_caddyfile_unwritten(tmp_path) -> None:
     assert caddyfile.read_text() == INSTALLED
 
 
-def test_the_wedged_verdict_survives_the_watcher_being_descheduled(tmp_path) -> None:
-    # The cut is a watcher that sends TERM and then records the timeout. On a loaded
-    # machine it can be descheduled between the two; the verdict must not depend on
-    # it getting to run again. Here every TERM is followed by a stall.
-    hang = 'case "$1" in inspect) echo true;; exec) exec sleep 30;; esac\nexit 0\n'
-    caddyfile, env = _box(tmp_path, INSTALLED, hang)
-    stall = tmp_path / "stall.sh"
-    stall.write_text('kill() { builtin kill "$@"; [ "$1" = -TERM ] && sleep 1; return 0; }\n')
-    env.update(CADDY_ISSUER_DOCKER_TIMEOUT="1", BASH_ENV=str(stall))
-    result = _run(env)
-    assert result.returncode == 1
-    assert "did not finish within 1s; Caddy may be wedged" in result.stderr
-    assert "refused the configuration" not in result.stderr
-
-
 def test_later_runs_keep_listing_zerossl_hosts(tmp_path) -> None:
     docker = ('case "$1" in inspect) echo true;; exec) [ "$3" = ls ] && '
               'printf "example.com\\\\n";; esac\nexit 0\n')
@@ -232,3 +220,11 @@ def test_a_lock_the_caller_holds_is_free_once_the_script_ends(tmp_path) -> None:
     assert result.returncode == 0, result.stderr
     with open(tmp_path / "upgrade.lock", "w") as again:
         fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.parametrize("call", ["inspect", "exec"])
+def test_ctrl_c_ends_the_docker_call_and_leaves_no_unchecked_caddyfile(tmp_path, call) -> None:
+    caddyfile, env = _box(tmp_path, INSTALLED, f'case "$1" in {call}) touch "$0.up"; exec sleep 30;; '
+                                               'inspect) echo true;; esac\nexit 0\n')
+    assert interrupt(SCRIPT, env, tmp_path / "bin" / "docker.up") != 0
+    assert caddyfile.read_text() == INSTALLED

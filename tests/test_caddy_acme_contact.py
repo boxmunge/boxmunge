@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.caddy_step_helpers import interrupt, provide_timeout
+
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "bootstrap" / "caddy-acme-contact.sh"
 TAIL = "\nimport /etc/caddy/sites/*.conf\n"
@@ -61,6 +63,7 @@ class Box:
         fake = self.bin / "docker"
         fake.write_text(FAKE)
         fake.chmod(0o755)
+        provide_timeout(self.bin)
         (self.bin / "accounts").write_text("".join(f"{a}\n" for a in accounts))
         if running:
             self.flag("running")
@@ -412,3 +415,16 @@ def test_a_lock_the_caller_holds_is_free_once_the_script_ends(tmp_path) -> None:
     assert result.returncode == 0, result.stderr
     with open(tmp_path / "upgrade.lock", "w") as again:
         fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_ctrl_c_during_the_check_leaves_no_unchecked_caddyfile(tmp_path, pending) -> None:
+    box = Box(tmp_path, UPGRADED, OLD_ACCOUNTS, running=True)
+    (box.bin / "docker").write_text(
+        '#!/bin/sh\ncase "$1 $3" in "exec caddy") touch "$0.up"; exec sleep 30;; '
+        'inspect*) echo true;; "exec ls") exit 1;; esac\nexit 0\n')
+    marker = tmp_path / "caddy" / ".contact-restart-pending"
+    if pending:
+        marker.write_text("")
+    assert interrupt(SCRIPT, box.env, box.bin / "docker.up") != 0
+    assert box.caddyfile.read_text() == UPGRADED and marker.exists() is pending
