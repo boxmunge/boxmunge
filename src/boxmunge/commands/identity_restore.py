@@ -12,9 +12,10 @@ owner's explicit step and never runs unattended:
 3. the identity service writes every staged journal entry (restore_flush); entries
    it can't write, or can't vouch for, would be lost with the old store, so the
    owner types the realm name to go on, never with --yes;
-   then, under the realm lock: stop the three containers, place the snapshot, and
-   the newest journal copies: on a rebuilt box (no journal for the realm),
-   and over a rolled-back journal when the newer copy extends it;
+   then, under the realm lock: end an upgrade's probation, as the project restore
+   does (the stopped service must not count against the release); stop the three
+   containers, place the snapshot, and the newest journal copies: on a rebuilt
+   box (no journal for the realm), and over a rolled-back journal when the newer copy extends it;
    start; the realm is then `awaiting_finalise` and serves nothing. A place
    that fails starts the containers again only if the old store is intact;
 4. `restore.finalise` with the newer of the box's and the off-box journal
@@ -65,7 +66,9 @@ from boxmunge.identity.restore_source import (
     SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot, survey)
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.lock_file import RootLockDirError
+from boxmunge.probation import clear_probation_if_active
 from boxmunge.state import StateError
+from boxmunge.upgrade_state import UpgradeStateError
 
 USAGE = ("sudo boxmunge-server identity restore <realm> (<snapshot> | --pre-upgrade) "
          "[--incident-cut <seq>] [--yes]")
@@ -368,6 +371,7 @@ class Restore:
             mark(f"The restore of realm {args.realm} stopped while it was replacing the realm's data (the box "
                  f"restarted, for example). {STAYS_DOWN}")
             intact = False
+        clear_probation_if_active(self.paths, "identity restore")   # nothing left can refuse; nothing touched yet
         try:
             self.runtime.stop()
             try:
@@ -575,7 +579,7 @@ def main(argv: list[str] | None = None) -> int:
         return restore.run(args)
     except (Refused, SourceRefused, RestoreError, IdpRuntimeError, IdentityRefusal, ProvisionRefused,
             OffboxError, SealRefused, BackupsBusy, RootDirError, ConfigError, realms.RealmsFileError,
-            StateError, RootLockDirError) as exc:
+            StateError, RootLockDirError, UpgradeStateError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 65
 

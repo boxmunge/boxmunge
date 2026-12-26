@@ -4855,9 +4855,9 @@ the upgrade stays resumed. Nor are the users records: a service you gave to a ne
 `data chown` after the upgrade keeps running as that user. If either the restore or the re-apply fails, you get a "ROLLBACK
 PARTIAL" alert and the shim exits 2; inspect the box as `supervisor`.
 
-Probation ends early, promoting the upgrade, when you deploy, roll back, restore, or run
-`backup` yourself. Timer-driven work (the nightly `backup-all`, container-update's
-pre-update backup, self-test) does not end it, so container-update keeps waiting until
+Probation ends early, promoting the upgrade, when you deploy, roll back, restore (a project
+or, with `identity restore`, a realm), or run `backup` yourself. Timer-driven work (the nightly
+`backup-all`, container-update's pre-update backup, self-test) does not end it, so container-update keeps waiting until
 probation is over. If the deploy user cannot read `probation.json`, the command warns and
 carries on; the probation then ends when it expires, or when the supervisor user removes the
 file.
