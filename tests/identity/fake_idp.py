@@ -165,11 +165,12 @@ class FakeIdp:
         self.realms[slug].state = state
 
     def place_snapshot(self, file: str) -> None:
-        """Stop, place a snapshot, start: the realm comes back awaiting finalise."""
+        """Stop, place a snapshot, start: the realm comes back awaiting finalise (a set-aside
+        one stays set aside, and takes its finalise all the same)."""
         snap = copy.deepcopy(self.snapshots[file])
         live = self.realms.get(snap.slug)
         snap.journal = copy.deepcopy(live.journal) if live else []
-        snap.state = "awaiting_finalise"
+        snap.state = SET_ASIDE if live and live.state == SET_ASIDE else "awaiting_finalise"
         self.realms[snap.slug] = snap
 
     # ---- transport --------------------------------------------------------
@@ -446,7 +447,7 @@ class FakeIdp:
         if r.state == "ready":
             raise Refuse("conflict", "/args/realm", f"Realm {r.slug} isn't waiting for a restore to be finalised.",
                          "Nothing to do.")
-        if r.state != "awaiting_finalise":
+        if r.state not in ("awaiting_finalise", SET_ASIDE):
             raise Refuse("realm_not_ready", "/args/realm", f"Realm {r.slug} is {r.state}.", "Upgrade the identity service.")
         head = args.get("expected_journal_head")
         if head and not any(e["seq"] == head["seq"] and e["hash"] == head["hash"] for e in r.journal) \

@@ -129,6 +129,56 @@ def test_leaving_before_the_end_says_that_health_keeps_the_missing_instance_entr
     assert "health keeps" not in str(no.value)
 
 
+@pytest.mark.parametrize("field, code, says", [
+    ("/args/realm", "snapshot_changed", "Run the same restore again: it puts the snapshot back"),
+    ("/args/realm", "export_too_slow", "doesn't mean that the snapshot is damaged"),
+    ("/args", "conflict", "stopped half-way with other arguments"),
+    ("/args/realm", "conflict", "not tried again on its own: a sign-in gate host that another realm holds"),
+    (None, "internal", "then run the restore again"),
+    ("/args/realm", "realm_not_ready", "Check boxmunge health for the realm")])
+def test_each_refusal_nobody_can_accept_says_what_to_do_next(contract_28, field, code, says):
+    go, asked, _ = run(Service(refusal(field, code, "No.")))
+    with pytest.raises(Refused, match="No.*stays paused") as no:
+        go()
+    assert asked == [] and says in no.value.fix and "retry-start-up" not in no.value.fix
+
+
+def test_a_set_aside_realm_is_asked_again_while_its_store_is_read(contract_28, monkeypatch):
+    slept = []
+    monkeypatch.setattr(restore_finalise, "sleep", slept.append)
+    reading = [refusal("/args/realm", "realm_not_ready", "Being read.") for _ in range(3)]
+    service = Service(*reading)
+    done = restore_finalise.finalise(service, CALL, None, lambda *_: None, lambda _: None, set_aside=True)
+    assert done == ({"done": True}, set()) and slept == [restore_finalise.READING_WAIT] * 3
+    assert service.calls == [CALL] * 4
+    service = Service(*(refusal("/args/realm", "realm_not_ready", "Being read.") for _ in range(99)))
+    with pytest.raises(Refused, match="Being read.*Realm shop stays paused\\. Fix"):
+        restore_finalise.finalise(service, CALL, None, lambda *_: None, lambda _: None, set_aside=True)
+    assert len(service.calls) == restore_finalise.READING_TRIES + 1
+
+
+def test_a_set_aside_realm_that_waits_for_no_restore_names_the_way_back(contract_28):
+    with pytest.raises(Refused) as no:
+        restore_finalise.finalise(Service(refusal("/args/realm")), CALL, None, lambda *_: None, lambda _: None,
+                                  set_aside=True)
+    assert no.value.fix.endswith("sudo boxmunge-server identity retry-start-up")
+
+
+def test_a_long_finalise_says_that_it_is_still_working(monkeypatch):
+    import threading
+    monkeypatch.setattr(restore_finalise, "STILL_WORKING_EVERY", 0.01)
+    told = threading.Event()
+
+    class Slow:
+        def call(self, op, args):
+            assert told.wait(30)
+            return {"done": True}
+    lines = []
+    restore_finalise.finalise(Slow(), CALL, None, lambda *_: None, lambda line: (lines.append(line), told.set()))
+    assert lines[0].startswith("Still finishing the restore of realm shop")
+    assert not any(t.name.endswith("(tell)") for t in threading.enumerate())
+
+
 # ---- the restore command ---------------------------------------------------------------
 
 @pytest.fixture

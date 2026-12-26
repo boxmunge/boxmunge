@@ -15,7 +15,13 @@ realm name (never with --yes):
 An acceptance covers only what it was asked about and holds for the calls after it. The
 refusal is recognised by its code and field alone. The same one again after it was
 accepted, or any other refusal (a cut the snapshot doesn't fit, say), ends the restore
-with the identity service's own message.
+with the identity service's own message and what to do next (`_refused`). The identity
+service never resumes a finalise by itself; the same restore run again places the snapshot
+again, which is safe whatever the first one left open (§9.3).
+
+A realm set aside at start-up (`start_up_failed`) takes a finalise too, but answers
+`realm_not_ready` while the service reads the store just placed, so that is asked again a
+few times (`READING_TRIES`).
 
 An identity image from before contract 2.4 (one kept by a switch that was refused, say)
 doesn't know `expected_instance_head`, the one request field 2.4 added, and answers
@@ -24,13 +30,21 @@ no switch starts until it has one, so finalise goes on without the check and say
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
 
 INSTANCE_HEAD = "/args/expected_instance_head"
 JOURNAL_HEAD = "/args/expected_journal_head"
 JOURNAL_GAP = "/args/accept_journal_gap"
+SET_ASIDE = "start_up_failed"
+STILL_WORKING_EVERY = 60.0
+READING_TRIES, READING_WAIT = 12, 5.0
+sleep = time.sleep
+AGAIN = "Fix what the identity service names, then run the restore again."
 
 
 class Refused(Exception):
@@ -84,16 +98,17 @@ GAP_LOSS = ("Finalising anyway accepts that revocations missing from the journal
 
 
 def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable[[str, str, str], None],
-             out: Callable[[str], None]) -> tuple[dict, set[str]]:
+             out: Callable[[str], None], *, set_aside: bool = False) -> tuple[dict, set[str]]:
     """Finalise with `call`'s arguments; `behind` is the box's own journal head when it is older
     than the expected one. `accept(message, prompt, stays)` returns once the owner typed the
-    realm name, and raises Refused otherwise. Returns the result and the fields accepted."""
+    realm name, and raises Refused otherwise. `set_aside`: the realm is `start_up_failed`.
+    Returns the result and the fields accepted."""
     realm, call = call["realm"], dict(call)
-    stays = f"Realm {realm} stays paused (awaiting finalise)."
+    stays = f"Realm {realm} stays paused{'' if set_aside else ' (awaiting finalise)'}."
     accepted: set[str] = set()
     while True:
         try:
-            return _call(idp, call), accepted
+            return _call(idp, call, out, READING_TRIES if set_aside else 0), accepted
         except IdentityRefusal as exc:
             if exc.code == "unknown_field" and exc.field == INSTANCE_HEAD and "expected_instance_head" in call:
                 del call["expected_instance_head"]
@@ -101,8 +116,7 @@ def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable
                 continue
             if exc.code != "conflict" or exc.field not in (INSTANCE_HEAD, JOURNAL_HEAD, JOURNAL_GAP) \
                     or exc.field in accepted:
-                raise Refused(f"{exc} {stays}", "Fix what the identity service names, then run the restore "
-                                                "again.") from exc
+                raise _refused(exc, stays, set_aside) from exc
             accepted.add(exc.field)
             out(f"The identity service says: {exc.message}")
             if exc.field == INSTANCE_HEAD:
@@ -121,11 +135,57 @@ def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable
             accept(exc.message, prompt, stays)
 
 
-def _call(idp: AdminClient, call: dict) -> dict:
+def _refused(exc: IdentityRefusal, stays: str, set_aside: bool) -> Refused:
+    """The refusals nobody can accept: what each one asks of the owner."""
+    fix = {"snapshot_changed": "Run the same restore again: it puts the snapshot back as it was taken. If it is "
+                               "refused again, restore another snapshot.",
+           "export_too_slow": "This doesn't mean that the snapshot is damaged: the disk was too slow to check it in "
+                              "time. Run the restore again when the disk is less busy.",
+           "internal": "Check boxmunge health, then run the restore again.",
+           "realm_not_ready": "Check boxmunge health for the realm, then run the restore again."}.get(exc.code, AGAIN)
+    if exc.code == "conflict" and exc.field == "/args":
+        fix = ("An earlier restore of this realm stopped half-way with other arguments. Run the restore again: it "
+               "places the snapshot again, which ends the earlier one.")
+    elif exc.code == "conflict" and exc.field == "/args/realm":
+        fix = (f"{AGAIN} It is not tried again on its own: a sign-in gate host that another realm holds, say, has to "
+               f"be freed there first.")
+        if set_aside:
+            fix += (" If it says that the realm isn't waiting for a restore, bring the realm back instead: "
+                    "sudo boxmunge-server identity retry-start-up")
+    return Refused(f"{exc} {stays}", fix)
+
+
+@contextmanager
+def _still_working(realm: str, out: Callable[[str], None]) -> Iterator[None]:
+    """Finalise may take minutes on a large realm: a line now and then says it is not stuck."""
+    done, began = threading.Event(), time.monotonic()
+
+    def tell() -> None:
+        while not done.wait(STILL_WORKING_EVERY):
+            out(f"Still finishing the restore of realm {realm} ({time.monotonic() - began:.0f} s so far; a large "
+                f"realm can take several minutes).")
+    teller = threading.Thread(target=tell, daemon=True)
+    teller.start()
+    try:
+        yield
+    finally:
+        done.set()
+        teller.join()
+
+
+def _call(idp: AdminClient, call: dict, out: Callable[[str], None], reading_tries: int) -> dict:
     """Finalise ends every member's OIDC secret, and the steps after it deliver new ones, so
     without an answer the restore has to run again even when finalise itself completed."""
     try:
-        return idp.call("restore.finalise", call)
+        with _still_working(call["realm"], out):
+            while True:
+                try:
+                    return idp.call("restore.finalise", call)
+                except IdentityRefusal as exc:
+                    if exc.code != "realm_not_ready" or not reading_tries:
+                        raise
+                reading_tries -= 1
+                sleep(READING_WAIT)
     except NoAnswer as exc:
         raise Refused(f"{exc.message} It may still be finishing the restore, or have finished it, so realm "
                       f"{call['realm']} may be paused or already serving. Its member apps haven't been given "

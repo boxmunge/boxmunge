@@ -56,7 +56,7 @@ from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefi
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
 from boxmunge.identity.restore_finalise import (
-    INSTANCE_HEAD, Refused, finalise, head_arg, loss_notice)
+    INSTANCE_HEAD, SET_ASIDE, Refused, finalise, head_arg, loss_notice)
 from boxmunge.identity.restore_flush import CopiesNotCleared, flush
 from boxmunge.identity.restore_instance import INSTANCE_JOURNAL, START_OVER, head_to_check
 from boxmunge.identity.restore_source import (
@@ -246,7 +246,7 @@ class Restore:
         self._accept(args, message, "to restore without them", "Nothing was restored.")
 
     def _finalise(self, args: Args, journal_placed: bool | None, instance: dict | None, head: dict | None,
-                  behind: dict | None) -> tuple[dict, set[str]]:
+                  behind: dict | None, *, set_aside: bool) -> tuple[dict, set[str]]:
         """finalise's result and the fields accepted. `journal_placed` and `instance` are _place's."""
         call = {"realm": args.realm}
         if head is not None and journal_placed is False:
@@ -261,7 +261,8 @@ class Restore:
             call["expected_instance_head"] = head_arg(instance)
         if args.incident_cut is not None:
             call["replay_until_seq"] = args.incident_cut
-        return finalise(self.idp, call, behind, partial(self._accept, args), self.out)
+        return finalise(self.idp, call, behind, partial(self._accept, args), self.out,
+                        set_aside=set_aside)
 
     def _place(self, args: Args, view: View, record: dict) -> tuple[bool | None, dict | None]:
         """Place the snapshot, and the newest journal copies where the box has none (a rebuilt
@@ -477,10 +478,11 @@ class Restore:
         with realm_lock(self.paths, args.realm, "identity restore"):
             journal_placed, instance = self._place(args, view, record)
             status = wait_for_realm(self.idp, args.realm)
-            if status["state"] != "awaiting_finalise":
+            if status["state"] not in ("awaiting_finalise", SET_ASIDE):
                 raise Refused(f"Realm {args.realm} is {status['state']} after the snapshot was placed, not "
                               f"awaiting finalise.", "Check boxmunge health; report it if the realm is ready.")
-            result, accepted = self._finalise(args, journal_placed, instance, head, behind)
+            result, accepted = self._finalise(args, journal_placed, instance, head, behind,
+                                              set_aside=status["state"] == SET_ASIDE)
             self.notice(f"Realm {args.realm} was restored from snapshot {record['file']} by the owner.")
             self.out(f"Finalised realm {args.realm}: journal {result['journal']}, {result['journal_entries_replayed']} "
                      f"entries replayed, {result['sessions_ended']} sessions ended, "
