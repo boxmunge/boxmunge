@@ -26,7 +26,7 @@ MAX_LINE = 524_288
 DEFAULT_TIMEOUT = 10.0
 # These read or convert a whole realm store. An export answers within 100 s. A finalise has no
 # time limit of its own; giving up on it early would only make the owner run the restore again.
-TIMEOUTS = {"export.snapshot": 120.0, "restore.finalise": 900.0}
+TIMEOUTS = {"export.snapshot": 120.0, "restore.finalise": 900.0, "keys.rotate": 90.0}
 ACTORS = ("operator:ssh", "operator:supervisor")
 
 

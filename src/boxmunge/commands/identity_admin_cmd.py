@@ -20,6 +20,9 @@ from boxmunge.identity.provision import realm_lock
 from boxmunge.identity.reconcile import reconcile
 
 
+ROTATE_TRIES = 3
+
+
 def serve_auth_hosts(paths, retry: str) -> None:
     """Caddy serves exactly the live realms' auth hosts again (identity_ensure.serve_auth_hosts,
     which tests replace): a retired realm's host goes, a rebuilt one comes back. Run under the
@@ -158,12 +161,28 @@ def run_offbox_adopt(paths, idp: AdminClient, realm: str, actor: str,
                           f"Fix what it names, then run: sudo boxmunge-server identity offbox-adopt {realm}") from exc
 
 
+def _rotate(idp: AdminClient, args: dict) -> None:
+    """keys.rotate writes the realm's waiting changes to its journal first and answers
+    `conflict` when they are too many for one call: each call gets further (contract §9.5)."""
+    for left in reversed(range(ROTATE_TRIES)):
+        try:
+            idp.call("keys.rotate", args)
+            return
+        except IdentityRefusal as exc:
+            if exc.code != "conflict":
+                raise
+            if not left:
+                raise HelperError(EXIT_REFUSED, f"The signing key of realm {args['realm']} was not changed after "
+                                  f"{ROTATE_TRIES} tries: {exc.message}",
+                                  "Wait a few minutes, then run the same command again.") from exc
+
+
 def run_keys_rotate(paths, idp: AdminClient, realm: str, actor: str, *,
                     retire_previous_now: bool = False) -> tuple[list[str], list[str]]:
     """A new signing key for `realm` at once (contract §6.15); (lines, notices)."""
     args = {"realm": realm, **({"retire_previous_now": True} if retire_previous_now else {})}
     with realm_lock(paths, realm, "keys-rotate"):
-        idp.call("keys.rotate", args)
+        _rotate(idp, args)
     if retire_previous_now:
         lines = [f"Realm {realm} now signs with a new key. The previous key was dropped at once: every token "
                  f"it signed stops validating as apps refetch the realm's keys, so people sign in again."]
