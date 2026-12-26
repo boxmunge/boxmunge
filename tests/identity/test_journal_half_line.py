@@ -84,9 +84,11 @@ def test_a_restore_asks_when_no_copy_can_take_the_place_of_a_journal_of_one_half
     snap = _snapshot(ibox)
     for name in ibox.store.journals(INSTANCE).names():
         ibox.store.journals(INSTANCE).remove_name(name)
+    for rel in [r for r in ibox.offbox.files if r.startswith(f"{INSTANCE}/")]:
+        del ibox.offbox.files[rel]
     assert ibox.store.journal_records(INSTANCE) == [] and ibox.store.head(INSTANCE)["seq"] > 0
-    run = Run(ibox, runtime=HalfJournal(ibox))              # the question is not answered
-    with pytest.raises(Refused):
+    run = Run(ibox, answers=["shop"], runtime=HalfJournal(ibox))    # the restore itself, not the lost record
+    with pytest.raises(Refused, match="wasn't accepted. Nothing was restored"):
         run("shop", snap)
     assert "Neither this box nor its newest copy has an instance journal with entry" in run.text()
     assert run.runtime.calls == [] and _finalise_args(ibox) == []
