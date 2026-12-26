@@ -23,7 +23,8 @@ owner's explicit step and never runs unattended:
    entry recorded; a journal gap) is accepted on its own, only when the owner
    types the realm name at a prompt that says what may be missing; never with
    --yes, never from a script (restore_finalise). `replay_until_seq` only with
-   --incident-cut;
+   --incident-cut. A finalise an earlier run of the same restore left open goes on with
+   that run's arguments (finalise_record);
 5. spec, brand images and a new secret for every member client
    (restore_apply), with the realm lock held until the spec is whole; then
    the off-box records it checked become this box's own (offbox_adopt);
@@ -47,6 +48,7 @@ from boxmunge.identity import maintenance, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_state import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
+from boxmunge.identity.finalise_record import SentArgs
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
 from boxmunge.identity.idp_starting import StartUpStopped, StillStarting, wait_until_started
 from boxmunge.identity.offbox import Offbox, OffboxError
@@ -246,8 +248,9 @@ class Restore:
         self._accept(args, message, "to restore without them", "Nothing was restored.")
 
     def _finalise(self, args: Args, journal_placed: bool | None, instance: dict | None, head: dict | None,
-                  behind: dict | None, *, set_aside: bool) -> tuple[dict, set[str]]:
-        """finalise's result and the fields accepted. `journal_placed` and `instance` are _place's."""
+                  behind: dict | None, snapshot: str, *, set_aside: bool) -> tuple[dict, set[str]]:
+        """finalise's result and the fields accepted. `journal_placed` and `instance` are _place's,
+        `snapshot` the name of the one placed."""
         call = {"realm": args.realm}
         if head is not None and journal_placed is False:
             self.out(f"No journal copy of realm {args.realm} could be placed, so there is no journal to check "
@@ -262,7 +265,7 @@ class Restore:
         if args.incident_cut is not None:
             call["replay_until_seq"] = args.incident_cut
         return finalise(self.idp, call, behind, partial(self._accept, args), self.out,
-                        set_aside=set_aside)
+                        SentArgs(self.store, args.realm, snapshot, self.out), set_aside=set_aside)
 
     def _place(self, args: Args, view: View, record: dict) -> tuple[bool | None, dict | None]:
         """Place the snapshot, and the newest journal copies where the box has none (a rebuilt
@@ -481,7 +484,7 @@ class Restore:
             if status["state"] not in ("awaiting_finalise", SET_ASIDE):
                 raise Refused(f"Realm {args.realm} is {status['state']} after the snapshot was placed, not "
                               f"awaiting finalise.", "Check boxmunge health; report it if the realm is ready.")
-            result, accepted = self._finalise(args, journal_placed, instance, head, behind,
+            result, accepted = self._finalise(args, journal_placed, instance, head, behind, record["file"],
                                               set_aside=status["state"] == SET_ASIDE)
             self.notice(f"Realm {args.realm} was restored from snapshot {record['file']} by the owner.")
             self.out(f"Finalised realm {args.realm}: {JOURNAL_WORDS[result['journal']]}, "

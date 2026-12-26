@@ -46,8 +46,16 @@ def _finish_retire(paths, realm: str) -> tuple[list[str], list[str]]:
     with realm_lock(paths, realm, "retire"):
         lines, finished = retire.unfinished(paths, realm)
         serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
+        lines += _forget_restore(paths, realm)
     notices = [f"The retire of realm {realm} was finished on this box by the owner."] if finished else []
     return lines + ship_retirement(paths) + stop_service(paths), notices
+
+
+def _forget_restore(paths, realm: str) -> list[str]:
+    """A retired realm is never restored: what an interrupted restore of it kept goes."""
+    from boxmunge.identity.backup_store import AgeCipher, Store
+    from boxmunge.identity.finalise_record import forget
+    return forget(Store(paths, AgeCipher(paths)), realm)
 
 
 def _tombstone_failed(idp: AdminClient, realm: str, exc: IdentityRefusal) -> HelperError | None:
@@ -102,6 +110,7 @@ def run_retire(paths, idp: AdminClient, realm: str, actor: str,
             entry = realms.new_entry(result["realm_id"], status["auth_host"], status["revision"] or 0)
         lines, projects = retire.finish(paths, realm, entry, projects)
         serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
+        lines += _forget_restore(paths, realm)
     if "instance_journal_head" in result:
         lines += retire_ship.keep_head(paths, result["instance_journal_head"], result["tombstoned_at"])
     lines.append(f"Realm {realm} was retired at {result['tombstoned_at']}.")

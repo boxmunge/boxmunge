@@ -20,6 +20,12 @@ service never resumes a finalise by itself. The same restore run again places th
 again; a finalise that had only begun then resumes with the same arguments (a gap may be
 accepted on top), and any later one is ended and starts over (§9.3).
 
+So a restore run again sends its own arguments first. Only when the service refuses them at
+exactly `/args`, which says that a finalise is open with others, does it send the ones kept
+from the earlier run (finalise_record). Those never go first: without an open finalise, a gap
+accepted earlier would be accepted again without a question. The instance journal's head is
+this run's own at every call, with what the owner said about it in this run.
+
 A realm set aside at start-up (`start_up_failed`) takes a finalise too, but answers
 `realm_not_ready` while the service reads the store just placed, so that is asked again a
 few times (`READING_TRIES`).
@@ -37,6 +43,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
+from boxmunge.identity.finalise_record import SentArgs
 
 INSTANCE_HEAD = "/args/expected_instance_head"
 JOURNAL_HEAD = "/args/expected_journal_head"
@@ -101,26 +108,43 @@ GAP_LOSS = ("Finalising anyway accepts that revocations missing from the journal
 
 
 def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable[[str, str, str], None],
-             out: Callable[[str], None], *, set_aside: bool = False) -> tuple[dict, set[str]]:
-    """Finalise with `call`'s arguments; `behind` is the box's own journal head when it is older
-    than the expected one. `accept(message, prompt, stays)` returns once the owner typed the
-    realm name, and raises Refused otherwise. `set_aside`: the realm is `start_up_failed`.
-    Returns the result and the fields accepted."""
-    realm, call = call["realm"], dict(call)
+             out: Callable[[str], None], sent: SentArgs, *, set_aside: bool = False) -> tuple[dict, set[str]]:
+    """Finalise with `call`'s arguments, or the ones `sent` kept when an earlier finalise is still
+    open with them. `behind` is the box's own journal head when it is older than the expected one.
+    `accept(message, prompt, stays)` returns once the owner typed the realm name, and raises
+    Refused otherwise. `set_aside`: the realm is `start_up_failed`. Returns the result and the
+    fields accepted in this run."""
+    realm, call, cut = call["realm"], dict(call), call.get("replay_until_seq")
     stays = f"Realm {realm} stays paused{'' if set_aside else ' (awaiting finalise)'}."
     accepted: set[str] = set()
+    settled: set[str] = set()       # what can't be asked about again: accepted, or part of an earlier call
     while True:
+        sent.sending(call)
         try:
-            return _call(idp, call, out, READING_TRIES if set_aside else 0), accepted
+            result = _call(idp, call, out, READING_TRIES if set_aside else 0)
+            sent.done()
+            return result, accepted
         except IdentityRefusal as exc:
             if exc.code == "unknown_field" and exc.field == INSTANCE_HEAD and "expected_instance_head" in call:
                 del call["expected_instance_head"]
                 out(HEAD_UNCHECKED)
                 continue
+            if exc.code == "conflict" and exc.field == "/args":
+                sent.not_recorded(call)
+                earlier = sent.newest()
+                if earlier is None:
+                    raise Refused(f"{exc} {stays}", _no_earlier_answers(realm, sent)) from exc
+                out(_going_on(realm, cut, earlier))
+                call = earlier | {k: v for k, v in call.items() if k == "expected_instance_head"}
+                settled |= {JOURNAL_HEAD} | ({JOURNAL_GAP} if "accept_journal_gap" in call else set())
+                continue
+            if exc.code == "conflict" and exc.field in (JOURNAL_HEAD, JOURNAL_GAP):
+                sent.only(call)
             if exc.code != "conflict" or exc.field not in (INSTANCE_HEAD, JOURNAL_HEAD, JOURNAL_GAP) \
-                    or exc.field in accepted:
+                    or exc.field in settled:
                 raise _refused(exc, stays, set_aside) from exc
             accepted.add(exc.field)
+            settled.add(exc.field)
             out(f"The identity service says: {exc.message}")
             if exc.field == INSTANCE_HEAD:
                 out(instance_loss(call.pop("expected_instance_head")))
@@ -138,6 +162,26 @@ def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable
             accept(exc.message, prompt, stays)
 
 
+def _going_on(realm: str, cut: int | None, earlier: dict) -> str:
+    text = (f"An earlier restore of realm {realm} from this snapshot was interrupted while it finished: going on with "
+            f"it, with the answers given then.")
+    then = earlier.get("replay_until_seq")
+    if then == cut:
+        return text
+    used = f"--incident-cut {then}" if then is not None else "no --incident-cut"
+    wanted = f"--incident-cut {cut}" if cut is not None else "none"
+    return (f"{text} That one had {used}, and this run has {wanted}: the realm comes back as the earlier one asked. "
+            f"To have it as this run asks, run the restore again once this one has finished.")
+
+
+def _no_earlier_answers(realm: str, sent: SentArgs) -> str:
+    kept = (f"can't be read from {sent.path}" if sent.unreadable else "are not kept on this box")
+    return (f"An earlier restore of this realm from the same snapshot was interrupted while it finished, and the answers "
+            f"it was given {kept}. If you gave another --incident-cut then, run the restore again with that one. "
+            f"Otherwise restore another snapshot, which ends the earlier restore; after that this one can be restored "
+            f"too. To list them: sudo boxmunge-server identity restore {realm}")
+
+
 def _refused(exc: IdentityRefusal, stays: str, set_aside: bool) -> Refused:
     """The refusals nobody can accept: what each one asks of the owner."""
     fix = {"snapshot_changed": "Run the same restore again: it puts the snapshot back as it was taken. If it is "
@@ -146,13 +190,7 @@ def _refused(exc: IdentityRefusal, stays: str, set_aside: bool) -> Refused:
                               "time. Run the restore again when the disk is less busy.",
            "internal": "Check boxmunge health, then run the restore again.",
            "realm_not_ready": "Check boxmunge health for the realm, then run the restore again."}.get(exc.code, AGAIN)
-    if exc.code == "conflict" and exc.field == "/args":
-        # The snapshot was just placed, which ends an open finalise unless that one had only begun on
-        # this same snapshot: then only its recorded arguments, or another snapshot, get further.
-        fix = ("An earlier restore of this realm from the same snapshot stopped early on, with other arguments. If you "
-               "gave another --incident-cut then, run the restore again with that one. Otherwise restore another "
-               "snapshot, which ends the earlier restore.")
-    elif exc.code == "conflict" and exc.field == "/args/realm":
+    if exc.code == "conflict" and exc.field == "/args/realm":
         fix = (f"{AGAIN} It is not tried again on its own: a sign-in gate host that another realm holds, say, has to "
                f"be freed there first.")
         if set_aside:
