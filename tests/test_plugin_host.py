@@ -48,9 +48,10 @@ def test_one_gate_recreation_per_heal_and_uid_mapped_socket_units(paths, monkeyp
         backend.activate(name, entry, entries)
     gate_recreations = [call for call in calls if call == ("gate recreated",)]
     assert len(gate_recreations) == 1
-    # Checked once, right after the one recreation.
+    # What an earlier attempt left is cleared before the unit starts; then checked once.
+    at = calls.index(gate_recreations[0])
+    assert calls[at + 1:at + 3] == [("systemctl", "enable", "--now", "boxmunge-gate.service"), ("gate running",)]
     assert calls.count(("gate running",)) == 1
-    assert calls[calls.index(gate_recreations[0]) + 1] == ("gate running",)
     assert ("systemctl", "enable", "--now", "boxmunge-apid-worker.socket") in calls
     assert ("systemctl", "enable", "--now", "boxmunge-apid@227536.socket") in calls
     assert ("systemctl", "enable", "--now", "boxmunge-apid@227537.socket") in calls

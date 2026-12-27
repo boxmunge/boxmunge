@@ -347,10 +347,11 @@ class DockerPluginBackend:
                 systemctl("enable", "boxmunge-gate.service")
                 self._gate_ready = True
                 return token
-            systemctl("enable", "--now", "boxmunge-gate.service")
             # Reload the trusted host map and new first-party source on install,
             # removal or upgrade. Reuse this one refresh during a fleet heal.
+            # Before the unit: its plain `up` stops at what a cut-short attempt left.
             gate_start.recreate(self.paths)
+            systemctl("enable", "--now", "boxmunge-gate.service")
             gate_health.wait_running(self.paths)
             self._gate_ready = True
         return token
