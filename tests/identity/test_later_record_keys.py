@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import pytest
 
 from boxmunge.identity import (auth_host_list, gate_probe, host_paths, image_check, maintenance, realms,
-                               seccomp_record, service, signin_alert)
+                               seccomp_record, service, signin_alert, signin_record)
 from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.backup_state import STATE, empty_state
 from boxmunge.identity.backup_store import INSTANCE, check_record
@@ -364,8 +364,8 @@ def test_the_sign_in_alert_record_keeps_later_keys(box):
     box.upgrade_root.mkdir(parents=True)
     box.upgrade_root.chmod(0o700)
     _save_realms(box)
-    path = box.upgrade_root / signin_alert.RECORD
-    entry = {"looks": 0, "since": "2026-12-27T03:00:00Z", "alerted_at": None, "later": 1}
+    path = box.upgrade_root / signin_record.RECORD
+    entry = {"looks": 0, "since": "2026-12-27T03:00:00Z", "looked_at": "2026-12-27T03:00:00Z", "alerted_at": None, "later": 1}
     path.write_text(json.dumps({"outages": {"realm:shop": entry}, "later": 2}))
     idp = type("Idp", (), {"call": lambda self, op, args: {"warnings": [], "realms": [{"realm": "shop", "state": "store_too_new"}]}})()
     signin_alert.tick(box, now=datetime(2026, 12, 27, 3, 5, tzinfo=timezone.utc), client=idp,

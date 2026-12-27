@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from boxmunge.identity import host_paths, maintenance, realms, signin_alert
+from boxmunge.identity import host_paths, maintenance, realms, signin_alert, signin_record
 from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.state import StateError
 
@@ -21,10 +21,12 @@ UP = dict.fromkeys(host_paths.CONTAINERS, "running")
 
 
 class Ctl:
-    def __init__(self, enabled=True):
-        self.enabled = enabled
+    def __init__(self, enabled=True, state="active"):
+        self.enabled, self.state = enabled, state
 
     def __call__(self, *args):
+        if args[0] == "show":
+            return subprocess.CompletedProcess(args, 0, self.state + "\n", "")
         assert args[0] == "is-enabled"
         return subprocess.CompletedProcess(args, 0 if self.enabled else 1, "", "")
 
@@ -80,13 +82,14 @@ def save_realms(paths, **spec):
     realms.save(paths, data)
 
 
-def tick(box, minutes, idp, *, statuses=UP, enabled=True):
-    signin_alert.tick(box, now=T0 + timedelta(minutes=minutes), systemctl=Ctl(enabled),
-                      statuses=lambda: statuses, client=idp)
+def tick(box, minutes, idp, *, statuses=UP, enabled=True, unit="active", seconds=0, unfinished=lambda paths: set()):
+    signin_alert.tick(box, now=T0 + timedelta(minutes=minutes, seconds=seconds), systemctl=Ctl(enabled, unit),
+                      statuses=statuses if callable(statuses) else (lambda: statuses), client=idp,
+                      unfinished=unfinished)
 
 
 def record(box) -> dict:
-    return json.loads((box.upgrade_root / signin_alert.RECORD).read_text())["outages"]
+    return json.loads((box.upgrade_root / signin_record.RECORD).read_text())["outages"]
 
 
 @pytest.fixture
@@ -104,14 +107,14 @@ def two(box):
 def test_a_healthy_box_stays_silent_and_writes_nothing(one, sent):
     for minutes in (0, 5, 10):
         tick(one, minutes, Idp(shop="ready"))
-    assert sent.mail == [] and not (one.upgrade_root / signin_alert.RECORD).exists()
+    assert sent.mail == [] and not (one.upgrade_root / signin_record.RECORD).exists()
 
 
 def test_a_box_with_no_live_realm_does_nothing(box, sent):
     save_realms(box, **{"-old": ("auth.old.test", [])})
     tick(box, 0, None, statuses=dict.fromkeys(host_paths.CONTAINERS, "exited"))
     tick(box, 5, None, statuses=dict.fromkeys(host_paths.CONTAINERS, "exited"))
-    assert sent.mail == [] and not (box.upgrade_root / signin_alert.RECORD).exists()
+    assert sent.mail == [] and not (box.upgrade_root / signin_record.RECORD).exists()
 
 
 def test_one_bad_look_is_silent_two_alert_once_and_a_third_is_silent(one, sent):
@@ -162,7 +165,7 @@ def test_the_recovery_notice_comes_once_and_only_after_a_delivered_alert(one, se
 
 
 def record_gone(box) -> bool:
-    path = box.upgrade_root / signin_alert.RECORD
+    path = box.upgrade_root / signin_record.RECORD
     return not path.exists() or record(box) == {}
 
 
@@ -263,7 +266,7 @@ def test_an_admin_socket_that_does_not_answer_is_a_service_outage(one, sent):
     tick(one, 0, idp)
     tick(one, 5, idp)
     (mail,) = sent.mail
-    assert "does not answer" in mail["body"] and "Can't reach the identity service" in mail["body"]
+    assert "gives no usable answer" in mail["body"] and "Can't reach the identity service" in mail["body"]
     assert "systemctl restart" in mail["body"]
 
 
@@ -307,13 +310,13 @@ def test_an_outage_that_joins_later_gets_its_own_alert_once_due(two, sent):
 
 
 def test_a_damaged_record_is_reported_with_its_file_and_never_read_as_empty(one, sent):
-    (one.upgrade_root / signin_alert.RECORD).write_text("{not json")
+    (one.upgrade_root / signin_record.RECORD).write_text("{not json")
     with pytest.raises(StateError, match=r"identity-signin\.json.*sudo rm"):
         tick(one, 0, Idp(shop="ready"))
     for bad in ({"outages": {"service": {"looks": "2", "since": "2026-12-27T03:00:00Z", "alerted_at": None}}},
                 {"outages": {"service": {"looks": 1, "since": "yesterday", "alerted_at": None}}},
                 {"outages": {"service": {"looks": 1}}}, {"outages": []}):
-        (one.upgrade_root / signin_alert.RECORD).write_text(json.dumps(bad))
+        (one.upgrade_root / signin_record.RECORD).write_text(json.dumps(bad))
         with pytest.raises(StateError, match=r"identity-signin\.json.*sudo rm"):
             tick(one, 0, Idp(shop="ready"))
     assert sent.mail == []
@@ -337,7 +340,7 @@ def test_an_unchanged_look_writes_no_record(one, sent, monkeypatch):
     tick(one, 15, idp)
     tick(one, 20, idp)
     writes = []
-    monkeypatch.setattr(signin_alert, "write_json", lambda *a: writes.append(a))
+    monkeypatch.setattr(signin_record, "write_json", lambda *a: writes.append(a))
     tick(one, 25, idp)
     assert writes == [] and len(sent.mail) == 1
 
@@ -436,8 +439,8 @@ def test_a_notice_that_fails_cannot_make_the_alert_repeat(two, sent):
 
 
 STATES = [
-    ("awaiting_finalise", "Realm shop is awaiting finalise: its data is not accepted as it is, so it is not "
-                          "serving sign-ins."),
+    ("awaiting_finalise", "Realm shop is awaiting finalise, but no restore of it was started on this box: the "
+                          "identity service does not accept its data as it is, so it is not serving sign-ins."),
     ("store_too_new", "Realm shop's data is newer than the identity service, so it is not being served."),
     ("store_not_migrated", "Sign-in for realm shop is paused: its data upgrade failed at start-up. The identity "
                            "service tries again at every start."),
@@ -457,3 +460,151 @@ def test_the_alert_says_each_not_serving_state_in_plain_words(one, sent, state, 
     assert mail["body"].startswith(sentence + " Sign-in is down at auth.shop.test")
     assert state not in mail["body"] or state == "starting"
     assert "Fix:" not in mail["body"] and mail["body"].count("Sign-in is down at") == 1
+
+
+# ---- the review round ---------------------------------------------------------------------------
+
+def test_docker_that_does_not_answer_is_a_service_outage_within_the_short_time_limit(one, sent, monkeypatch):
+    import subprocess as sp
+    from boxmunge.identity.service import ServiceError
+    seen = []
+
+    def hung(argv, **kw):
+        seen.append(kw["timeout"])
+        raise sp.TimeoutExpired(argv, kw["timeout"])
+
+    monkeypatch.setattr("boxmunge.identity.service.subprocess.run", hung)
+    monkeypatch.setattr("boxmunge.docker_run.docker_env", lambda: {})
+    with pytest.raises(ServiceError, match="did not finish in 10 s"):
+        signin_alert._statuses()
+    assert seen == [10]          # the first container ends the look
+    answer = lambda: signin_alert._statuses()
+    tick(one, 0, Idp(shop="ready"), statuses=answer)
+    tick(one, 5, Idp(shop="ready"), statuses=answer)
+    (mail,) = sent.mail
+    assert "Docker does not answer for the identity service" in mail["body"]
+    assert "Check that Docker and systemd answer; the next check tries again." in mail["body"]
+    assert set(record(one)) == {"service"}
+
+
+def test_a_restore_finishing_takes_three_looks_without_a_word_and_the_fourth_alerts(one, sent):
+    idp = Idp(shop="awaiting_finalise")
+    for minutes in (0, 5, 10):
+        tick(one, minutes, idp, unfinished=lambda paths: {"shop"})
+    assert sent.mail == []
+    tick(one, 15, idp, unfinished=lambda paths: {"shop"})
+    (mail,) = sent.mail
+    assert "If the restore is still running, let it finish; otherwise run the restore again:" in mail["body"]
+    assert "a restore of it isn't finished" in mail["body"]
+
+
+def test_a_realm_awaiting_finalise_with_no_restore_of_it_alerts_after_two_looks(one, sent):
+    idp = Idp(shop="awaiting_finalise")
+    tick(one, 0, idp, unfinished=lambda paths: set())
+    tick(one, 5, idp, unfinished=lambda paths: set())
+    assert "no restore of it was started on this box" in sent.mail[0]["body"]
+
+
+def test_an_unreadable_restore_record_is_the_slow_path_with_the_neutral_sentence(box, sent):
+    save_realms(box, shop=("auth.shop.test", ["shop-app"]))
+    idp = Idp(shop="awaiting_finalise")
+    for minutes in (0, 5, 10):
+        tick(box, minutes, idp, unfinished=lambda paths: None)
+    assert sent.mail == []
+    tick(box, 15, idp, unfinished=lambda paths: None)
+    assert "its data is not accepted as it is" in sent.mail[0]["body"]
+    assert "let it finish" not in sent.mail[0]["body"]
+
+
+def test_two_runs_seconds_apart_count_as_one_look(one, sent):
+    idp = Idp(shop="store_too_new")
+    tick(one, 0, idp)
+    tick(one, 0, idp, seconds=10)
+    assert record(one)["realm:shop"]["looks"] == 1 and sent.mail == []
+    tick(one, 5, idp)
+    assert record(one)["realm:shop"]["looks"] == 2 and len(sent.mail) == 1
+
+
+def test_a_look_time_in_the_future_counts(one, sent):
+    idp = Idp(shop="store_too_new")
+    tick(one, 0, idp)
+    entry = record(one)["realm:shop"]
+    entry["looked_at"] = "2027-01-01T00:00:00Z"
+    (one.upgrade_root / signin_record.RECORD).write_text(json.dumps({"outages": {"realm:shop": entry}}))
+    tick(one, 1, idp)
+    assert record(one)["realm:shop"]["looks"] == 2 and len(sent.mail) == 1
+
+
+def test_a_slow_restart_that_finishes_is_silent(one, sent):
+    for minutes in (0, 5, 10):
+        tick(one, minutes, Idp(shop="ready"), statuses=FRONT_DOWN, unit="activating")
+    tick(one, 15, Idp(shop="ready"))
+    assert sent.mail == [] and record_gone(one)
+
+
+def test_a_unit_stuck_activating_alerts_after_four_looks(one, sent):
+    for minutes in (0, 5, 10):
+        tick(one, minutes, Idp(shop="ready"), statuses=FRONT_DOWN, unit="activating")
+    assert sent.mail == []
+    tick(one, 15, Idp(shop="ready"), statuses=FRONT_DOWN, unit="activating")
+    (mail,) = sent.mail
+    assert mail["body"].startswith("The identity service is being started or restarted.")
+    assert "journalctl -u boxmunge-idp.service" in mail["body"]
+
+
+def test_an_outage_that_comes_back_before_its_notice_was_delivered_alerts_again(one, sent):
+    idp = Idp(shop="store_too_new")
+    tick(one, 0, idp)
+    tick(one, 5, idp)
+    idp.states["shop"] = "ready"
+    sent.delivers = False
+    tick(one, 10, idp)                    # the notice is not delivered: the entry waits for it
+    assert "ended_at" in record(one)["realm:shop"]
+    sent.delivers = True
+    idp.states["shop"] = "store_too_new"
+    tick(one, 15, idp)
+    assert len(sent.mail) == 2 and record(one)["realm:shop"]["looks"] == 1
+    tick(one, 20, idp)                    # two looks of the new outage: its alert, not held back for a day
+    assert [m["title"] for m in sent.mail[2:]] == ["Sign-in is down for realm shop"]
+    assert "since 2026-12-27 03:15 UTC" in sent.mail[2]["body"]
+    assert "ended_at" not in record(one)["realm:shop"]
+
+
+def test_an_outage_that_ends_again_before_the_new_alert_still_gets_its_notice(one, sent):
+    idp = Idp(shop="store_too_new")
+    tick(one, 0, idp)
+    tick(one, 5, idp)
+    idp.states["shop"] = "ready"
+    sent.delivers = False
+    tick(one, 10, idp)
+    sent.delivers = True
+    idp.states["shop"] = "store_too_new"
+    tick(one, 15, idp)
+    idp.states["shop"] = "ready"
+    tick(one, 20, idp)
+    assert [m["title"] for m in sent.mail[2:]] == ["Sign-in works again"]
+    assert record_gone(one)
+
+
+def test_a_marker_that_cannot_be_read_is_a_service_outage_with_its_message(one, sent):
+    (host_paths.identity_root(one) / maintenance.MARKER_NAME).write_text("{")
+    tick(one, 0, Idp(shop="ready"))
+    tick(one, 5, Idp(shop="ready"))
+    assert "left-stopped.json can't be read" in sent.mail[0]["body"]
+
+
+def test_an_answer_that_breaks_the_contract_is_a_service_outage(one, sent):
+    class Breach(Idp):
+        def call(self, op, args):
+            raise IdentityRefusal(op, "internal", "/realms", "The identity service's answer to health breaks "
+                                  "contract v2: /realms is not a list.", "Check it.")
+
+    for minutes in (0, 5):
+        tick(one, minutes, Breach())
+    assert "gives no usable answer (The identity service's answer to health breaks contract v2" in sent.mail[0]["body"]
+    assert set(record(one)) == {"service"}
+
+
+def test_a_state_the_text_does_not_know_is_said_plainly_and_does_not_crash_the_health_row():
+    from boxmunge.health_checks.identity import not_serving
+    assert not_serving("shop", "later_state")[0] == "Realm shop is later state and is not serving sign-ins."

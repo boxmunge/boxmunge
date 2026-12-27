@@ -4015,8 +4015,13 @@ no alert can be sent until that is corrected. A wrong value in any other setting
 When the identity service, or one of its realms, stops serving sign-ins, root's five-minute check
 sends an alert, so you need not run `health` to find out. It names the realm's sign-in host and
 its projects, says since when, and gives the same fix as the `identity` row. It alerts when two
-checks in a row find the problem (four for a service or realm that is still starting), repeats
-at most once a day while the problem lasts, and sends one "Sign-in works again" notice when it ends.
+checks in a row, at least four minutes apart, find the problem (four when the service or a realm is still
+starting, a restart of the unit is under way, or a realm's restore is finishing; for that last case the
+alert says to let the restore finish if it is still running). It repeats at most once a day while the
+problem lasts, and sends one "Sign-in works again" notice when it ends; if the problem comes back
+before that notice was delivered, it alerts again after two checks. When the service comes back and a
+realm is still down, the service's notice waits until that realm has been told, and names only the
+realms that serve. A Docker that does not answer counts as the service being down.
 Several problems found together make one alert. Nothing is sent while a restore or an image switch
 works, or when you turned the identity unit off. Like the other alerts, it counts as sent only when
 a channel delivered it. Root keeps its counts in `upgrade-root/identity-signin.json`; if that file

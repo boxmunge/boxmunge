@@ -192,8 +192,8 @@ def not_serving(realm: str, state: str | None, restoring: bool | None = None) ->
     if state == "starting":
         return (f"Realm {realm} is still starting, so sign-in to it is paused until it is done.",
                 "nothing to run: it finishes by itself; if it stays so, boxmunge health says why")
-    if state != "awaiting_finalise":
-        raise ValueError(f"realm {realm}: {state!r} is not a state that stops sign-ins")
+    if state != "awaiting_finalise":   # a state a later contract adds: said plainly, never a crash
+        return f"Realm {realm} is {state.replace('_', ' ')} and is not serving sign-ins.", _restore(realm)
     again = f"{_restore(realm, '<snapshot>')} (without a snapshot it lists them)"
     if restoring:
         return (f"Realm {realm} is awaiting finalise: a restore of it isn't finished, and nothing finishes it "
@@ -381,7 +381,7 @@ def _guarded(found: _Findings, what: str, step) -> None:
         identity_box.refused_finding(e, found)
     except ServiceError as e:
         found.add("error", f"The identity service could not be inspected: {e}",
-                  "check that Docker and systemd answer; the next check tries again")
+                  identity_box.DOCKER_FIX)
     except RootDirError as e:
         found.add("error", str(e), "remove the file it names; the next shipping run writes it again")
     except Exception as e:   # noqa: BLE001 - reported as an error row, never swallowed

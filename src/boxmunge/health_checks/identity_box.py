@@ -35,6 +35,7 @@ ROLLBACK = ("roll the box back to the previous release, whose identity service s
             + "), or upgrade again with `upgrade --target <version>` once a fixed release is out")
 ENABLE = as_root(f"systemctl enable --now {UNIT}")
 RESTART = as_root(f"systemctl restart {UNIT}")
+DOCKER_FIX = "check that Docker and systemd answer; the next check tries again"
 
 
 def _digest(reference: str) -> str:
