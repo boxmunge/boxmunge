@@ -586,6 +586,22 @@ def test_an_outage_that_ends_again_before_the_new_alert_still_gets_its_notice(on
     assert record_gone(one)
 
 
+def test_two_short_outages_after_an_undelivered_notice_are_not_two_looks_in_a_row(one, sent):
+    idp = Idp(shop="store_too_new")
+    tick(one, 0, idp)
+    tick(one, 5, idp)
+    sent.delivers = False
+    for minutes, state in ((10, "ready"), (15, "store_too_new"), (20, "ready"), (25, "store_too_new")):
+        idp.states["shop"] = state
+        tick(one, minutes, idp)
+    assert [m["title"] for m in sent.mail[1:]] == ["Sign-in works again"] * 2
+    assert record(one)["realm:shop"]["looks"] == 1
+    sent.delivers = True
+    tick(one, 30, idp)
+    assert sent.mail[-1]["title"] == "Sign-in is down for realm shop"
+    assert "since 2026-12-27 03:25 UTC" in sent.mail[-1]["body"]
+
+
 def test_a_marker_that_cannot_be_read_is_a_service_outage_with_its_message(one, sent):
     (host_paths.identity_root(one) / maintenance.MARKER_NAME).write_text("{")
     tick(one, 0, Idp(shop="ready"))

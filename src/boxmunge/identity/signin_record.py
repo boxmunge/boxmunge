@@ -91,6 +91,11 @@ def told(entry: dict) -> bool:
     return entry["alerted_at"] is not None and "ended_at" not in entry
 
 
+def _over(entry: dict) -> bool:
+    """The entry's latest outage has ended (`ended_at` of an earlier one is older than `since`)."""
+    return "ended_at" in entry and utc(entry["since"]) <= utc(entry["ended_at"])
+
+
 def iso(now: datetime) -> str:
     return now.isoformat().replace("+00:00", "Z")
 
@@ -102,7 +107,7 @@ def count(old: dict, outages: dict[str, Outage], live: dict, now: datetime) -> t
     new, due, ended = {}, [], []
     for key, outage in sorted(outages.items()):
         entry = {**old.get(key, {"alerted_at": None})}
-        if "looks" not in entry or ("ended_at" in entry and utc(entry["since"]) <= utc(entry["ended_at"])):
+        if "looks" not in entry or _over(entry):
             entry |= {"looks": 1, "since": stamp, "looked_at": stamp}   # a first look, or after it had ended
         elif entry["looks"] < LOOKS_STARTING and (utc(entry["looked_at"]) > now
                                                   or now - utc(entry["looked_at"]) >= LOOK_GAP):
@@ -117,6 +122,6 @@ def count(old: dict, outages: dict[str, Outage], live: dict, now: datetime) -> t
         if key != SERVICE and SERVICE in outages:
             new[key] = entry
         elif entry["alerted_at"] is not None:
-            new[key] = {**entry, "ended_at": entry.get("ended_at", stamp)}   # kept until its notice is delivered
+            new[key] = entry if _over(entry) else {**entry, "ended_at": stamp}   # kept until its notice is delivered
             ended.append(key)
     return new, due, ended
