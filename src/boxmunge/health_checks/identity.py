@@ -171,6 +171,40 @@ def _instance_warning(w: dict, found: _Findings) -> None:
         raise ValueError(f"unknown identity service warning code {code!r}")
 
 
+def not_serving(realm: str, state: str | None, restoring: bool | None = None) -> tuple[str, str]:
+    """What is wrong with a live realm and what the owner does about it, in one sentence each:
+    `state` is its state in the service's health (any state of the contract but `ready`), or None
+    when the service does not have it. `restoring`: the owner's restore of it is known unfinished
+    (True), known not to be (False), or not known (None), for `awaiting_finalise`."""
+    if state is None:
+        return f"Realm {realm} is in boxmunge's records but the identity service does not have it.", _reconcile(realm)
+    if state == "store_too_new":
+        return (f"Realm {realm}'s data is newer than the identity service, so it is not being served.",
+                _restore(realm, "--pre-upgrade"))
+    if state == "journal_too_new":
+        return (f"Realm {realm}'s journal is newer than the identity service, so it is not being served.",
+                _restore(realm, "--pre-upgrade"))
+    if state == "store_not_migrated":
+        return (f"Sign-in for realm {realm} is paused: its data upgrade failed at start-up. "
+                f"The identity service tries again at every start.", identity_box.ROLLBACK)
+    if state == identity_start_up.START_UP_FAILED:
+        return identity_start_up.set_aside_text(realm), identity_start_up.set_aside_fix(_restore(realm))
+    if state == "starting":
+        return (f"Realm {realm} is still starting, so sign-in to it is paused until it is done.",
+                "nothing to run: it finishes by itself; if it stays so, boxmunge health says why")
+    if state != "awaiting_finalise":   # a state a later contract adds: said plainly, never a crash
+        return f"Realm {realm} is {state.replace('_', ' ')} and is not serving sign-ins.", _restore(realm)
+    again = f"{_restore(realm, '<snapshot>')} (without a snapshot it lists them)"
+    if restoring:
+        return (f"Realm {realm} is awaiting finalise: a restore of it isn't finished, and nothing finishes it "
+                f"by itself, so it is not serving sign-ins.", f"run the restore again: {again}")
+    if restoring is None:
+        return (f"Realm {realm} is awaiting finalise: its data is not accepted as it is, so it is not "
+                f"serving sign-ins.", f"restore it: {again}")
+    return (f"Realm {realm} is awaiting finalise, but no restore of it was started on this box: the identity "
+            f"service does not accept its data as it is, so it is not serving sign-ins.", f"restore it: {again}")
+
+
 def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | None,
                     restore_file: str | None) -> None:
     """`restore_file`: the owner's restore of this realm left it, so it is not known to have finished.
@@ -178,27 +212,16 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
     finishes no restore."""
     name, state = row["realm"], row["state"]
     restoring = restore_file is not None and state == "awaiting_finalise"
-    if state == "store_too_new":
-        found.add("error", f"Realm {name}'s data is newer than the identity service, so it is not being served.",
-                  _restore(name, "--pre-upgrade"))
-    elif state == "store_not_migrated":
-        why = next((w["message"] for w in row["warnings"] if w["code"] == "migration_failed"), "")
-        found.add("error", f"Sign-in for realm {name} is paused: its data upgrade failed at start-up. "
-                           f"The identity service tries again at every start. {why}".rstrip(),
-                  identity_box.ROLLBACK)
+    sentence, fix = not_serving(name, state, restoring) if state not in ("ready", STARTING) else ("", "")
+    if state in ("store_too_new", "store_not_migrated", "journal_too_new"):
+        why = next((w["message"] for w in row["warnings"] if w["code"] == "migration_failed"), "") \
+            if state == "store_not_migrated" else ""
+        found.add("error", f"{sentence} {why}".rstrip(), fix)
     elif state == identity_start_up.START_UP_FAILED:
         identity_start_up.set_aside_findings(row, _restore(name), found)
     elif state == "awaiting_finalise":
         said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"] if w["code"] == "intent_open")
-        if restoring:
-            found.add("warn", f"Realm {name} is awaiting finalise: a restore of it isn't finished, and nothing "
-                              f"finishes it by itself, so it is not serving sign-ins.{said}",
-                      f"run the restore again: {_restore(name, '<snapshot>')} (without a snapshot it lists them)")
-        else:
-            found.add("error", f"Realm {name} is awaiting finalise, but no restore of it was started on this box: the "
-                               f"identity service does not accept its data as it is, so it is not serving "
-                               f"sign-ins.{said}",
-                      f"restore it: {_restore(name, '<snapshot>')} (without a snapshot it lists them)")
+        found.add("warn" if restoring else "error", f"{sentence}{said}", fix)
     elif state == "ready" and restore_file is not None:
         found.add("warn", f"Realm {name} serves sign-ins, but its last restore did not record that it finished "
                           f"({restore_file} is still there), so its apps may lack their new OIDC secrets.",
@@ -208,9 +231,6 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
                   f"deploy where it finds no client. Once every app signs in, "
                   f"{as_root(f'rm {restore_file}')}. Only if that doesn't help, run the restore again: everything since "
                   f"its snapshot is lost once more. IDENTITY.md, \"A restore that stopped near its end\", says more")
-    elif state not in ("ready", STARTING):   # starting: see _admin_findings
-        found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
-                  _restore(name, "--pre-upgrade") if state == "journal_too_new" else _restore(name))
     if row["journal_head_ok"] is False:
         found.add("error", f"Realm {name}'s journal was truncated or changed on this box.",
                   "treat it as a security signal: keep the box's journal copies, and restore the realm from "
@@ -361,7 +381,7 @@ def _guarded(found: _Findings, what: str, step) -> None:
         identity_box.refused_finding(e, found)
     except ServiceError as e:
         found.add("error", f"The identity service could not be inspected: {e}",
-                  "check that Docker and systemd answer; the next check tries again")
+                  identity_box.DOCKER_FIX)
     except RootDirError as e:
         found.add("error", str(e), "remove the file it names; the next shipping run writes it again")
     except Exception as e:   # noqa: BLE001 - reported as an error row, never swallowed

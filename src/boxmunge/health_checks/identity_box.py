@@ -35,6 +35,7 @@ ROLLBACK = ("roll the box back to the previous release, whose identity service s
             + "), or upgrade again with `upgrade --target <version>` once a fixed release is out")
 ENABLE = as_root(f"systemctl enable --now {UNIT}")
 RESTART = as_root(f"systemctl restart {UNIT}")
+DOCKER_FIX = "check that Docker and systemd answer; the next check tries again"
 
 
 def _digest(reference: str) -> str:
@@ -134,7 +135,7 @@ def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=N
             "maintenance": maintenance.busy(paths), "left_stopped": maintenance.left_stopped(paths)}
 
 
-def _heal_fix(state: dict, names: str) -> str:
+def heal_fix(state: dict, names: str) -> str:
     """A restore writes its left-stopped marker before it replaces a store, so while one still runs
     (maintenance) the marker says nothing yet.
     While root's tick is still restarting it (idp_heal), the owner only waits. A unit
@@ -218,7 +219,7 @@ def service_findings(state: dict, found: Findings) -> bool:
     if not state["active"]:
         if state["starting"] or not _all_running(state):
             found.add(_down_level(state), "The identity service is not running, so nobody can sign in through it.",
-                      _heal_fix(state, "its containers"))
+                      heal_fix(state, "its containers"))
             return False
         if not _unit_down_containers_up(state, found):
             return False
@@ -227,7 +228,7 @@ def service_findings(state: dict, found: Findings) -> bool:
     if down:
         what = ", ".join(f"{n} ({state['states'][n]})" for n in down)
         found.add(_down_level(state), f"The identity service's {what} is not running, so sign-in is down until it is.",
-                  _heal_fix(state, ", ".join(down)))
+                  heal_fix(state, ", ".join(down)))
     if state["version"] is None and (state["active"] or not state["enabled"]):   # a failed start's row covers it
         found.add("warn", "This release's identity service image has not been checked on this box yet.",
                   f"{RESTART}; it checks the image before it starts")
