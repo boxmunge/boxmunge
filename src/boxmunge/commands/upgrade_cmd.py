@@ -218,10 +218,28 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     except (ControlError, DockerError, subprocess.TimeoutExpired, OSError, ValueError, StateError) as e:
         return _gate_failed(paths, UpgradeGateError(f"refreshing the platform services and timers failed: {e}"))
     print(f"  Started: {', '.join(started) or 'none'}")
+    disabled = _without_idle_identity_timers(disabled)
     if disabled:
         print(f"  WARNING: Not started (not enabled): {', '.join(disabled)}", file=sys.stderr)
     _update_dashboard(paths)
     return 0
+
+
+def _without_idle_identity_timers(disabled: list[str]) -> list[str]:
+    """The disabled timers worth a warning: the identity timers are disabled
+    on purpose while sign-in is off. If systemd cannot say whether it is on,
+    every one stays listed, with a note."""
+    from boxmunge.health_checks.hardening import IDENTITY_TIMERS, identity_in_use
+    if not any(t in IDENTITY_TIMERS for t in disabled):
+        return disabled
+    try:
+        if identity_in_use():
+            return disabled
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"  WARNING: could not tell whether sign-in is on ({type(e).__name__}: {e}); "
+              f"listing every disabled timer", file=sys.stderr)
+        return disabled
+    return [t for t in disabled if t not in IDENTITY_TIMERS]
 
 
 def _update_dashboard(paths: BoxPaths) -> None:
