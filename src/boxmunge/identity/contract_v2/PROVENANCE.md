@@ -3,10 +3,10 @@
 `CONTRACT.md`, `resource-budget.json`, `resource-budget.schema.json`, `schemas/` and `vectors/` are a
 copy of `contract/v2/` from the identity service repository (niobiumm), taken at:
 
-- tag: `contract-v2.9` (also the `m10` milestone tag)
-- tag object: `67aa9af77890d54ea030653255dff881e2f96353`
-- commit: `109e40b79c67e9027c2985354236d47798718f33`
-- `CONTRACT.md` sha256: `606c1717368caba09213e5052b340708cab1ff84e37a98a23f70808f5900a6b7`
+- tag: `contract-v2.10` (also the `m11` milestone tag)
+- tag object: `fe908342f381c87b21ace67e6e50603177f5798c`
+- commit: `600fbadef837924712228b7198b06f9b73631347`
+- `CONTRACT.md` sha256: `856261d3e81d55187c48379761855856b29aa60b65ed25b3024dbe3ed5565f63`
 
 The copy is byte-identical to the tag, and every file was checked against the identity
 repository's `contract/FROZEN.sha256` before copying.
@@ -25,6 +25,9 @@ Contracts 2.6 to 2.8 add the realm state `start_up_failed` and the op `realm.ret
 read or exported well and for a refused `admin` run directory.
 Contract 2.9 changes no schema: it says when an interrupted `restore.finalise` goes on, asks again
 or is ended, and changes `front`'s limits and the enrolment page.
+Contract 2.10 changes no schema either: a store's `-wal` and `-shm` files stay in place and belong to
+`admin`, `front` answers 503 for a realm until `admin` has opened its store, and `admin` folds changes
+into the main file when it stops.
 The image label `niobiumm.contract` and `health.contract` stay `2`.
 
 Do not edit these files here: a change to the contract is a new tagged version, vendored the
