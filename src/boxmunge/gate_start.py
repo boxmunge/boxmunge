@@ -15,6 +15,7 @@ import time
 
 from boxmunge import gate_health
 from boxmunge.bounded_run import run_bounded
+from boxmunge.docker import compose_project_filter
 from boxmunge.docker_run import _stderr_tail, docker_env
 
 PROJECT = "boxmunge-gate"
@@ -43,7 +44,7 @@ def _docker(*args, timeout):
 
 def _remove_leftovers():
     """Every container of the gate's Compose project but the gate that runs."""
-    listed = _docker("ps", "--all", "--no-trunc", "--filter", f"label=com.docker.compose.project={PROJECT}",
+    listed = _docker("ps", "--all", "--no-trunc", *compose_project_filter(PROJECT),
                      "--format", "{{.ID}} {{.State}} {{.Names}}", timeout=CLEAN_TIMEOUT)
     rows = [line.split() for line in listed.splitlines() if line.strip()]
     left = [row[0] for row in rows if row[1:] != ["running", gate_health.CONTAINER]]
