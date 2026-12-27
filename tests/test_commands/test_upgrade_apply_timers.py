@@ -56,7 +56,7 @@ def test_a_failed_timer_start_fails_the_apply_loudly(paths, fake_timers, capsys,
                                                      failure) -> None:
     fake_timers.fail = failure
     assert _apply(paths, fake_timers.events) == 1
-    assert "starting the boxmunge timers failed" in capsys.readouterr().err
+    assert "refreshing the platform services and timers failed" in capsys.readouterr().err
 
 
 def test_a_failed_restart_starts_no_timer(paths, fake_timers) -> None:

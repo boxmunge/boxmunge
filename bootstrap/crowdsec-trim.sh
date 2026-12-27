@@ -80,7 +80,7 @@ cscli_version_ok() {
 
 listing="$("${CSCLI}" collections list -o json 2>&1)" || {
     echo "  CrowdSec: unused apache2 and nginx rules not removed: cscli could not list its collections" \
-         "(the CrowdSec hub may be unreachable); will retry next upgrade" >&2
+         "(the CrowdSec hub may be unreachable); will retry next upgrade. It said: ${listing##*$'\n'}" >&2
     exit 1
 }
 enabled_collections="$(acquis_tool names --enabled <<<"${listing}")" || {

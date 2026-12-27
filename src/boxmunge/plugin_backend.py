@@ -23,7 +23,7 @@ from boxmunge.fileutil import durable_rename_dir, registry_lock
 from boxmunge.domain_index import collect, lookup, unreadable_projects
 from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_lines
 from boxmunge.plugin_artifact import docker, inspect
-from boxmunge import gate_health
+from boxmunge import gate_health, gate_start
 from boxmunge.plugin_host import exact_mode, gate_runtime, ingress, private_directory, systemctl, write
 from boxmunge.plugin_overlay import PLUGIN_SERVICE, generate
 from boxmunge.plugin_manifest import image_ref
@@ -350,8 +350,7 @@ class DockerPluginBackend:
             systemctl("enable", "--now", "boxmunge-gate.service")
             # Reload the trusted host map and new first-party source on install,
             # removal or upgrade. Reuse this one refresh during a fleet heal.
-            docker("compose", "-p", "boxmunge-gate", "-f", str(self.paths.root / "gate" / "compose.yml"),
-                   "up", "-d", "--build", "--force-recreate")
+            gate_start.recreate(self.paths)
             gate_health.wait_running(self.paths)
             self._gate_ready = True
         return token

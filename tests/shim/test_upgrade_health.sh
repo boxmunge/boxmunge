@@ -90,10 +90,10 @@ drop_root
 
 upgrade "health-report 2 ufw" "health-report 2 ufw caddy"
 expect 1 "Rollback complete" "a new error after the swap rolls back"
-[[ "$OUT" == *"New health errors after the swap: caddy"* && "$(live)" == a ]] \
+[[ "$OUT" == *"New health errors after the swap: caddy (caddy: down)"* && "$(live)" == a ]] \
     && pass "the rollback names the new error and 1.4.0 is live" || fail "live $(live): $OUT"
-grep -q "report stage=health_immediate detail=new_health_errors: caddy" "$BOXMUNGE_ROOT/calls" \
-    && pass "the failure report names the new error" || fail "calls: $(cat "$BOXMUNGE_ROOT/calls")"
+grep -q "report stage=health_immediate detail=new_health_errors: caddy (caddy: down)" "$BOXMUNGE_ROOT/calls" \
+    && pass "the failure report names the new error and what it says" || fail "calls: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
 
 # With the UI on, the API services whose sockets listen are started on the

@@ -38,6 +38,7 @@ def test_one_gate_recreation_per_heal_and_uid_mapped_socket_units(paths, monkeyp
     monkeypatch.setattr(plugin_backend, "gate_runtime", lambda *args: "a" * 64)
     monkeypatch.setattr(plugin_backend, "systemctl", lambda *args: calls.append(("systemctl", *args)))
     monkeypatch.setattr(plugin_backend, "docker", lambda *args: calls.append(("docker", *args)))
+    monkeypatch.setattr(plugin_backend.gate_start, "recreate", lambda paths: calls.append(("gate recreated",)))
     monkeypatch.setattr(plugin_backend.gate_health, "wait_running", lambda paths: calls.append(("gate running",)))
     monkeypatch.setattr(plugin_backend, "ingress", lambda *args: None)
     # systemd's ExecStartPost hands each enabled socket to its plugin UID.
@@ -45,8 +46,8 @@ def test_one_gate_recreation_per_heal_and_uid_mapped_socket_units(paths, monkeyp
     entries = {"dashboard": {"phase": "active", "uid": 62000}, "badge": {"phase": "active", "uid": 62001}}
     for name, entry in entries.items():
         backend.activate(name, entry, entries)
-    gate_recreations = [call for call in calls if "--force-recreate" in call]
-    assert len(gate_recreations) == 1 and "--build" in gate_recreations[0]
+    gate_recreations = [call for call in calls if call == ("gate recreated",)]
+    assert len(gate_recreations) == 1
     # Checked once, right after the one recreation.
     assert calls.count(("gate running",)) == 1
     assert calls[calls.index(gate_recreations[0]) + 1] == ("gate running",)
@@ -67,19 +68,18 @@ def test_upgrade_heal_defers_gate_build_until_platform_service_refresh(paths, mo
     monkeypatch.setattr(plugin_backend, "gate_runtime", lambda *args: "a" * 64)
     monkeypatch.setattr(plugin_backend, "systemctl", lambda *args: calls.append(("systemctl", *args)))
     monkeypatch.setattr(plugin_backend, "docker", lambda *args: calls.append(("docker", *args)))
+    monkeypatch.setattr(plugin_backend.gate_start, "recreate", lambda paths: calls.append(("gate recreated",)))
     monkeypatch.setattr(plugin_backend, "ingress", lambda *args: None)
     # systemd's ExecStartPost hands each enabled socket to its plugin UID.
     monkeypatch.setattr(plugin_backend, "_socket_owner", lambda path: int(path.rsplit("/", 2)[-2]))
     monkeypatch.setattr(platform_services, "_systemctl", lambda *a: SimpleNamespace(returncode=0, stdout=""))
-    monkeypatch.setattr(platform_services, "docker", lambda *args: calls.append(("docker", *args)))
     entries = {"dashboard": {"phase": "active", "uid": 62000}, "badge": {"phase": "active", "uid": 62001}}
     for name, entry in entries.items():
         backend.activate(name, entry, entries)
-    assert not any("--build" in call for call in calls)
+    assert ("gate recreated",) not in calls
     assert ("systemctl", "enable", "--now", "boxmunge-gate.service") not in calls
     restart_services(paths)
-    builds = [call for call in calls if "--build" in call]
-    assert len(builds) == 1 and "--force-recreate" in builds[0]
+    assert calls.count(("gate recreated",)) == 1
 
 
 def _bundle_compose(paths, monkeypatch):
