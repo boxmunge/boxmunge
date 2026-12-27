@@ -16,13 +16,14 @@ owner turned off, or no live realm, clears it silently. A damaged record is an e
 """
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from boxmunge import safe_text
 from boxmunge.health_checks import identity_box
-from boxmunge.health_checks.identity import not_serving_fix
+from boxmunge.health_checks.identity import not_serving
 from boxmunge.health_checks.identity_findings import logs, utc
 from boxmunge.identity import host_paths, idp_heal, maintenance, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
@@ -88,9 +89,13 @@ def _load(paths) -> dict:
     return doc
 
 
-def _save(paths, doc: dict, outages: dict) -> None:
-    if outages != doc.get("outages", {}):
-        write_json(paths, paths.upgrade_root / RECORD, {**doc, "outages": outages}, WHAT)
+def _save(paths, doc: dict, outages: dict) -> dict:
+    """Write the outages when they differ from the record's; the record as it is now."""
+    if outages == doc.get("outages", {}):
+        return doc
+    doc = {**doc, "outages": copy.deepcopy(outages)}
+    write_json(paths, paths.upgrade_root / RECORD, doc, WHAT)
+    return doc
 
 
 # ---- one look --------------------------------------------------------------------------------
@@ -101,8 +106,8 @@ def _enabled(systemctl: Callable) -> bool:
 
 def _service_outage(paths, marker: dict | None, down: list[str]) -> Outage:
     state = {"maintenance": False, "left_stopped": marker, "enabled": True, "heal_tries": idp_heal.failures(paths)}
-    what = ("The identity service was left stopped" if marker is not None else
-            f"The identity service is not running: {', '.join(down)} {'is' if len(down) == 1 else 'are'} stopped")
+    what = ("The identity service was left stopped." if marker is not None else
+            f"The identity service is not running: {', '.join(down)} {'is' if len(down) == 1 else 'are'} stopped.")
     return Outage(what, identity_box.heal_fix(state, ", ".join(down) or "its containers"))
 
 
@@ -116,10 +121,10 @@ def _look(paths, live: dict, statuses: Callable, client: AdminClient) -> dict[st
     except (IdentityRefusal, OSError) as e:
         reason = e.message if isinstance(e, IdentityRefusal) else str(e)
         return {SERVICE: Outage(f"The identity service's containers run, but it does not answer "
-                                f"({safe_text.line(reason, 200)})",
+                                f"({safe_text.line(reason, 200).rstrip('.')}).",
                                 f"{identity_box.RESTART}; if that does not help, {logs(host_paths.UNIT)}")}
     if service_starting(health):
-        return {SERVICE: Outage("The identity service is still at its start-up work",
+        return {SERVICE: Outage("The identity service is still at its start-up work.",
                                 "nothing to run: it finishes by itself; if it stays so, boxmunge health says why",
                                 starting=True)}
     states = {row["realm"]: row["state"] for row in health["realms"]}
@@ -128,14 +133,8 @@ def _look(paths, live: dict, statuses: Callable, client: AdminClient) -> dict[st
         state = states.get(name)
         if state == "ready":
             continue
-        if state == STARTING:
-            out[f"realm:{name}"] = Outage(f"Realm {name} is still starting",
-                                          "nothing to run: it finishes by itself; if it stays so, boxmunge health "
-                                          "says why", starting=True)
-        else:
-            what = (f"The identity service does not have realm {name}" if state is None else
-                    f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins")
-            out[f"realm:{name}"] = Outage(what, not_serving_fix(name, state))
+        sentence, fix = not_serving(name, state)
+        out[f"realm:{name}"] = Outage(sentence, fix, starting=state == STARTING)
     return out
 
 
@@ -154,14 +153,18 @@ def _count(old: dict, outages: dict[str, Outage], live: dict, now: datetime) -> 
                 not asked or now - utc(entry["alerted_at"]) >= REPEAT):
             due.append(key)
     for key, entry in old.items():
-        realm_live = key == SERVICE or key.removeprefix("realm:") in live and key.startswith("realm:")
-        if key not in outages and realm_live and entry["alerted_at"] is not None:
+        if key in outages or (key != SERVICE and key.removeprefix("realm:") not in live):
+            continue     # counted above, or a realm that is no longer live: dropped without a notice
+        if key != SERVICE and SERVICE in outages:
+            new[key] = entry     # realms are not judged while the service is down: left as they are
+        elif entry["alerted_at"] is not None:
             new[key] = entry     # kept until its notice is delivered
             ended.append(key)
     return new, due, ended
 
 
 def _where(key: str, live: dict) -> str:
+    """The sign-in hosts and projects behind `key`: every live realm's for the service."""
     scope = live if key == SERVICE else {key.removeprefix("realm:"): live[key.removeprefix("realm:")]}
     return ", ".join(f"{e['auth_host']} (projects: {', '.join(sorted(e['members'])) or 'none'})"
                      for _, e in sorted(scope.items()))
@@ -173,7 +176,7 @@ def _since(entry: dict) -> str:
 
 def _paragraph(key: str, outage: Outage, entry: dict, live: dict) -> str:
     fix = outage.fix[0].upper() + outage.fix[1:]
-    return (f"{outage.what}. Sign-in is down at {_where(key, live)} since {_since(entry)}. "
+    return (f"{outage.what} Sign-in is down at {_where(key, live)} since {_since(entry)}. "
             f"{fix}{'' if fix.endswith('.') else '.'}")
 
 
@@ -194,12 +197,14 @@ def tick(paths, *, now: datetime | None = None, systemctl: Callable = idp_heal._
     data = realms.load(paths)
     live = {n: e for n, e in (data or realms.empty())["realms"].items() if e["state"] == "ready"}
     if not live:
-        return _save(paths, doc, {})
+        _save(paths, doc, {})
+        return
     with maintenance.try_held(paths) as free:    # no restore or switch starts under the look
         if not free:
             return
         if not _enabled(systemctl):              # the owner turned it off
-            return _save(paths, doc, {})
+            _save(paths, doc, {})
+            return
         if client is None:
             from boxmunge.commands.identity_ensure import admin_client
             client = admin_client("operator:supervisor")
@@ -211,9 +216,16 @@ def tick(paths, *, now: datetime | None = None, systemctl: Callable = idp_heal._
         if notify(paths, _title(due, new), body, component=COMPONENT, priority=1):
             for key in due:
                 new[key]["alerted_at"] = stamp
+    doc = _save(paths, doc, new)     # before the notice, so one that fails cannot repeat the alert
+    served = {n: e for n, e in live.items() if f"realm:{n}" not in outages}
+    if SERVICE in ended and any(new[k]["alerted_at"] is None for k in outages):
+        ended.remove(SERVICE)        # a realm still down has not been told: its own alert comes first
+    elif SERVICE in ended and not served:
+        ended.remove(SERVICE)        # its realms' own alerts and notices cover it
+        del new[SERVICE]
     if ended:
-        body = " ".join(f"Sign-in works again at {_where(k, live)}; it had been down since {_since(new[k])}."
-                        for k in ended)
+        body = " ".join(f"Sign-in works again at {_where(k, served if k == SERVICE else live)}; "
+                        f"it had been down since {_since(new[k])}." for k in ended)
         if notify(paths, "Sign-in works again", body, component=COMPONENT):
             for key in ended:
                 del new[key]

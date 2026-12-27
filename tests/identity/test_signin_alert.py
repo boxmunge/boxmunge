@@ -44,10 +44,12 @@ class Idp:
 
 class Sent:
     def __init__(self):
-        self.mail, self.delivers = [], True
+        self.mail, self.delivers, self.raises_on = [], True, None
 
     def __call__(self, paths, title, body, *, component, project=None, priority=0):
         self.mail.append({"title": title, "body": body, "component": component, "priority": priority})
+        if len(self.mail) == self.raises_on:
+            raise RuntimeError("the channel broke")
         return self.delivers
 
 
@@ -269,7 +271,7 @@ def test_a_realm_the_service_does_not_have_is_an_outage(one, sent):
     idp = Idp()
     tick(one, 0, idp)
     tick(one, 5, idp)
-    assert "does not have realm shop" in sent.mail[0]["body"]
+    assert "Realm shop is in boxmunge's records but the identity service does not have it." in sent.mail[0]["body"]
     assert "identity reconcile shop" in sent.mail[0]["body"]
 
 
@@ -338,3 +340,120 @@ def test_an_unchanged_look_writes_no_record(one, sent, monkeypatch):
     monkeypatch.setattr(signin_alert, "write_json", lambda *a: writes.append(a))
     tick(one, 25, idp)
     assert writes == [] and len(sent.mail) == 1
+
+
+SHOP = "auth.shop.test (projects: shop-app, shop-docs)"
+FORUM = "auth.forum.test (projects: forum-app)"
+MORE = "\n`boxmunge health` shows more."
+FRONT_DOWN = {**UP, FRONT: "exited"}
+SERVICE_BODY = (f"The identity service is not running: {FRONT} is stopped. Sign-in is down at {{where}} since "
+                f"2026-12-27 {{at}} UTC. Nothing to run yet: root's health check restarts the identity service on "
+                f"its own (it tries up to 3 times). Check boxmunge health again in a few minutes." + MORE)
+
+
+def titles(sent):
+    return [m["title"] for m in sent.mail]
+
+
+def test_a_realm_alerted_then_the_service_down_is_not_called_recovered(one, sent):
+    idp = Idp(shop="store_too_new")
+    for minutes in (0, 5):
+        tick(one, minutes, idp)
+    for minutes in (10, 15, 20, 25):
+        tick(one, minutes, idp, statuses=FRONT_DOWN)
+    assert [m["title"] for m in sent.mail] == ["Sign-in is down for realm shop", "Sign-in is down"]
+    tick(one, 30, idp)               # the service is back, the realm is still down and was told
+    assert set(record(one)) == {"realm:shop"} and len(sent.mail) == 2
+    idp.states["shop"] = "ready"
+    tick(one, 35, idp)
+    assert [(m["title"], m["body"]) for m in sent.mail] == [
+        ("Sign-in is down for realm shop",
+         "Realm shop's data is newer than the identity service, so it is not being served. "
+         f"Sign-in is down at {SHOP} since 2026-12-27 03:00 UTC. "
+         "Run sudo boxmunge-server identity restore shop --pre-upgrade (needs root)." + MORE),
+        ("Sign-in is down", SERVICE_BODY.format(where=SHOP, at="03:10")),
+        ("Sign-in works again",
+         f"Sign-in works again at {SHOP}; it had been down since 2026-12-27 03:00 UTC.")]
+    assert record_gone(one)
+
+
+def test_the_services_notice_waits_for_a_realm_still_down_and_names_only_the_others(two, sent):
+    for minutes in (0, 5):
+        tick(two, minutes, Idp(shop="ready", forum="ready"), statuses=FRONT_DOWN)
+    idp = Idp(shop="ready", forum="store_too_new")
+    tick(two, 10, idp)
+    assert titles(sent) == ["Sign-in is down"] and "service" in record(two)
+    tick(two, 15, idp)
+    assert [(m["title"], m["body"]) for m in sent.mail[1:]] == [
+        ("Sign-in is down for realm forum",
+         "Realm forum's data is newer than the identity service, so it is not being served. "
+         f"Sign-in is down at {FORUM} since 2026-12-27 03:10 UTC. "
+         "Run sudo boxmunge-server identity restore forum --pre-upgrade (needs root)." + MORE),
+        ("Sign-in works again", f"Sign-in works again at {SHOP}; it had been down since 2026-12-27 03:00 UTC.")]
+    assert set(record(two)) == {"realm:forum"}
+
+
+def test_the_service_back_with_its_only_realm_down_gives_no_notice_of_its_own(one, sent):
+    for minutes in (0, 5):
+        tick(one, minutes, Idp(shop="ready"), statuses=FRONT_DOWN)
+    idp = Idp(shop="store_too_new")
+    tick(one, 10, idp)
+    tick(one, 15, idp)
+    assert titles(sent) == ["Sign-in is down", "Sign-in is down for realm shop"]
+    assert set(record(one)) == {"realm:shop"}
+    idp.states["shop"] = "ready"
+    tick(one, 20, idp)
+    assert titles(sent)[2:] == ["Sign-in works again"]
+
+
+def test_the_service_back_with_a_realm_starting_that_becomes_ready_is_told_once(one, sent):
+    for minutes in (0, 5):
+        tick(one, minutes, Idp(shop="ready"), statuses=FRONT_DOWN)
+    idp = Idp(shop="starting")
+    tick(one, 10, idp)
+    tick(one, 15, idp)
+    assert titles(sent) == ["Sign-in is down"]       # held: the realm is not told yet, and is not served
+    idp.states["shop"] = "ready"
+    tick(one, 20, idp)
+    tick(one, 25, idp)
+    assert [(m["title"]) for m in sent.mail] == ["Sign-in is down", "Sign-in works again"]
+    assert sent.mail[1]["body"] == f"Sign-in works again at {SHOP}; it had been down since 2026-12-27 03:00 UTC."
+
+
+def test_a_notice_that_fails_cannot_make_the_alert_repeat(two, sent):
+    for minutes in (0, 5):
+        tick(two, minutes, Idp(shop="ready", forum="ready"), statuses=FRONT_DOWN)
+    idp = Idp(shop="ready", forum="store_too_new")
+    tick(two, 10, idp)
+
+    sent.raises_on = 3           # the notice after the delivered alert
+    with pytest.raises(RuntimeError):
+        tick(two, 15, idp)
+    assert record(two)["realm:forum"]["alerted_at"] is not None
+    sent.delivers = True
+    tick(two, 20, idp)
+    assert titles(sent).count("Sign-in is down for realm forum") == 1
+
+
+STATES = [
+    ("awaiting_finalise", "Realm shop is awaiting finalise: its data is not accepted as it is, so it is not "
+                          "serving sign-ins."),
+    ("store_too_new", "Realm shop's data is newer than the identity service, so it is not being served."),
+    ("store_not_migrated", "Sign-in for realm shop is paused: its data upgrade failed at start-up. The identity "
+                           "service tries again at every start."),
+    ("journal_too_new", "Realm shop's journal is newer than the identity service, so it is not being served."),
+    ("start_up_failed", "Realm shop is set aside: the identity service stopped twice while it was starting this "
+                        "realm. Its data is kept, visitors see a maintenance page, and the other realms go on."),
+    ("starting", "Realm shop is still starting, so sign-in to it is paused until it is done."),
+]
+
+
+@pytest.mark.parametrize("state, sentence", STATES)
+def test_the_alert_says_each_not_serving_state_in_plain_words(one, sent, state, sentence):
+    idp = Idp(shop=state)
+    for minutes in range(0, 20, 5):
+        tick(one, minutes, idp)
+    (mail,) = sent.mail
+    assert mail["body"].startswith(sentence + " Sign-in is down at auth.shop.test")
+    assert state not in mail["body"] or state == "starting"
+    assert "Fix:" not in mail["body"] and mail["body"].count("Sign-in is down at") == 1

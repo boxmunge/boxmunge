@@ -26,13 +26,20 @@ def _said(message: str) -> str:
     return f" It says: {safe_text.line(message)}"
 
 
+def set_aside_text(name: str) -> str:
+    return (f"Realm {name} is set aside: the identity service stopped twice while it was starting this "
+            f"realm. Its data is kept, visitors see a maintenance page, and the other realms go on.")
+
+
+def set_aside_fix(restore: str) -> str:
+    return f"{RETRY} tries it again ({MEMORY}); if it is set aside again, restore the realm: {restore}"
+
+
 def set_aside_findings(row: dict, restore: str, found: Findings) -> None:
     """A live realm in `start_up_failed`; its warning's message says at which step."""
     name = row["realm"]
     said = "".join(_said(w["message"]) for w in row["warnings"] if w["code"] == SET_ASIDE)
-    found.add("warn", f"Realm {name} is set aside: the identity service stopped twice while it was starting this "
-                      f"realm. Its data is kept, visitors see a maintenance page, and the other realms go on.{said}",
-              f"{RETRY} tries it again ({MEMORY}); if it is set aside again, restore the realm: {restore}")
+    found.add("warn", f"{set_aside_text(name)}{said}", set_aside_fix(restore))
 
 
 def gone_realm_findings(warning: dict, found: Findings) -> None:
