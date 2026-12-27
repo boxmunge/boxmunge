@@ -4010,6 +4010,18 @@ channels; with none configured, `alerts` warns as above (see [Alert channels](#a
 `alerts` also warns when `boxmunge.yml` cannot be loaded at all, or `pushover` is not a mapping:
 no alert can be sent until that is corrected. A wrong value in any other setting stops no alert.
 
+### Sign-in alert
+
+When the identity service, or one of its realms, stops serving sign-ins, root's five-minute check
+sends an alert, so you need not run `health` to find out. It names the realm's sign-in host and
+its projects, says since when, and gives the same fix as the `identity` row. It alerts when two
+checks in a row find the problem (four for a service or realm that is still starting), repeats
+at most once a day while the problem lasts, and sends one "Sign-in works again" notice when it ends.
+Several problems found together make one alert. Nothing is sent while a restore or an image switch
+works, or when you turned the identity unit off. Like the other alerts, it counts as sent only when
+a channel delivered it. Root keeps its counts in `upgrade-root/identity-signin.json`; if that file
+is damaged, the check says so and names `sudo rm` for it.
+
 ### Retention settings in boxmunge.yml
 
 Four optional settings bound how long data is kept. Unset, each leaves today's behaviour

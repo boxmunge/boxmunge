@@ -366,6 +366,8 @@ Two things the restore would have told you: people who joined after the snapshot
 
 Gated routes answer `503` (they fail closed), ungated routes keep working, and OIDC logins in apps fail with the app's own error.
 
+You do not have to look: from 0.14.1 root's five-minute check sends an alert when the service or a realm has stopped serving sign-ins for two checks in a row, once a day while it lasts, and a notice when it works again. It names the realm's sign-in host and projects and gives the fix the `identity` row of `health` shows. See "Sign-in alert" in OPERATIONS.md.
+
 ---
 
 ## Limits and what identity does not do

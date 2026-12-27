@@ -170,6 +170,10 @@ def _finish_tick(paths, read_only, worst, soak_bad):
         from boxmunge.userns.soak_ledger import finish_tick
         if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
             worst = max(worst, 1)
+        # After the heals and the project checks, so it sees what they did and delays neither. Its
+        # failures are logged once a day, like the heals', and do not fail the tick.
+        from boxmunge.identity.signin_alert import tick as signin_tick
+        _pre_pass(paths, "the sign-in alert", lambda: signin_tick(paths))
         # Last, so root's record shows this tick's outcome (a dashboard that
         # just updated, a claim that just expired), not the one before. Every
         # step above runs under _pre_pass and cannot stop it being written.

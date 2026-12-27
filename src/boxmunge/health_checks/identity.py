@@ -171,6 +171,23 @@ def _instance_warning(w: dict, found: _Findings) -> None:
         raise ValueError(f"unknown identity service warning code {code!r}")
 
 
+def not_serving_fix(realm: str, state: str | None) -> str:
+    """What the owner does about a live realm that is not serving: `state` is its state in the
+    service's health, or None when the service does not have it."""
+    if state is None:
+        return _reconcile(realm)
+    if state in ("store_too_new", "journal_too_new"):
+        return _restore(realm, "--pre-upgrade")
+    if state == "store_not_migrated":
+        return identity_box.ROLLBACK
+    if state == "awaiting_finalise":
+        return f"run the restore again: {_restore(realm, '<snapshot>')} (without a snapshot it lists them)"
+    if state == identity_start_up.START_UP_FAILED:
+        return (f"{identity_start_up.RETRY} tries it again; if it is set aside again, restore the realm: "
+                f"{_restore(realm)}")
+    return _restore(realm)
+
+
 def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | None,
                     restore_file: str | None) -> None:
     """`restore_file`: the owner's restore of this realm left it, so it is not known to have finished.
@@ -180,7 +197,7 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
     restoring = restore_file is not None and state == "awaiting_finalise"
     if state == "store_too_new":
         found.add("error", f"Realm {name}'s data is newer than the identity service, so it is not being served.",
-                  _restore(name, "--pre-upgrade"))
+                  not_serving_fix(name, state))
     elif state == "store_not_migrated":
         why = next((w["message"] for w in row["warnings"] if w["code"] == "migration_failed"), "")
         found.add("error", f"Sign-in for realm {name} is paused: its data upgrade failed at start-up. "
@@ -210,7 +227,7 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
                   f"its snapshot is lost once more. IDENTITY.md, \"A restore that stopped near its end\", says more")
     elif state not in ("ready", STARTING):   # starting: see _admin_findings
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
-                  _restore(name, "--pre-upgrade") if state == "journal_too_new" else _restore(name))
+                  not_serving_fix(name, state))
     if row["journal_head_ok"] is False:
         found.add("error", f"Realm {name}'s journal was truncated or changed on this box.",
                   "treat it as a security signal: keep the box's journal copies, and restore the realm from "
