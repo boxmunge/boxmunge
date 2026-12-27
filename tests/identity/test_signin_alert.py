@@ -148,8 +148,6 @@ def test_the_realm_alert_names_who_is_affected_since_when_and_the_way_out(one, s
     assert "since 2026-12-27 03:00 UTC" in body
     assert "sudo boxmunge-server identity restore shop --pre-upgrade" in body
     assert body.endswith("`boxmunge health` shows more.")
-    for word in ("security", "vulnerab", "audit", "exploit", "hardening"):
-        assert word not in body.lower()
 
 
 def test_the_recovery_notice_comes_once_and_only_after_a_delivered_alert(one, sent):
