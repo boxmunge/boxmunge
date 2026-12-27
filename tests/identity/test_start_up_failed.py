@@ -163,10 +163,23 @@ def test_a_set_aside_realm_stops_a_switch(two):
 
 
 def test_the_starting_reason_is_accepted(box):
-    box[1].corrupt["realm.status"] = lambda r: r | {"state": "starting", "starting_reason": "store_not_read_in_time"}
     client = AdminClient(box[1])
+    box[1].set_state("community", "starting")
     assert client.call("realm.status", {"realm": "community"})["starting_reason"] == "store_not_read_in_time"
-    assert "starting_reason" not in client.call("realm.status", {"realm": "community"})
+
+
+def test_a_ready_realm_answers_with_a_null_starting_reason(box):
+    """The service always sends the field; only a realm that is starting has a reason."""
+    client = AdminClient(box[1])
+    status = client.call("realm.status", {"realm": "community"})
+    assert status["state"] == "ready" and status["starting_reason"] is None
+    assert [row["starting_reason"] for row in client.call("realm.list", {})["realms"]] == [None]
+
+
+def test_an_answer_without_a_starting_reason_is_accepted(box):
+    """Services before contract 2.8 do not send it."""
+    box[1].corrupt["realm.status"] = lambda r: {k: v for k, v in r.items() if k != "starting_reason"}
+    assert "starting_reason" not in AdminClient(box[1]).call("realm.status", {"realm": "community"})
 
 
 class Refusing:

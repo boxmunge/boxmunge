@@ -3,8 +3,8 @@
 import re
 import sys
 
+from boxmunge import gate_start
 from boxmunge.log import log_warning
-from boxmunge.plugin_artifact import docker
 from boxmunge.userns.daemon_ctl import ControlError, _systemctl
 
 WORKER_SOCKET, WORKER_SERVICE = "boxmunge-apid-worker.socket", "boxmunge-apid-worker.service"
@@ -87,8 +87,9 @@ def restart(paths, *, tolerate_ui_failure=False):
     if not worker_was_running:
         _start_stopped_worker(paths)
     if _systemctl("is-enabled", "--quiet", "boxmunge-gate.service").returncode == 0:
-        docker("compose", "-p", "boxmunge-gate", "-f", str(paths.root / "gate" / "compose.yml"),
-               "up", "-d", "--build", "--force-recreate")
+        # Whether it then stays up is the health check's question, against the
+        # baseline: a gate that was failing before must not refuse the apply.
+        gate_start.recreate(paths)
     _apply_identity_pin(paths)
     if tolerate_ui_failure:
         from boxmunge.plugin_report import republish_after_upgrade

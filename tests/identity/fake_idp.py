@@ -255,10 +255,16 @@ class FakeIdp:
     def op_asset_put(self, args):
         return asset_put(self, args)
 
+    def _state(self, r: Realm) -> dict:
+        """As the service sends it: the reason is always there, and null unless the realm is starting."""
+        state = "starting" if self.starting else r.state
+        why = "admin_starting" if self.starting else "store_not_read_in_time"
+        return {"state": state, "starting_reason": why if state == "starting" else None}
+
     def op_realm_status(self, args):
         r = self.realm_or_refuse(args["realm"])
         base = {"realm_id": r.realm_id, "realm": r.slug, "issuer": f"https://{r.auth_host}/r/{r.slug}",
-                "auth_host": r.auth_host, "state": "starting" if self.starting else r.state}
+                "auth_host": r.auth_host, **self._state(r)}
         admins = [u for u in r.users if u["realm_admin"] and u["state"] == "active"]
         return {**base, "display_name": r.display_name, "revision": r.revision, "session": dict(r.session),
                 "brand": copy.deepcopy(r.brand),
@@ -280,7 +286,7 @@ class FakeIdp:
 
     def op_realm_list(self, args):
         return {"realms": [{"realm_id": r.realm_id, "realm": r.slug, "auth_host": r.auth_host,
-                            "display_name": r.display_name, "state": "starting" if self.starting else r.state,
+                            "display_name": r.display_name, **self._state(r),
                             "revision": r.revision,
                             "clients": len(r.clients), "users_active": sum(u["state"] == "active" for u in r.users),
                             **(dict.fromkeys(("display_name", "revision", "clients", "users_active"))

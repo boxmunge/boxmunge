@@ -216,7 +216,7 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
         restart(paths, tolerate_ui_failure=True)
         started, disabled = SystemdTimers().restart_enabled()
     except (ControlError, DockerError, subprocess.TimeoutExpired, OSError, ValueError, StateError) as e:
-        return _gate_failed(paths, UpgradeGateError(f"starting the boxmunge timers failed: {e}"))
+        return _gate_failed(paths, UpgradeGateError(f"refreshing the platform services and timers failed: {e}"))
     print(f"  Started: {', '.join(started) or 'none'}")
     if disabled:
         print(f"  WARNING: Not started (not enabled): {', '.join(disabled)}", file=sys.stderr)
