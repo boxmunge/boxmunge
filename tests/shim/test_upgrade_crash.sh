@@ -79,7 +79,7 @@ exit 0'
 
 # The release itself.
 mkdir -p "$FIXTURE/release/boxmunge/bootstrap"
-cp "$REPO_DIR/bootstrap/systemd-units.sh" "$FIXTURE/release/boxmunge/bootstrap/"
+cp "$REPO_DIR/bootstrap/systemd-units.sh" "$REPO_DIR/bootstrap/identity-in-use.sh" "$FIXTURE/release/boxmunge/bootstrap/"
 cp -R "$REPO_DIR/systemd" "$FIXTURE/release/boxmunge/"
 stub "$FIXTURE/release/boxmunge/install.sh" 'FROM_UPGRADE_SHIM=1 bash "$(dirname "$0")/bootstrap/systemd-units.sh" "$(dirname "$0")"'
 echo "build==1" > "$FIXTURE/release/boxmunge/requirements-build.txt"
