@@ -207,8 +207,8 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
                   f"that fails run boxmunge identity rotate-secret <project> and the redeploy it prints, or only a "
                   f"deploy where it finds no client. Once every app signs in, "
                   f"{as_root(f'rm {restore_file}')}. Only if that doesn't help, or a step is still refused after ten "
-                  f"minutes because an operation is being finished and health names no other cause, run the restore again (once more if it says that the "
-                  f"realm's data changed): everything since its snapshot is lost once more. "
+                  f"minutes because an operation is being finished and health names no other cause, run the "
+                  f"restore again (once more if it says that the realm's data changed): everything since its snapshot is lost once more. "
                   f"IDENTITY.md, \"A restore that stopped near its end\", says more")
     elif state not in ("ready", STARTING):   # starting: see _admin_findings
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
