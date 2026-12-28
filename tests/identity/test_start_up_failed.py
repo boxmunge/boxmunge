@@ -139,6 +139,16 @@ def test_a_restore_that_left_its_file_behind_is_named_though_the_realm_serves(bo
     assert [got.detail.index(s) for s in steps] == sorted(got.detail.index(s) for s in steps), got.detail
 
 
+def test_a_restore_still_open_on_a_serving_realm_is_run_again(box):
+    """The service refuses reconcile and rotate-secret while the finalise is open, so they aren't offered."""
+    _restoring(box, "community")
+    warned(box[1], {"code": "intent_open", "message": "An interrupted operation is being resumed."})
+    got = run(*box)
+    assert got.status == "warn" and "stopped before its end" in got.detail, got.detail
+    assert "identity restore community <snapshot>" in got.detail and "run it once more" in got.detail
+    assert "reconcile" not in got.detail and "rotate-secret" not in got.detail and "resumed" not in got.detail
+
+
 @pytest.mark.parametrize("state, status", [("ready", "ok"), ("awaiting_finalise", "error")])
 def test_a_backups_directory_that_cannot_be_read_hides_no_realm(box, state, status):
     _restoring(box, "community")

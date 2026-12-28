@@ -199,6 +199,13 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
                                f"identity service does not accept its data as it is, so it is not serving "
                                f"sign-ins.{said}",
                       f"restore it: {_restore(name, '<snapshot>')} (without a snapshot it lists them)")
+    elif state == "ready" and restore_file is not None and any(w["code"] == "intent_open" for w in row["warnings"]):
+        # The service refuses this realm's changes until the finalise is called again; reconcile can't end it.
+        found.add("warn", f"Realm {name} serves sign-ins, but its last restore stopped before its end, and nothing "
+                          f"finishes it by itself: until then the realm's settings can't change and nobody can join.",
+                  f"if a restore of it is running now, wait for it. Otherwise run the restore again: "
+                  f"{_restore(name, '<snapshot>')} (without a snapshot it lists them). If it is refused because the "
+                  f"realm's data changed, run it once more. Everything since the snapshot is lost")
     elif state == "ready" and restore_file is not None:
         found.add("warn", f"Realm {name} serves sign-ins, but its last restore did not record that it finished "
                           f"({restore_file} is still there), so its apps may lack their new OIDC secrets.",
