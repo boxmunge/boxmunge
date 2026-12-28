@@ -199,13 +199,6 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
                                f"identity service does not accept its data as it is, so it is not serving "
                                f"sign-ins.{said}",
                       f"restore it: {_restore(name, '<snapshot>')} (without a snapshot it lists them)")
-    elif state == "ready" and restore_file is not None and any(w["code"] == "intent_open" for w in row["warnings"]):
-        # The service refuses this realm's changes until the finalise is called again; reconcile can't end it.
-        found.add("warn", f"Realm {name} serves sign-ins, but its last restore stopped before its end, and nothing "
-                          f"finishes it by itself: until then the realm's settings can't change and nobody can join.",
-                  f"if a restore of it is running now, wait for it. Otherwise run the restore again: "
-                  f"{_restore(name, '<snapshot>')} (without a snapshot it lists them). If it is refused because the "
-                  f"realm's data changed, run it once more. Everything since the snapshot is lost")
     elif state == "ready" and restore_file is not None:
         found.add("warn", f"Realm {name} serves sign-ins, but its last restore did not record that it finished "
                           f"({restore_file} is still there), so its apps may lack their new OIDC secrets.",
@@ -213,8 +206,10 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
                   f"the apps work; then sign in to each member app (boxmunge identity realms lists them), and where "
                   f"that fails run boxmunge identity rotate-secret <project> and the redeploy it prints, or only a "
                   f"deploy where it finds no client. Once every app signs in, "
-                  f"{as_root(f'rm {restore_file}')}. Only if that doesn't help, run the restore again: everything since "
-                  f"its snapshot is lost once more. IDENTITY.md, \"A restore that stopped near its end\", says more")
+                  f"{as_root(f'rm {restore_file}')}. Only if that doesn't help, or a step is still refused after ten "
+                  f"minutes because an operation is being finished, run the restore again (once more if it says that the "
+                  f"realm's data changed): everything since its snapshot is lost once more. "
+                  f"IDENTITY.md, \"A restore that stopped near its end\", says more")
     elif state not in ("ready", STARTING):   # starting: see _admin_findings
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
                   _restore(name, "--pre-upgrade") if state == "journal_too_new" else _restore(name))
