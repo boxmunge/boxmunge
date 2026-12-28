@@ -375,3 +375,57 @@ def test_a_box_using_identity_keeps_its_identity_timers(tmp_path) -> None:
     assert not any(c.startswith("disable") for c in calls)
     assert _run_full(tmp_path, bundle, IDP_ENABLED="1", FROM_UPGRADE_SHIM="1")[-1] == (
         "enable " + " ".join(IDENTITY_TIMERS))
+
+
+def _left_link(tmp_path: Path) -> Path:
+    """What a rollback to a release without the identity service leaves: the link, no unit."""
+    dest = tmp_path / "etc-systemd"
+    wants = dest / "multi-user.target.wants"
+    wants.mkdir(parents=True)
+    (wants / "boxmunge-idp.service").symlink_to(dest / "boxmunge-idp.service")
+    return dest
+
+
+def test_coming_back_from_a_release_without_identity_enables_its_timers(tmp_path) -> None:
+    _left_link(tmp_path)
+    calls = _run_full(tmp_path, _bundle(tmp_path), FROM_UPGRADE_SHIM="1")
+    assert calls[-1] == "enable " + " ".join(IDENTITY_TIMERS)
+
+
+def test_a_link_beside_its_unit_goes_by_systemctl(tmp_path) -> None:
+    dest = _left_link(tmp_path)
+    (dest / "boxmunge-idp.service").write_text("[Unit]\n")
+    assert _run_full(tmp_path, _bundle(tmp_path), FROM_UPGRADE_SHIM="1")[-1] == IDENTITY_OFF
+
+
+@pytest.mark.parametrize("enabled,link,ran", [
+    ("1", False, ["boxmunge.identity.service prepare", "boxmunge.commands.identity_ensure probe"]),
+    ("0", True, ["boxmunge.identity.service prepare"]),  # sign-in is still down: no probe yet
+    ("0", False, []),
+], ids=["in use", "coming back", "not used"])
+def test_the_installer_prepares_the_image_wherever_identity_is_in_use(tmp_path, enabled, link, ran) -> None:
+    if link:
+        _left_link(tmp_path)
+    text = (REPO / "install.sh").read_text()
+    start = text.index('source "${SCRIPT_DIR}/bootstrap/identity-in-use.sh"')
+    step = text[start:text.index("\nidentity_install\n", start) + len("\nidentity_install\n")]
+    python = tmp_path / "root/env-active/bin/python"
+    python.parent.mkdir(parents=True)
+    log = tmp_path / "ran.log"
+    python.write_text(f'#!/bin/sh\necho "$3 $4" >> "{log}"\n')
+    python.chmod(0o755)
+    script = (f'set -euo pipefail\nSCRIPT_DIR="{REPO}"; BOXMUNGE_ROOT="{tmp_path}/root"; FROM_UPGRADE_SHIM=0\n'
+              f'source "{REPO}/bootstrap/release-venv.sh"\n'
+              f'systemctl() {{ [[ {enabled} == 1 ]]; }}\nnote_incomplete() {{ echo "$*"; }}\n{step}')
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                         env={**os.environ, "BOXMUNGE_SYSTEMD_DIR": str(tmp_path / "etc-systemd")})
+    assert res.returncode == 0, res.stderr
+    assert (log.read_text().splitlines() if log.exists() else []) == ran
+
+
+def test_a_rollback_leaves_services_their_enablement_links() -> None:
+    """The installer of the next upgrade goes by the link (bootstrap/identity-in-use.sh)."""
+    text = (REPO / "scripts/boxmunge-upgrade.d/units.sh").read_text()
+    retire = text[text.index("retire_unshipped_units() {"):]
+    services = retire[retire.index('[[ "$name" == *.service ]] || continue'):retire.index('rm -f "$unit"')]
+    assert "disable" not in services and "multi-user.target.wants" not in retire[:retire.index("\n}\n")]

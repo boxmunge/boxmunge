@@ -11,6 +11,9 @@ The check reads manifests as plain YAML, never through the manifest loader:
 it must work for any manifest shape, and a box without identity is never
 refused. scripts/boxmunge-upgrade.d/release.sh calls it before an older
 release is prepared; it changes nothing and makes no blocklist entry.
+
+A downgrade that goes ahead to a release without the identity service still
+stops sign-in on the whole box; sign_in_stops says so.
 """
 from __future__ import annotations
 
@@ -20,12 +23,15 @@ from typing import Any
 import yaml
 
 from boxmunge.fs_nofollow import read_bytes_following
+from boxmunge.identity import realms
 from boxmunge.identity.uses import uses_identity
 from boxmunge.paths import BoxPaths
 from boxmunge.release_version import semver_precedence
 from boxmunge.upgrade_floor import ROLLBACK_SAFETY_FLOOR
 
 IDENTITY_SCHEMA = 5
+# The first release that ships the identity service.
+FIRST_IDENTITY_RELEASE = "0.14.0-rc.1"
 
 
 def _uses_identity(manifest: Any) -> bool:
@@ -97,3 +103,28 @@ def ungated_acceptance(paths: BoxPaths, target: str) -> list[str]:
                          f"closed (the floor is {ROLLBACK_SAFETY_FLOOR}), so there is nothing to "
                          f"accept. Run force-target without the flag.")
     return projects
+
+
+def sign_in_stops(paths: BoxPaths, target: str) -> str:
+    """What a downgrade to `target` does to sign-in on this box, or '' when
+    `target` has the identity service or no realm is live. Never a refusal: a
+    realms.json that can't be read gives the same warning without the names."""
+    release = target.split("+", 1)[0]
+    if semver_precedence(release) >= semver_precedence(FIRST_IDENTITY_RELEASE):
+        return ""
+    try:
+        data = realms.load(paths)
+    except realms.RealmsFileError as exc:
+        where = f"every realm on this box (their names can't be read: {exc})"
+    else:
+        live = {name: entry for name, entry in sorted((data or realms.empty())["realms"].items())
+                if entry["state"] != "retired"}
+        if not live:
+            return ""
+        where = "; ".join(f"realm {name} at {entry['auth_host']}"
+                          + (f" (used by {', '.join(sorted(entry['members']))})" if entry["members"] else "")
+                          for name, entry in live.items())
+    gated = (" Routes with gate: answer 503 to everyone until then."
+             if semver_precedence(release) >= semver_precedence(ROLLBACK_SAFETY_FLOOR) else "")
+    return (f"{target} does not run the identity service, so sign-in stops for {where} until this box "
+            f"is upgraded to 0.14.0 or later again.{gated} Accounts and sign-in data are kept.")

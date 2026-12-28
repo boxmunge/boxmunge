@@ -139,6 +139,17 @@ def test_a_restore_that_left_its_file_behind_is_named_though_the_realm_serves(bo
     assert [got.detail.index(s) for s in steps] == sorted(got.detail.index(s) for s in steps), got.detail
 
 
+def test_an_open_operation_after_a_restore_keeps_the_safe_steps_first(box):
+    """It may be an interrupted deploy, which finishes by itself, or the restore's, which doesn't:
+    the warning doesn't say which, so the restore stays the last step."""
+    _restoring(box, "community")
+    warned(box[1], {"code": "intent_open", "message": "An interrupted operation is being resumed."})
+    got = run(*box)
+    steps = ["identity reconcile community", "still refused after ten minutes", "run the restore again", "once more if"]
+    assert got.status == "warn"
+    assert [got.detail.index(s) for s in steps] == sorted(got.detail.index(s) for s in steps), got.detail
+
+
 @pytest.mark.parametrize("state, status", [("ready", "ok"), ("awaiting_finalise", "error")])
 def test_a_backups_directory_that_cannot_be_read_hides_no_realm(box, state, status):
     _restoring(box, "community")

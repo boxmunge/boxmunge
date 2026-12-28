@@ -429,6 +429,7 @@ write_probation(BoxPaths(), os.environ['BM_VERSION'], os.environ['BM_PREV_SLOT']
     else
         log "Upgrade to $version complete, probation started"
     fi
+    [[ -z "$SIGN_IN_STOPS" ]] || log "WARN: $SIGN_IN_STOPS"
     exit 0
 }
 
