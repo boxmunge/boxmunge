@@ -1,6 +1,6 @@
 # niobiumm contract v2
 
-Status: Contract 2.10. Additive schema changes and store schema 4 (see "Changes in 2.3" and "Changes in 2.4"). Every file in this directory is frozen: `contract/FROZEN.sha256` holds each file's SHA-256, and a test fails on any difference. Any change is a new contract version.
+Status: Contract 2.11. Additive schema changes and store schema 4 (see "Changes in 2.3" and "Changes in 2.4"). Every file in this directory is frozen: `contract/FROZEN.sha256` holds each file's SHA-256, and a test fails on any difference. Any change is a new contract version.
 
 Contract 2.1: an additive erratum to contract 2 (see "Changes in 2.1"). It changes no schema; the image label and `health.contract` stay `2`.
 
@@ -21,6 +21,8 @@ Contract 2.8: `export.snapshot` copies in bounded steps within 100 seconds, with
 Contract 2.9: `front`'s rate counts charge dropped keys to the shared count of the network that added them and never drop a signed-in member's key; a realm's store queue keeps places for newcomers, waits briefly for a place before answering busy and gives an authenticated app client its own place; the enrolment page starts its ceremony only from its create button or a submit of its form, and a signed-out browser's sign-in page carries an enrolment's transaction only for a ceremony this browser started; a resumed `restore.finalise` asks again to accept staged changes not yet journaled, and one interrupted before its keys are replaced is ended over the store it replaced; start-up cuts a final partial line off `instance.jsonl` (see "Changes in 2.9"). Additive; the image label and `health.contract` stay `2`.
 
 Contract 2.10: `admin`'s permanent `-wal` and `-shm` beside each store, which `front` waits for, a `-wal` held to 64 MiB and never removed, `admin`'s fold of each flushed realm when it stops (exiting within 26 s of the signal), and a side file owned by another user reported as `store_unsettled` / `store_unreadable` naming the `chown` (see "Changes in 2.10"). No schema changes; the image label and `health.contract` stay `2`.
+
+Contract 2.11: `front`'s share for the gate check, discovery and JWKS waits for its share rather than its realm's store (12 at once per address, 116 waiting), with an IPv6 `/48` holding 12 at once and 88 waiting (see "Changes in 2.11"). No schema changes; the image label and `health.contract` stay `2`.
 
 ## Changes from contract 1
 
@@ -1541,3 +1543,12 @@ Contract 2.10 adds to 2.9 and removes no field or shape. No schema changes; the 
 - §6.16, §9.1, §9.2 step 3, correcting the 2.7 bullet on a checkpoint cut short: `admin` opens the store keeping its `-wal`, which checks the store with its frames, finishes the checkpoint, and then reads the main file again whatever the `-wal` still holds; the store is the realm's only when that read carries the witness generation.
 - §9.2 step 3 is unchanged: remove all three side files, with all three containers stopped, before placing a snapshot.
 - Limit that stays: after a kill or power loss followed by losing the witness files while keeping the store, the store's own frames in its `-wal` read as another store's: the realm is `awaiting_finalise` with `store_schema_tampered`, and `restore.finalise` refuses naming the `-wal`. Putting back the witness files from a backup makes the store and its `-wal` read as the realm's again; otherwise it is a restore (§9.2), and changes only the `-wal` held are lost.
+
+## Changes in 2.11
+
+Contract 2.11 adds to 2.10 and removes no field or shape. No schema changes; the store schema and the journal and witness formats are unchanged. The image label and `health.contract` stay `2`.
+
+- §3.3, §7: the gate check, discovery and JWKS have a share per client address of 12 at once and 116 waiting up to 2 seconds (2.10: 32 and 96). Requests past those 12 wait for the share rather than for their realm's store queue, so a page that loads up to 100 gated assets at once from one address is served while its realm's store is briefly busy. An IPv6 `/48` has 12 such requests at once and 88 waiting for all its `/56`s together, and 28 ordinary requests waiting (2.10, as set in 2.5: 48 and 48, and 32). This supersedes the figures in §3.3 and the `/48` figures for light and ordinary requests in the 2.5 bullet; its body figures are unchanged.
+- Limit that stays: the share for gate checks, discovery and JWKS is per client address across all of a box's realms. While one realm's store is slow or stalled, visitors who share an address, such as an office network or a CDN, may get the busy page on the box's other sites until it recovers. Behind a CDN, set the trusted-proxy setting so each visitor counts as their own address.
+- Limit that stays: two addresses each loading a page of many gated assets on one realm at the same moment: the first keeps 12 of the realm's store places and the second gets 4, so while the store is slow, some of the second page's checks can answer `503`.
+- Limit that stays: an address's ordinary requests and requests with a body share its store-queue places with its gate checks (16 + 8 + 12 is more than the 24 a lone address gets), so a browser busy with all three at once on one slow realm can still see `503`.
