@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Refresh long-lived platform services after each slot apply."""
 import re
+import subprocess
 import sys
 
 from boxmunge import gate_start
@@ -58,7 +59,11 @@ def _apply_identity_pin(paths):
     logged and printed, and health reports the digest it should run; it does
     not fail the apply. After a rollback, slots.sh finds the printed line by
     its opening words (identity_left_behind) and tells the owner the reason,
-    which is what stands before "To try again:"."""
+    which is what stands before "To try again:".
+
+    start() runs the containers from this process. Where the unit itself isn't
+    active (the box comes back from a release without the service), the unit is
+    started too, so that it stops them again and health finds it up."""
     from boxmunge.identity.host_paths import UNIT
     if _systemctl("is-enabled", "--quiet", UNIT).returncode:
         return
@@ -72,6 +77,21 @@ def _apply_identity_pin(paths):
                      f"To try again: do what is named above first, then run sudo systemctl restart {UNIT}. "
                      f"The platform itself is on this release already; until then identity keeps running its "
                      f"previous image.")
+        return
+    _start_identity_unit(paths, UNIT)
+
+
+def _start_identity_unit(paths, unit):
+    if _systemctl("is-active", "--quiet", unit).returncode == 0:
+        return
+    _systemctl("reset-failed", unit)  # a start-limit-hit unit refuses start until reset
+    try:
+        failed = _systemctl("start", unit).returncode != 0
+    except subprocess.TimeoutExpired:
+        failed = True
+    if failed:
+        _fail(paths, f"The identity service's containers were started, but {unit} did not start. "
+                     f"Inspect journalctl -u {unit}, then run sudo systemctl restart {unit}.")
 
 
 def restart(paths, *, tolerate_ui_failure=False):
