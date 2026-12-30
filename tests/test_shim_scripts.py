@@ -47,7 +47,7 @@ def test_shim_script_passes(script: Path, variant: str, built_shim: Path) -> Non
     shim = REPO / "scripts" / "boxmunge-upgrade" if variant == "source" else built_shim
     result = subprocess.run(
         ["bash", str(script)], capture_output=True, text=True, timeout=600,
-        env={**os.environ, "SHIM_UNDER_TEST": str(shim)},
+        env={**os.environ, "SHIM_UNDER_TEST": str(shim), "TEST_PYTHON": sys.executable},
     )
     failures = [line for line in result.stdout.splitlines() if line.startswith("FAIL")]
     assert result.returncode == 0, (
