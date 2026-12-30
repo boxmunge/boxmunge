@@ -669,24 +669,50 @@ def _told_of_a_start_up(box, sent) -> None:
     assert "the last try failed" in sent.mail[0]["body"] and "by itself" not in sent.mail[0]["body"]
 
 
-def test_a_service_that_stops_after_a_start_up_alert_is_told_at_once_and_then_daily(one, sent):
+def test_a_service_that_stops_after_a_start_up_alert_is_told_after_two_looks_and_then_daily(one, sent):
     _told_of_a_start_up(one, sent)
-    for minutes in range(20, 23 * 60, 5):
+    tick(one, 20, _start_up(), statuses=FRONT_DOWN)
+    assert len(sent.mail) == 1
+    tick(one, 20, _start_up(), statuses=FRONT_DOWN, seconds=30)     # the same look, run twice
+    assert len(sent.mail) == 1
+    for minutes in range(25, 23 * 60, 5):
         tick(one, minutes, _start_up(), statuses=FRONT_DOWN)
     assert titles(sent)[1:] == ["Sign-in is down"]
-    assert "partial" not in record(one)["service"]
-    tick(one, 20 + 24 * 60, _start_up(), statuses=FRONT_DOWN)
+    assert not {"partial", "worse_since"} & set(record(one)["service"])
+    tick(one, 25 + 24 * 60, _start_up(), statuses=FRONT_DOWN)
     assert titles(sent)[2:] == ["Sign-in is still down"]
 
 
-def test_a_realm_that_goes_from_starting_to_not_served_is_told_at_once(one, sent):
+@pytest.mark.parametrize("down", [{"statuses": FRONT_DOWN}, {"statuses": FRONT_DOWN, "unit": "activating"}])
+def test_a_restart_that_the_start_up_alert_advised_sends_nothing(one, sent, down):
+    _told_of_a_start_up(one, sent)
+    tick(one, 20, _start_up(), **down)
+    tick(one, 25, _start_up())
+    tick(one, 30, _start_up(), **down)      # a second restart: the count starts again
+    assert titles(sent) == ["Sign-in may be down"]
+    tick(one, 35, Idp(shop="ready"))
+    assert titles(sent)[1:] == ["Sign-in works again"] and "it may have been down" in sent.mail[1]["body"]
+
+
+def test_a_restart_that_hangs_after_a_start_up_alert_is_told_after_four_looks(one, sent):
+    _told_of_a_start_up(one, sent)
+    for minutes in (20, 25, 30):
+        tick(one, minutes, _start_up(), statuses=FRONT_DOWN, unit="activating")
+    assert len(sent.mail) == 1
+    tick(one, 35, _start_up(), statuses=FRONT_DOWN, unit="activating")
+    assert titles(sent)[1:] == ["Sign-in is down"]
+
+
+def test_a_realm_that_goes_from_starting_to_not_served_is_told_after_two_looks(one, sent):
     for minutes in range(0, 20, 5):
         tick(one, minutes, Idp(shop="starting"))
     sent.delivers = False
     tick(one, 20, Idp(shop="store_not_migrated"))
-    sent.delivers = True
+    assert len(sent.mail) == 1
     tick(one, 25, Idp(shop="store_not_migrated"))
+    sent.delivers = True
     tick(one, 30, Idp(shop="store_not_migrated"))
+    tick(one, 35, Idp(shop="store_not_migrated"))
     assert titles(sent) == ["Sign-in may be down for realm shop", *["Sign-in is down for realm shop"] * 2]
 
 
