@@ -119,6 +119,8 @@ hop stays-down
 expect 1 "Rollback complete" "a realm that is still away after the apply rolls the upgrade back"
 [[ "$LIVE" == env-a && "$(grep -c '^probe' "$BOXMUNGE_ROOT/calls")" == 2 && "$CALLS" == *"blocklisted 0.14.1"* ]] \
     && pass "0.14.0 is live again and 0.14.1 blocklisted, after one repeat" || fail "live $LIVE: $CALLS"
+grep -q "report stage=health_immediate detail=new_health_errors: identity (identity: The gate probe failed at .*realm shop answered 503" \
+    "$BOXMUNGE_ROOT/calls" && pass "the reason names what the probe found, within its 300 characters" || fail "calls: $CALLS"
 drop_root
 
 hop no-probe

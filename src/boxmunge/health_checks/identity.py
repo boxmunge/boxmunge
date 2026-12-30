@@ -3,8 +3,8 @@
 
 Root-only (root_health.ROOT_CHECKS): realms.json, the admin socket and the
 gate probe's record are root's. skip on a box with no identity; otherwise one
-line per realm ("community (auth.example.com): forum, shop, 41 users, ok")
-followed by whatever is wrong, each with its fix. Reads only: it asks the
+line per realm ("community (auth.example.com): forum, shop, 41 users, ok"),
+with errors before them and warnings after, each with its fix. Reads only: it asks the
 service for `health` and `realm.list`, and never exports, mints or changes.
 No secret and no user name is ever read, so none can appear.
 """
@@ -503,5 +503,8 @@ def check_identity(paths: BoxPaths, *, client: AdminClient | None = None,
 
 
 def _report(lines: list[str], found: _Findings) -> HealthCheck:
-    detail = " | ".join(lines + found.notes + [text for _, text in found.items])
+    """Errors first: an upgrade report keeps only the start of the detail (health_judge, health.sh)."""
+    errors = [text for status, text in found.items if status == "error"]
+    rest = [text for status, text in found.items if status != "error"]
+    detail = " | ".join(errors + lines + found.notes + rest)
     return HealthCheck(NAME, found.status, detail)
