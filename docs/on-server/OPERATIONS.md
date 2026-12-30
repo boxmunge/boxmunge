@@ -4044,6 +4044,9 @@ problem lasts, and sends one "Sign-in works again" notice when it ends; if the p
 before that notice was delivered, it alerts again after two checks. When the service comes back and a
 realm is still down, the service's notice waits until that realm has been told, and names only the
 realms that serve. A Docker that does not answer counts as the service being down.
+A realm that is refused because the service can't read its records counts as down too, even if the
+service calls it ready: the alert names the file or directory. See "Records the identity service
+can't read" in IDENTITY.md.
 Several problems found together make one alert. Nothing is sent while a restore or an image switch
 works, or when you turned the identity unit off. Like the other alerts, it counts as sent only when
 a channel delivered it. Root keeps its counts in `upgrade-root/identity-signin.json`; if that file

@@ -9,6 +9,7 @@ repairs none of it.
 from __future__ import annotations
 
 from boxmunge import safe_text
+from boxmunge.health_checks import identity_intent
 from boxmunge.health_checks.identity_findings import Findings, as_root
 from boxmunge.identity import host_paths
 
@@ -36,10 +37,11 @@ def set_aside_fix(restore: str) -> str:
 
 
 def set_aside_findings(row: dict, restore: str, found: Findings) -> None:
-    """A live realm in `start_up_failed`; its warning's message says at which step."""
+    """A live realm in `start_up_failed`; its warning's message says at which step.
+    An operation that is still open there waits with the realm."""
     name = row["realm"]
     said = "".join(_said(w["message"]) for w in row["warnings"] if w["code"] == SET_ASIDE)
-    found.add("warn", f"{set_aside_text(name)}{said}", set_aside_fix(restore))
+    found.add("warn", f"{set_aside_text(name)}{said}{identity_intent.said(row)}", set_aside_fix(restore))
 
 
 def gone_realm_findings(warning: dict, found: Findings) -> None:

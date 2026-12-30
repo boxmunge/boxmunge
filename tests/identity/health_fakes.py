@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from boxmunge.cert_probe import CertProbe, VALID
 from boxmunge.dns_preflight import DnsReport
+from boxmunge.health_checks.identity_witness import Look
 from boxmunge.identity import host_paths, realms
 from boxmunge.identity.backup_state import empty_state
 
@@ -46,12 +47,13 @@ def clean_dns(paths, hosts):
 
 
 def install(monkeypatch, check, exported_at: str, **kw) -> dict:
-    """Patch the check's box probes; `kw` replaces any of service, ship, adapt, cert, dns."""
+    """Patch the check's box probes; `kw` replaces any of service, ship, adapt, cert, dns, witness."""
     got = {"service": service(), "ship": ship(exported_at), "adapt": gated_everywhere,
-           "cert": valid_cert, "dns": clean_dns} | kw
+           "cert": valid_cert, "dns": clean_dns, "witness": lambda paths, live: Look()} | kw
     monkeypatch.setattr(check, "_service_state", lambda paths: got["service"])
     monkeypatch.setattr(check, "_ship_state", lambda paths: got["ship"])
     monkeypatch.setattr(check, "_adapt", got["adapt"])
+    monkeypatch.setattr(check, "_witness", got["witness"])
     monkeypatch.setattr(check, "_probe_cert", got["cert"])
     monkeypatch.setattr(check, "_check_dns", got["dns"])
     return got

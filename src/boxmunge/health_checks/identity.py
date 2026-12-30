@@ -14,11 +14,13 @@ import os
 import re
 import subprocess
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from boxmunge import safe_text
 from boxmunge.commands.health_cmd import HealthCheck
-from boxmunge.health_checks import identity_box, identity_journal, identity_start_up
+from boxmunge.health_checks import (
+    identity_box, identity_intent, identity_journal, identity_start_up, identity_witness,
+)
 from boxmunge.health_checks.identity_findings import Findings as _Findings, as_root, utc as _utc
 from boxmunge.identity import gate_probe, host_paths, realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal
@@ -102,6 +104,10 @@ def _restoring(paths: BoxPaths, found: _Findings) -> dict[str, str]:
     except (OSError, RootDirError) as e:
         found.notes.append(f"Could not tell whether a restore is unfinished ({e}).")
         return {}
+
+
+def _witness(paths: BoxPaths, live: dict) -> identity_witness.Look:
+    return identity_witness.look(paths, live)
 
 
 def _adapt(paths: BoxPaths, names: list[str]) -> dict:
@@ -204,25 +210,32 @@ def not_serving(realm: str, state: str | None, restoring: bool | None = None) ->
 
 
 def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | None,
-                    restore_file: str | None) -> None:
+                    restore_file: str | None, seen: identity_witness.Look, record: Path) -> None:
     """`restore_file`: the owner's restore of this realm left it, so it is not known to have finished.
     What only finishing it cures is a warning: an error in probation rolls the upgrade back, which
-    finishes no restore."""
+    finishes no restore. `seen`: what the host shows of the realm's records, already reported, so
+    what the service makes of it is not; `record`: its record of an operation in progress."""
     name, state = row["realm"], row["state"]
     restoring = restore_file is not None and state == "awaiting_finalise"
     sentence, fix = not_serving(name, state, restoring) if state not in ("ready", STARTING) else ("", "")
-    if state in ("store_too_new", "store_not_migrated", "journal_too_new"):
+    said, half_retired = identity_intent.said(row), identity_intent.half_retired(row)
+    unreadable = identity_intent.unreadable(row, record)
+    if half_retired is not None:
+        found.add("warn", *half_retired)
+    elif state in ("store_too_new", "store_not_migrated", "journal_too_new"):
         why = next((w["message"] for w in row["warnings"] if w["code"] == "migration_failed"), "") \
             if state == "store_not_migrated" else ""
-        found.add("error", f"{sentence} {why}".rstrip(), fix)
+        found.add("error", f"{f'{sentence} {why}'.rstrip()}{said}", fix)
     elif state == identity_start_up.START_UP_FAILED:
         identity_start_up.set_aside_findings(row, _restore(name), found)
     elif state == "awaiting_finalise":
-        said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"] if w["code"] == "intent_open")
-        found.add("warn" if restoring else "error", f"{sentence}{said}", fix)
+        # A record it can't read can be why it takes the realm for a restored one: that is said below.
+        if restoring or not (seen.explains_state(name) or unreadable):
+            found.add("warn" if restoring else "error", f"{sentence}{said}", fix)
     elif state == "ready" and restore_file is not None:
         found.add("warn", f"Realm {name} serves sign-ins, but its last restore did not record that it finished "
-                          f"({restore_file} is still there), so its apps may lack their new OIDC secrets.",
+                          f"({restore_file} is still there), so its apps may lack their new OIDC secrets.{said}"
+                          + (f" {identity_intent.RESTORE_ENDS_BY_HAND}" if identity_intent.restore_open(row) else ""),
                   f"if a restore of it is running now, wait for it. Otherwise {_reconcile(name)}, whether or not "
                   f"the apps work; then sign in to each member app (boxmunge identity realms lists them), and where "
                   f"that fails run boxmunge identity rotate-secret <project> and the redeploy it prints, or only a "
@@ -232,7 +245,11 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
                   f"restore again (once more if it says that the realm's data changed): everything since its "
                   f"snapshot is lost once more. IDENTITY.md, \"A restore that stopped near its end\", says more")
     elif sentence:   # a state a later contract adds
-        found.add("error", sentence, fix)
+        found.add("error", f"{sentence}{said}", fix)
+    else:
+        identity_intent.open_findings(row, before, found)
+    if unreadable is not None and not seen.explains_unreadable(name):
+        found.add("warn", *unreadable)
     if row["journal_head_ok"] is False:
         found.add("error", f"Realm {name}'s journal was truncated or changed on this box.",
                   "treat it as a security signal: keep the box's journal copies, and restore the realm from "
@@ -293,9 +310,8 @@ def _warning(name: str, w: dict, found: _Findings, state: str) -> None:
         return   # reported with the realm's state in _realm_problems
     elif identity_start_up.store_findings(name, w, _restore(name), found):
         return
-    elif code == "intent_open":
-        return   # a deploy resumes it (boxmunge's own intent age is judged in _members); a restore's
-        #          is reported with the realm's state in _realm_problems
+    elif code in (identity_intent.OPEN, identity_intent.UNREADABLE):
+        return   # reported in _realm_problems (boxmunge's own intent age is judged in _members)
     elif code not in _FROM_SIGNER:
         raise ValueError(f"realm {name}: unknown health warning code {code!r}")
 
@@ -419,7 +435,7 @@ def _box_findings(paths: BoxPaths, live: dict, found: _Findings) -> None:
 
 
 def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[str], now: datetime,
-                    found: _Findings, state: dict, lines: list[str]) -> dict[str, dict]:
+                    found: _Findings, state: dict, lines: list[str], seen: identity_witness.Look) -> dict[str, dict]:
     """The service's own health of each live realm; appends their lines, returns their health rows."""
     health, listing = idp.call("health", {}), idp.call("realm.list", {})
     identity_box.release_findings(health, state, found)
@@ -441,7 +457,8 @@ def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[
             found.add("error", f"Realm {name} is in boxmunge's records but the identity service does not have it.",
                       _reconcile(name))
         if name in rows:
-            _realm_problems(rows[name], found, now, before, restoring.get(name))
+            _realm_problems(rows[name], found, now, before, restoring.get(name), seen,
+                            identity_witness.record_path(paths, entry["id"]))
             if rows[name]["state"] == STARTING and not at_start_up:
                 identity_box.unsettled_findings(rows[name], before, found)
             if rows[name]["state"] == "ready":
@@ -454,12 +471,23 @@ def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[
     return {n: r for n, r in rows.items() if n in live}
 
 
+def _records(paths: BoxPaths, live: dict, found: _Findings) -> identity_witness.Look:
+    try:
+        seen = _witness(paths, live)
+    except identity_witness.NOT_LOOKED as e:
+        identity_witness.not_looked(e, found)
+        return identity_witness.Look()
+    identity_witness.findings(seen, found)
+    return seen
+
+
 def _service_checks(paths: BoxPaths, client: AdminClient | None, live: dict, retired: set[str],
                     now: datetime, found: _Findings, lines: list[str]) -> None:
     state = _service_state(paths)
     if not identity_box.service_findings(state, found):
         return
-    rows = _admin_findings(paths, client or _default_client(), live, retired, now, found, state, lines)
+    seen = _records(paths, live, found)     # first: it holds even when the service doesn't answer
+    rows = _admin_findings(paths, client or _default_client(), live, retired, now, found, state, lines, seen)
     _guarded(found, "the identity journal copies",
              lambda: identity_journal.shipping_findings(_ship_state(paths), rows, now, found))
 
