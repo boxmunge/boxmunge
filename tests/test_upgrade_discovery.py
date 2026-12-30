@@ -351,9 +351,13 @@ class TestHeld:
         offer = _offer("0.3.2", "security")
         mock_open.return_value = _response({
             "status": "security_update_available", "security": offer, "breakfix": offer,
-            "latest": offer, "blocked": None,
+            "latest": offer, "blocked": (blocked := {**_offer("0.4.2", "security"),
+                                                     "reason": {"breaking_release": "0.4.0"}}),
             "held": [{"version": "0.3.2", "reason": "circuit_breaker"}]})
-        message = discover_update(_setup(tmp_path), mode="latest")["message"]
+        result = discover_update(_setup(tmp_path), mode="latest")
+        # Known all the same: the security release out of reach, for its alert.
+        assert (result["blocked"], result["current_version"], result["source"]) == (blocked, "0.3.0", "endpoint")
+        message = result["message"]
         assert "upgrade --target 0.3.2" in message
         assert "boxmunge-upgrade target 0.3.2" in message
 
