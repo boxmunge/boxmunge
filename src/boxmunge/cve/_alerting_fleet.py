@@ -60,9 +60,9 @@ def format_kev_stale_alert(
 
 def format_kev_withdrawn_alert(source: str | None, withdrawn: Sequence[str]) -> Alert:
     """The refreshed KEV catalog no longer lists a few CVEs the cached one
-    did. Accepted (CISA does withdraw the odd entry). Normal priority: a
-    quarantine held for one of them is kept with its own P1, and more
-    withdrawals than that are rejected with a P1 instead."""
+    did. Accepted as a correction (cve.kev_corrections). Normal priority: a
+    quarantine held for one of them is kept with its own P1, and a catalog
+    that looks partial or older is rejected with a P1 instead."""
     n = len(withdrawn)
     return Alert(
         kind="kev_withdrawn",

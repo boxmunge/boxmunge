@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """CVEs a KEV refresh withdrew from the catalog, kept until it lists them again.
 
-One source can drop an entry (up to KEV_MAX_REMOVALS per refresh are
-accepted), and under balanced the drop alone would lift a quarantine held
+One source can drop an entry (cve.kev_corrections says how many are
+accepted as a correction), and under balanced the drop alone would lift a quarantine held
 for it. The refresh records each withdrawal here before it caches the new
 catalog, so every later scan and the deploy gate can hold such a quarantine
 until `security resume` accepts it, however many runs later that is
@@ -28,9 +28,9 @@ from boxmunge.paths import BoxPaths
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 
 
-# A KEV source very rarely withdraws an entry, and never many at once. More
-# than this many cached IDs missing from a new list is a poisoned or
-# rolled-back one.
+# A KEV source rarely withdraws an entry. Up to this many a day are taken as
+# they come; a list that drops more must show it is a correction, not a
+# partial or older answer (cve.kev_corrections).
 KEV_MAX_REMOVALS = 3
 
 

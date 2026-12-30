@@ -41,10 +41,11 @@ Checks per source (audit B-06 and #121). A catalog is rejected when it:
   last served a catalog that was not passed over (runs it did not answer
   do not count either way), or against a cache released over
   KEV_OVERRIDE_DAYS ago, is ``overridden``, and alerts at priority 1;
-- drops more than KEV_MAX_REMOVALS of the cached IDs (a poisoned or
-  rolled-back list: dropping a KEV CVE would lift its quarantines).
-Up to KEV_MAX_REMOVALS dropped IDs are accepted (CISA does withdraw the odd
-entry) and reported in the result as ``withdrawn``.
+- lacks cached IDs in a way that looks partial or older, not corrected
+  (cve.kev_corrections: a few a day are accepted; more only from a newer
+  catalog that is no smaller, or that has lacked them for days).
+The dropped IDs of an accepted catalog are reported in the result as
+``withdrawn``.
 """
 from __future__ import annotations
 
@@ -58,15 +59,14 @@ from typing import Any
 from boxmunge.config import ConfigError
 from boxmunge.cve.kev import KEV_DEFAULT_SOURCES, KevCatalog, load_kev
 from boxmunge.cve.kev_config import kev_config
+from boxmunge.cve.kev_corrections import listed_ids, note_refreshed, refusal
 from boxmunge.cve.kev_enisa import refresh_enisa
 from boxmunge.cve.kev_http import (
     NotModified, ResponseTooLarge, SourceResult, describe, download,
 )
 from boxmunge.cve.kev_vulncheck import refresh_vulncheck
 from boxmunge.cve.kev_source_history import KevHistoryError, Served, load_history, note_served
-from boxmunge.cve.kev_withdrawals import (
-    KEV_MAX_REMOVALS, KevWithdrawalsError, record_withdrawals,
-)
+from boxmunge.cve.kev_withdrawals import KevWithdrawalsError, record_withdrawals
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.paths import BoxPaths
 
@@ -85,7 +85,6 @@ KEV_MAX_FUTURE_RELEASE = timedelta(hours=1)
 # guarding later sources' withdrawals.
 KEV_OVERRIDE_RUNS = 2
 KEV_OVERRIDE_DAYS = 7
-_MAX_LISTED = 10
 
 # SourceFailure.kind values.
 UNREACHABLE = "unreachable"  # no catalog came back (HTTP error, timeout, DNS)
@@ -160,11 +159,6 @@ class _Failed(Exception):
         self.released: datetime | None = None  # set once the catalog's date is known
 
 
-def _listed(ids: list[str]) -> str:
-    more = len(ids) - _MAX_LISTED
-    return ", ".join(ids[:_MAX_LISTED]) + (f" and {more} more" if more > 0 else "")
-
-
 def _parse(body: bytes) -> Any:
     try:
         return json.loads(body)
@@ -216,6 +210,8 @@ def _held_to_cache(url: str, sources: tuple[str, ...], cached: KevCatalog) -> bo
 @dataclass(frozen=True)
 class _Context:
     """What a source's catalog is judged against, beyond the cache."""
+    url: str
+    sources: tuple[str, ...]
     held_to_cache: bool
     last_served: datetime | None   # what this source served last time, if seen
     contradicting: dict[str, frozenset[str]]  # earlier disagreeing source: its IDs
@@ -266,7 +262,7 @@ def _check_content(
     withdrawn = sorted(cached.cve_ids - set(cve_ids))
     # Not held to the cache, so not refused above: older, missing cached IDs
     # and no newer than its own last catalog means it has not caught up
-    # (CVE-03). Before the removal limit, so a source far behind is not
+    # (CVE-03). Before the removal rule, so a source far behind is not
     # misread as a mass withdrawal.
     newer = _baseline(cached, now, held_to_cache=True)
     stalled = ctx.last_served is not None and released <= ctx.last_served
@@ -274,21 +270,22 @@ def _check_content(
         raise _Failed(DISAGREES, (
             f"catalog released {released.isoformat()} is older than the cached one "
             f"released {newer.isoformat()} (from {cached.source}), lacks "
-            f"{len(withdrawn)} of its CVEs ({_listed(withdrawn)}) and is no newer than "
+            f"{len(withdrawn)} of its CVEs ({listed_ids(withdrawn)}) and is no newer than "
             f"the last one it served: the source is lagging, so the catalog was not "
             f"rolled back"), frozenset(cve_ids))
     for other, listed in ctx.contradicting.items():
         still = [c for c in withdrawn if c in listed]
         if still:
             raise _Failed(REJECTED, (
-                f"it drops {_listed(still)}, which {other}, ranked above it, still lists: "
+                f"it drops {listed_ids(still)}, which {other}, ranked above it, still lists: "
                 f"the sources disagree, so neither catalog was cached"))
-    if len(withdrawn) > KEV_MAX_REMOVALS:
-        raise _Failed(REJECTED, (
-            f"{len(withdrawn)} cached CVEs are missing from it (more than "
-            f"{KEV_MAX_REMOVALS}): {_listed(withdrawn)}. If CISA really withdrew them, "
-            f"remove the cache as root (rm {paths.kev_catalog}) and the next scan "
-            f"accepts the catalog"))
+    try:
+        refused = refusal(paths, ctx.url, cached.cve_ids, frozenset(cve_ids), now=now,
+                          newer=newer is None or released > newer, family=ctx.sources)
+    except KevWithdrawalsError as e:
+        raise _Failed(REJECTED, f"{e}. Repair or remove it as root") from e
+    if refused is not None:
+        raise _Failed(REJECTED, refused)
     return cve_ids, withdrawn
 
 
@@ -391,6 +388,7 @@ def _try_source(
     if failed is not None:
         return (SourceFailure(url, REJECTED, f"fetched, but the cache write failed: {failed}"),
                 [], frozenset())
+    note_refreshed(paths, url)
     try:
         # After the cache: the history never names a date the cache did not reach.
         if ctx.record_history:
@@ -430,7 +428,7 @@ def refresh_from(paths: BoxPaths, sources: tuple[str, ...], *,
     contradicting: dict[str, frozenset[str]] = {}
     for url in sources:
         seen = history.get(url)
-        ctx = _Context(_held_to_cache(url, sources, cached),
+        ctx = _Context(url, sources, _held_to_cache(url, sources, cached),
                        seen.released_at if seen else None, dict(contradicting),
                        record_history=nightly)
         failure, withdrawn, listed = _try_source(paths, url, cached, ctx,

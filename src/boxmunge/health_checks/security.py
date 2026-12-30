@@ -25,6 +25,9 @@ from boxmunge.commands.health_state import first_deployed, last_started
 from boxmunge.config import ConfigError
 from boxmunge.cve.exploited import ExploitedSource, load_exploited
 from boxmunge.cve.kev_config import kev_config
+from boxmunge.cve.kev_corrections import last_failure
+from boxmunge.cve.kev_enisa import ENISA_URL
+from boxmunge.cve.kev_vulncheck import VULNCHECK_URL
 from boxmunge.cve.kev_watch_state import read_watch
 from boxmunge.cve.policy import PolicyError, parse_posture, penalty_can_decide_downtime
 from boxmunge.cve.scan_state import SCAN_MAX_AGE, never_scanned, read_scan_state, scan_problem
@@ -164,12 +167,31 @@ def _optional_sources(paths: BoxPaths) -> set[ExploitedSource]:
         {ExploitedSource.VULNCHECK} if config.vulncheck_token else set())
 
 
+_SOURCE_URL = {ExploitedSource.EU: ENISA_URL, ExploitedSource.VULNCHECK: VULNCHECK_URL}
+
+
+def _why_not_refreshed(paths: BoxPaths, src: ExploitedSource, *,
+                       refused_only: bool = False) -> str:
+    """Why ``src``'s list was last not refreshed and what to do, to follow
+    its state in the row; "" when its last refresh worked."""
+    try:
+        failure = last_failure(paths, _SOURCE_URL[src])
+    except StateError as e:
+        return f" ({e})"
+    if failure is None or (refused_only and not failure.refused):
+        return ""
+    return (f"; its last refresh ({failure.at:%Y-%m-%d %H:%M} UTC) "
+            f"{'was refused' if failure.refused else 'got no list'}: {failure.why}"
+            + (f". {failure.advice}" if failure.advice else ""))
+
+
 def check_kev_watch_freshness(paths: BoxPaths, *, now: datetime | None = None) -> HealthCheck:
     """Warn when the KEV watch has stopped ticking, or an optional
     known-exploited source (the EU list, VulnCheck) is stale: that is the
     only operator-visible sign of a feed that keeps failing."""
     now = now or datetime.now(timezone.utc)
     problems: list[str] = []
+    waiting: list[str] = []
     watch = None
     try:
         watch = read_watch(paths)
@@ -192,12 +214,14 @@ def check_kev_watch_freshness(paths: BoxPaths, *, now: datetime | None = None) -
     except (StateError, ConfigError) as e:
         problems.append(f"known-exploited sources unreadable: {e}")
     else:
-        problems += [f"{src.value} not usable: {why}" for src, why in sorted(stale.items())
-                     if src in optional]
+        problems += [f"{src.value} not usable: {why}{_why_not_refreshed(paths, src)}"
+                     for src, why in sorted(stale.items()) if src in optional]
+        waiting = [f"{src.value} still usable{why}" for src in sorted(optional - stale.keys())
+                   if (why := _why_not_refreshed(paths, src, refused_only=True))]
     if problems:
         return HealthCheck(name="kev-watch", status="warn", detail="; ".join(problems))
-    return HealthCheck(name="kev-watch", status="ok",
-                       detail="the KEV watch is ticking and its sources are fresh")
+    return HealthCheck(name="kev-watch", status="ok", detail="; ".join(
+        ["the KEV watch is ticking and its sources are fresh", *waiting]))
 
 
 def _penalty_decides_downtime(paths: BoxPaths, name: str) -> bool:

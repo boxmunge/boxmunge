@@ -416,15 +416,19 @@ in place; it never holds up the CISA refresh. Each list is cached under
 day in the future). A stale or never-fetched list contributes nothing,
 which fails toward uptime for new quarantines.
 
-The EU list is held to the same removal rule as CISA's: a refresh that
-drops up to `KEV_MAX_REMOVALS` (3) cached CVEs records each as withdrawn
-(a quarantine held for one stays until `security resume` accepts it), and
-one that drops more is rejected with the missing IDs logged, keeping the
-previous copy. If the drop is genuine, remove `state/kev/enisa.json` as
-root; the next refresh accepts the list.
+The EU list is held to the same removal rule as CISA's ("Refresh checks"
+below). A genuine correction is accepted by itself, and each CVE it drops is
+recorded as withdrawn: a quarantine held for one stays until `security
+resume` accepts it. A partial or older answer is refused, the missing IDs
+are logged, and the previous copy is kept. VulnCheck's list has no such
+rule: below paranoid, its listing alone never quarantines.
 
 The `kev-watch` health
-check warns about it while that source is turned on. A cached list keeps
+check warns about a stale or never-fetched list while that source is turned
+on. It says why the last refresh did not work (the list was refused, and for
+missing CVEs how many, or the source gave no list), and what to do, or when
+the box settles it by itself. While the previous copy still counts, a refusal
+shows in the row without a warning. A cached list keeps
 counting after you turn its source off, until it goes stale; remove its
 file under `state/kev/` as root to drop it at once.
 
@@ -1333,10 +1337,9 @@ source's catalog is checked on its own, and rejected if any of these hold:
   it. A date that is out of range (for example
   `0001-01-01T00:00:00+14:00`) is rejected too;
 - it holds fewer than `KEV_MIN_ENTRIES` (1,000) CVEs;
-- more than `KEV_MAX_REMOVALS` (3) of the cached CVE IDs are missing from
-  it. The IDs are compared, not just counted, so a same-size poisoned or
-  rolled-back list is caught too. Dropping a KEV CVE would lift the
-  quarantines held for it.
+- it lacks cached CVE IDs in a way that looks partial or older, not
+  corrected (the rule is below). The IDs are compared, not just counted, so
+  a same-size poisoned or rolled-back list is caught too.
 
 A rejected catalog is never cached, and the next source is tried. An empty
 or truncated feed (an error page, a CDN serving a partial file) would
@@ -1348,22 +1351,36 @@ rejected — previous catalog kept`), even while the kept cache is still
 fresh. The alert names each source's error. For too many missing CVEs,
 that includes the missing IDs.
 
-If CISA really did withdraw more than three entries at once, accept the
-new catalog by removing the cache as root:
+The box takes a genuine correction by itself, so there is nothing to run
+when the alert names missing CVEs. The error says what the box is waiting
+for. Until then the kept cache stays in use.
 
-```
-sudo rm /opt/boxmunge/state/kev/catalog.json
-```
+**Missing CVEs: a correction, or a partial or older answer.** This rule is
+the same for CISA's catalog and the EU list:
 
-The next scan then fetches the catalog with no baseline to compare
-against. Until then, the kept cache stays in use. Removing the cache this
-way accepts those withdrawals outright. With no baseline, nothing is
-recorded as withdrawn, so no quarantine is held for them: a quarantine
-that stood only on one of them lifts at its next clean scan.
+- Up to `KEV_MAX_REMOVALS` (3) missing CVEs are accepted.
+- More are accepted at once when the new list is newer than the cached copy,
+  is no smaller, and lacks no more than `KEV_REMOVAL_SHARE_PERCENT` (1 %) of
+  its CVEs. CISA's catalog is newer when its `dateReleased` is later. The EU
+  list is newer when it holds an entry the cached copy lacks, dated on or
+  after the cached copy's newest one.
+- A newer list that fails the size or the 1 % test is accepted once the same
+  CVEs have been missing on `KEV_STEADY_DAYS` (5) separate days, with no
+  answer listing them in between. That is longer than a source left broken
+  over a weekend, and shorter than the 8 days after which the cached copy
+  goes stale. Up to 3 CVEs that went missing later may come with them.
+- A list that is not newer is never accepted this way, however long it is
+  served: it may be an older copy.
 
-Up to three missing CVEs are accepted. They are logged, and the run sends
-a normal-priority notice, `CISA KEV no longer lists <N> CVEs`, that names
-them.
+The 1 % is a daily allowance per list, and every accepted removal counts
+towards it. A list that lacks 3 CVEs or fewer after the allowance is used up
+is accepted within a day.
+
+Accepted removals are logged and recorded as withdrawn (below). For CISA's
+catalog the run also sends a normal-priority notice, `CISA KEV no longer
+lists <N> CVEs`, that names them. `state/kev/refresh.json` holds the days
+counted so far and why a list was last not refreshed. It needs no care: a
+file that cannot be read is started afresh.
 
 A single source can drop an entry, so a quarantine is not lifted
 automatically while the project's images contain a withdrawn CVE. That
@@ -1434,7 +1451,7 @@ Each refresh records the release date of the catalog every source served
 (`state/kev/sources.json`). An earlier source that has moved on (its
 catalog is newer than the last one it served, or it has served none
 before) wins by rank even when it lacks some cached CVEs: those go through
-the withdrawal rules above (up to 3 accepted and recorded, more rejected).
+the rule for missing CVEs above.
 Otherwise a later source that listed one CVE of its own, stamped a little
 ahead, would keep CISA locked out for good. So would an earlier catalog
 that drops nothing, which is always accepted. When the first source in
@@ -2203,7 +2220,7 @@ several findings are involved the title names the worst and adds
 | `[<hostname>] CVE policy enforcement begins in <N>h` (one-time) | priority-1 |
 | `[<hostname>] CISA KEV feed stale — exploitation defense degraded` | priority-1 |
 | `[<hostname>] CISA KEV refresh rejected — previous catalog kept` | priority-1 |
-| `[<hostname>] CISA KEV no longer lists <N> CVEs` (up to 3 withdrawn) | normal |
+| `[<hostname>] CISA KEV no longer lists <N> CVEs` (a correction, accepted) | normal |
 | `[boxmunge:<project>] Quarantine kept — CISA KEV withdrew <CVE>` (once; `security resume` accepts it) | priority-1 |
 | `[<hostname>] CVE scan incomplete — <N> projects not fully scanned` | priority-1 |
 | `[<hostname>] <project>: quarantine lifted by deploying <ref>` | normal; priority-1 when the release relaxed the policy or the policy at quarantine time is unknown |

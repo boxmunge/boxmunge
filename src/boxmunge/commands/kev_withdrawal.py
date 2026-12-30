@@ -6,8 +6,8 @@ drops one the images still contain, the next clean scan, or a deploy that
 still ships it, would lift the quarantine. That holds whether it is the
 CVE the quarantine was recorded for or another one in the same images: fix
 A, and B (withdrawn by one source, maybe still exploited) would go live. A
-single source can drop an entry (up to KEV_MAX_REMOVALS are accepted from
-one refresh), so that lift waits for the operator.
+single source can drop an entry (cve.kev_corrections says which drops a
+refresh accepts), so that lift waits for the operator.
 
 The refresh records each withdrawal (cve.kev_withdrawals) before it caches
 the catalog, so the hold applies in every later run, including one that

@@ -263,6 +263,8 @@ class BoxPaths:
         self.kev_withdrawn = self.state / "kev" / "withdrawn.json"
         # What each KEV source last served (cve.kev_source_history).
         self.kev_sources = self.state / "kev" / "sources.json"
+        # Why a known-exploited list was last not refreshed (cve.kev_corrections).
+        self.kev_refresh = self.state / "kev" / "refresh.json"
         # The optional known-exploited sources beside CISA's (cve.exploited):
         # ENISA's EU KEV and, when the operator opts in, VulnCheck's.
         self.kev_enisa = self.state / "kev" / "enisa.json"
