@@ -31,11 +31,11 @@ def test_manifest_is_for_the_pinned_tag():
     assert _MANIFEST["tag"] in text and _MANIFEST["commit"] in text
 
 
-def test_provenance_names_the_tag_and_the_commit():
-    """The tag isn't made yet: pin its tag object here too once it is."""
+def test_provenance_names_tag_and_both_shas():
     text = (CONTRACT_DIR / "PROVENANCE.md").read_text()
     assert "contract-v2.12" in text
-    assert "788ea72929f4cc8fb27be327eb8c9b2d57854034" in text
+    assert "03e644f78b89d0acb4460091927fbed953e55208" in text
+    assert "f089152270a2a8996d88ecf5084724c35be40355" in text
     assert PINNED_SHA256["CONTRACT.md"] in text   # the sha256 the pin was cut from
 
 

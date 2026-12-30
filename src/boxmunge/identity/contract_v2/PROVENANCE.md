@@ -3,12 +3,12 @@
 `CONTRACT.md`, `resource-budget.json`, `resource-budget.schema.json`, `schemas/` and `vectors/` are a
 copy of `contract/v2/` from the identity service repository (niobiumm), taken at:
 
-- tag: `contract-v2.12` (not made yet: re-pin this line, the tag object and the commit once it is)
-- tag object: none yet
-- commit: `788ea72929f4cc8fb27be327eb8c9b2d57854034`
+- tag: `contract-v2.12` (also the `m13` milestone tag)
+- tag object: `03e644f78b89d0acb4460091927fbed953e55208`
+- commit: `f089152270a2a8996d88ecf5084724c35be40355`
 - `CONTRACT.md` sha256: `be5117030b6878ca69c3cd0348cb4646709a767e033c4c1b922886a120f4ab60`
 
-The copy is byte-identical to that commit, and every file was checked against the identity
+The copy is byte-identical to the tag, and every file was checked against the identity
 repository's `contract/FROZEN.sha256` before copying.
 
 Contract 2.4 adds `taken_seq` to `export.snapshot`'s result (where the copy sits in the journal),
