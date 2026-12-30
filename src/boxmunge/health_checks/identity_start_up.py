@@ -51,12 +51,15 @@ def gone_realm_findings(warning: dict, found: Findings) -> None:
               f"{RETRY} tries it again ({MEMORY})")
 
 
-def run_dir_findings(warning: dict, found: Findings) -> None:
+def run_dir_findings(warning: dict, owner: str | None, found: Findings) -> None:
+    """`owner`: admin's uid:gid on this host, None when the box's offset isn't known. A start sets both too."""
     directory = host_paths.RUN_ROOT / "admin"
     restart = as_root(f"systemctl restart {host_paths.UNIT}")
+    uid, _, gid = (owner or "").partition(":")
+    make = f"{as_root(f'install -d -o {uid} -g {gid} -m 0700 {directory}')}, then " if owner else ""
     found.add("warn", f"The identity service can't use its run directory {directory}, so a realm that keeps "
                       f"stopping it at start-up is not set aside.{_said(warning['message'])}",
-              f"{as_root(f'install -d -o 64103 -g 64103 -m 0700 {directory}')}, then {restart}")
+              f"{make}{restart}, which sets the directory's owner and mode")
 
 
 def store_findings(name: str, warning: dict, restore: str, found: Findings) -> bool:

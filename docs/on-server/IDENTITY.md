@@ -310,9 +310,13 @@ An identity service from before contract 2.12 doesn't name the operation; health
 
 **Records the identity service can't read.** `/opt/boxmunge/identity/witness/` holds up to three small files per realm: `<realm id>.gen`, `<realm id>.head` and, during an operation, `<realm id>.intent`. If the part of the service that answers sign-ins can't read one, it refuses the whole realm with "temporarily unavailable", and it refuses every realm if it can't search the directory; visitors may then see the page for a realm that is being restored, though no restore runs. Its own reports can still call the realm `ready`, so `boxmunge health` looks at the directory and the files itself, and the sign-in alert names them too. The files are only ever changed by hand (a `chmod`, a `chown`, a copy put back). What to do:
 
-- **The directory's owner or mode is wrong:** `sudo systemctl restart boxmunge-idp.service` sets both again.
+- **The directory's owner or mode is wrong:** `sudo systemctl restart boxmunge-idp.service` sets both again. If the service can only not write there, sign-in goes on and changes fail; health warns, and no alert is sent.
+- **The directory is missing:** don't restart the service or the box before you have put it back, with what was in it. A start makes it again, but empty, and then every realm has to be restored.
 - **A file's owner or mode is wrong:** run the commands health prints. They contain this box's own numbers for the owner and group: the identity service's own messages give 64103 and 64100, which are only right inside its containers. The mode is 0640. A restart does not change the files.
-- **The record itself is damaged** (`intent_unreadable` with the owner and mode as they should be): health prints the commands that move it to `/root/`. The operation it recorded stays unfinished, so do it again.
+- **The service gets an error although the owner and mode look right:** look for an access list on the file, for disk errors and for too many open files, then restart the service. Leave the record where it is.
+- **The record of an operation is itself damaged** (the service calls it "not a valid intent record"): health prints the commands that move it to `/root/`. The operation it recorded stays unfinished, so do it again.
+
+While the service can't read a realm's records it can also report the realm as `awaiting_finalise` or its data as altered. Health leaves that out until the records can be read, because a restore would lose data for nothing; if the data really is altered, health then says so.
 
 Health reports all of these as warnings, because rolling an upgrade back would cure none of them.
 

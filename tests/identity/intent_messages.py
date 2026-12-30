@@ -21,8 +21,16 @@ def running(op: str) -> dict:
 
 def unreadable(cause: str) -> dict:
     """As the service words it: its fix gives the owner by the numbers inside its container."""
+    fix = ("The record is not a valid intent record: with the containers stopped, put it back from a backup of the "
+           "witness directory, or remove it (the operation it records is then not finished).") if cause == BAD else (
+        "With the containers stopped, give the witness directory owner 64103, group 64100 and mode 2750 "
+        "(chown 64103:64100; chmod 2750), and the record mode 0640.")
     return {"code": "intent_unreadable", "message": (
         "Admin's record of an operation in progress can't be read, so whether one is open is unknown: front refuses "
         "sign-ins, sessions and token grants in this realm, and admin can't finish the operation, until it can be read "
-        f"({cause}). With the containers stopped, give the witness directory owner 64103, group 64100 and mode 2750 "
-        "(chown 64103:64100; chmod 2750), and the record mode 0640.")}
+        f"({cause}). {fix}")}
+
+
+TAMPERED = {"code": "store_schema_tampered", "message": (
+    "The realm's store failed its checks (a damaged store, or a -wal that doesn't belong to it; restore.finalise names "
+    "which), so the realm is awaiting finalise.")}

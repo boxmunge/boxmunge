@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +14,7 @@ from boxmunge.health_checks import identity_witness as witness
 from boxmunge.identity import host_paths
 from boxmunge.identity.host_setup import Mapped
 from tests.identity.health_fakes import install
-from tests.identity.intent_messages import BAD, DENIED, OLD, RETIRE, WAITS, running, unreadable
+from tests.identity.intent_messages import BAD, DENIED, OLD, RETIRE, TAMPERED, WAITS, running, unreadable
 from tests.identity.test_identity_root_check import make_box, run
 from tests.identity.test_start_up_failed import _restoring, warned
 
@@ -30,6 +31,11 @@ def twice(box, monkeypatch):
     box[1].corrupt["health"] = change
     monkeypatch.setattr(check, "_earlier_pending", lambda paths, now: first.detail)
     return first, run(*box)
+
+
+def line(got) -> str:
+    """The realm's own line in the detail."""
+    return next(part for part in got.detail.split(" | ") if part.startswith("community (auth.example.com)"))
 
 
 # ---- an operation in progress ----------------------------------------------------------------
@@ -99,6 +105,7 @@ def test_a_half_finished_retire_says_to_retire_again_and_never_to_restore(box, s
     got = run(*box)
     assert got.status == "warn" and "retiring it began and has not finished" in got.detail, got.detail
     assert "identity retire community" in got.detail and "identity restore" not in got.detail
+    assert line(got).endswith("sign-in refused")
 
 
 # ---- a record the service can't read ----------------------------------------------------------
@@ -110,8 +117,28 @@ def test_an_unreadable_record_is_one_warning_with_the_path_on_the_host(box, stat
     got = run(*box)
     path = host_paths.witness_dir(box[0]) / f"{box[1].realms['community'].realm_id}.intent"
     assert got.status == "warn" and got.detail.count(f"can't read {path}") == 1, got.detail
-    assert cause in got.detail and f"sudo mv {path} /root/" in got.detail
-    assert "64103" not in got.detail      # the container's own numbers, wrong on the host
+    assert cause in got.detail and "sign-in refused" in line(got) and ", ok" not in line(got)
+    assert (f"sudo mv {path} /root/" in got.detail) == (cause == BAD)
+    assert "chown 64103" not in got.detail      # the container's own numbers, wrong on the host
+
+
+def test_an_error_from_a_record_never_moves_it_away_and_gives_the_hosts_numbers(box, monkeypatch):
+    """Too many open files, say, or an access list: the owner and mode look right."""
+    monkeypatch.setattr(check, "_witness", lambda paths, live: witness.Look(mapped=Mapped(1048576)))
+    warned(box[1], unreadable(DENIED))
+    got = run(*box).detail
+    assert "sudo mv" not in got and "Don't move the record away" in got and "getfacl" in got
+    assert "owner 1112679:1112676 and mode 2750" in got and "mode 0640" in got and "damaged" not in got
+
+
+@pytest.mark.parametrize("mapped", [None, Mapped(1048576)])
+def test_when_the_host_look_failed_too_the_fix_says_so(box, monkeypatch, mapped):
+    monkeypatch.setattr(check, "_witness", lambda paths, live: witness.Look(failed="EMFILE", mapped=mapped))
+    warned(box[1], unreadable(DENIED))
+    got = run(*box).detail
+    assert "their owner and mode could not be checked on the host (EMFILE)" in got and "sudo mv" not in got
+    assert ("sudo chown 1112679:1112676" in got) == (mapped is not None)
+    assert ("plus the user-namespace offset" in got) == (mapped is None)
 
 
 # ---- what the host shows ------------------------------------------------------------------------
@@ -140,7 +167,8 @@ def host(box, monkeypatch):
 
 
 def test_records_as_the_service_writes_them_are_no_finding(host):
-    assert run(*host.box).status == "ok" and witness.look(host.paths, host.live) == witness.Look()
+    got = run(*host.box)
+    assert got.status == "ok" and line(got).endswith(", ok") and witness.look(host.paths, host.live) == witness.Look()
 
 
 @pytest.mark.parametrize("suffix", witness.RECORDS)
@@ -150,6 +178,7 @@ def test_a_record_front_cant_read_is_named_though_the_service_calls_the_realm_re
     assert got.status == "warn" and got.detail.count("Fix:") == 1, got.detail
     path = host.file(suffix)
     assert f"{path} (owner {os.geteuid()}:" in got.detail and "mode 0600" in got.detail
+    assert line(got).endswith("sign-in refused")
     assert f"sudo chmod 0640 {path}" in got.detail and "token grants of this realm are refused" in got.detail
 
 
@@ -167,6 +196,42 @@ def test_a_record_admin_cant_read_replaces_what_the_service_makes_of_it(host):
     warned(host.box[1], unreadable(DENIED), state="awaiting_finalise")
     got = run(*host.box)
     assert got.status == "warn" and got.detail.count("Fix:") == 1 and "identity restore" not in got.detail, got.detail
+    assert line(got).endswith("changes refused") and "don't restore anything because of its reports" in got.detail
+
+
+@pytest.mark.parametrize("closed", [".gen", "directory", "linked"])
+def test_a_store_called_altered_for_a_record_admin_cant_read_is_not_reported_as_that(host, closed):
+    """Without the generation it takes the store's own -wal for another store's."""
+    if closed == "linked":
+        host.file(".gen").unlink()
+        host.file(".gen").symlink_to("nowhere")
+    elif closed == "directory":
+        os.chmod(host.dir, 0o050)
+    else:
+        os.chmod(host.file(".gen"), 0o040)
+    warned(host.box[1], TAMPERED, state="awaiting_finalise")
+    got = run(*host.box)
+    assert got.status == "warn" and "looks altered" not in got.detail, got.detail
+    assert "The service then checks the data again" in got.detail
+    os.chmod(host.dir, 0o750)
+
+
+@pytest.mark.parametrize("wrong", [None, (".gen", 0o600), (".head", 0o040), (".intent", 0o040)])
+def test_an_altered_store_is_an_error_whenever_admin_can_read_the_generation(host, wrong):
+    if wrong:
+        os.chmod(host.file(wrong[0]), wrong[1])
+    warned(host.box[1], TAMPERED, state="awaiting_finalise")
+    got = run(*host.box)
+    assert got.status == "error" and "looks altered" in got.detail and "Fix: restore it" in got.detail
+
+
+@pytest.mark.parametrize("failed, warnings", [("EMFILE", [TAMPERED]), (None, [TAMPERED, unreadable(DENIED)])])
+def test_a_restore_waits_until_the_records_are_known_to_be_readable(box, monkeypatch, failed, warnings):
+    monkeypatch.setattr(check, "_witness", lambda paths, live: witness.Look(failed=failed))
+    warned(box[1], *warnings, state="awaiting_finalise")
+    got = run(*box)
+    assert got.status == "error" and "looks altered" in got.detail
+    assert got.detail.count("first make sure that the identity service can read its records") == (2 if failed else 1)
 
 
 def test_an_unreadable_record_beside_another_wrong_mode_is_still_reported(host):
@@ -183,8 +248,27 @@ def test_a_directory_front_cant_search_is_one_finding_for_every_realm(host):
     got = run(*host.box)
     assert got.status == "warn" and got.detail.count("Fix:") == 1, got.detail
     assert f"in {host.dir} (owner" in got.detail and "of every realm are refused" in got.detail
-    assert "being restored, though no restore runs" in got.detail
+    assert "being restored, though no restore runs" in got.detail and line(got).endswith("sign-in refused")
     assert "systemctl restart boxmunge-idp.service" in got.detail and "mode 2750" in got.detail
+
+
+def test_a_directory_admin_cant_write_is_a_warning_that_changes_fail(host):
+    os.chmod(host.file(".gen"), 0o600)      # a record is still looked at
+    os.chmod(host.dir, 0o550)
+    got = run(*host.box)
+    assert got.status == "warn" and got.detail.count("Fix:") == 2, got.detail
+    assert "can't write its records in" in got.detail and "Sign-in goes on" in got.detail
+    os.chmod(host.file(".gen"), 0o640)
+    assert line(run(*host.box)).endswith("changes refused")
+    os.chmod(host.dir, 0o750)
+
+
+@pytest.mark.parametrize("mode, problem", [(0o040550, True), (0o040350, True), (0o040750, False), (0o042750, False)])
+def test_admin_writes_and_syncs_so_it_needs_both_bits(mode, problem):
+    mapped = Mapped(1048576)
+    st = SimpleNamespace(st_uid=mapped.uid(64103), st_gid=mapped.uid(64100), st_mode=mode)
+    got = witness._directory(host_paths.witness_dir(SimpleNamespace(root=Path("/x"))), st, mapped)
+    assert (got is not None) == problem and (got is None or (got.front, got.admin, got.changes) == (False, False, True))
 
 
 def test_a_directory_that_can_be_searched_but_not_listed_is_no_problem(host):
@@ -222,15 +306,21 @@ def test_a_witness_directory_that_is_a_link_or_gone_is_a_warning(host, link):
         host.dir.symlink_to("moved")
     got = run(*host.box)
     assert got.status == "warn" and f"{host.dir} {'is not a directory' if link else 'is missing'}" in got.detail
+    assert ("next start fails" in got.detail) == link and ("don't restart the service" in got.detail) != link
     host.dir.unlink(missing_ok=True)
     host.dir.with_name("moved").rename(host.dir)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
-def test_a_directory_that_cant_be_opened_says_so(host):
-    os.chmod(host.dir, 0o350)
+def test_a_directory_that_cant_be_opened_says_so(host, monkeypatch):
+    def refuse(path, *args, **kw):
+        if path == host.dir.name:
+            raise OSError(24, "Too many open files")
+        return real(path, *args, **kw)
+    real = os.open
+    monkeypatch.setattr(witness.os, "open", refuse)
     got = run(*host.box)
-    assert got.status == "warn" and "Could not check the owner and mode" in got.detail and "witness" in got.detail
+    monkeypatch.undo()
+    assert got.status == "warn" and "Could not check the owner and mode" in got.detail and "Too many open files" in got.detail
 
 
 def test_a_box_without_a_recorded_offset_says_so_and_the_other_checks_go_on(box, monkeypatch):

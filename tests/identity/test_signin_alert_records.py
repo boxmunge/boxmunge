@@ -8,9 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from boxmunge.health_checks import identity_witness as witness
-from boxmunge.identity import host_paths, realms, signin_alert
+from boxmunge.identity import host_paths, signin_alert
 from boxmunge.identity.host_setup import Mapped
-from boxmunge.userns.offset import RemapError
 from tests.identity.intent_messages import DENIED, RETIRE, running, unreadable
 from tests.identity.test_signin_alert import Idp, box, one, record, sent, tick, two  # noqa: F401 - fixtures too
 
@@ -98,12 +97,35 @@ def test_what_only_admin_cant_read_says_that_sign_in_may_be_down(one, sent, seen
     assert sent.mail[0]["title"] == "Sign-in may be down for realm shop" and "restore" not in sent.mail[0]["body"]
 
 
-def test_when_the_host_cant_be_looked_at_the_alert_goes_by_the_service_alone(one, sent, monkeypatch):
-    def fails(paths, live):
-        raise RemapError("no record")
-    monkeypatch.setattr(witness, "look", fails)
-    live = realms.load(one)["realms"]
-    assert signin_alert._witness(one, live) == witness.Look()
+def test_a_directory_admin_cant_write_sends_nothing(one, sent, seen):
+    seen["look"] = witness.Look(witness.Problem("Can't write.", "mend it", changes=True))
+    for minutes in (0, 5, 10):
+        tick(one, minutes, Idp(shop="ready"))
+    assert sent.mail == []
+
+
+def test_when_the_host_cant_be_looked_at_the_alert_goes_by_the_service_alone(one, sent, seen):
+    seen["look"] = witness.Look(failed="no record")
     for minutes in (0, 5):
         tick(one, minutes, Idp(shop="ready"))
     assert sent.mail == []
+
+
+def test_when_the_host_cant_be_looked_at_a_restore_is_not_the_first_step(one, sent, seen):
+    """The realm may only seem to await finalise, because its records can't be read."""
+    seen["look"] = witness.Look(failed="no record")
+    for minutes in (0, 5):
+        tick(one, minutes, Idp(shop="awaiting_finalise"))
+    body = sent.mail[0]["body"]
+    assert "First make sure that the identity service can read its records" in body and "no record" in body
+
+
+def test_an_error_from_a_record_is_not_answered_by_moving_it_away(one, sent, seen):
+    for minutes in (0, 5):
+        tick(one, minutes, Rows(unreadable(DENIED), shop="ready"))
+    assert "sudo mv" not in sent.mail[0]["body"] and "Don't move the record away" in sent.mail[0]["body"]
+
+
+def test_a_look_that_fails_says_why_and_is_no_evidence(one):
+    got = signin_alert._witness(one, {})
+    assert "user-namespace offset" in got.failed and got.directory is None and got.realms == {}

@@ -67,10 +67,7 @@ def _unfinished(paths) -> set[str] | None:
 def _witness(paths, live: dict) -> identity_witness.Look:
     """What the host shows of the service's records. When it can't be told, the identity row of
     health says so; here it is no evidence that sign-in is down."""
-    try:
-        return identity_witness.look(paths, live)
-    except identity_witness.NOT_LOOKED:
-        return identity_witness.Look()
+    return identity_witness.look(paths, live)
 
 
 def _containers_down(paths, marker: dict | None, down: list[str], systemctl: Callable) -> Outage:
@@ -101,11 +98,11 @@ def _refused(paths, name: str, entry: dict, row: dict | None, seen: identity_wit
     stopping = sorted((p for p in seen.realms.get(name, []) if p.front or p.admin), key=lambda p: not p.front)
     if stopping:
         return _stopped(stopping[0])
-    unreadable = identity_intent.unreadable(row, identity_witness.record_path(paths, entry["id"]))
+    unreadable = identity_intent.unreadable(row, identity_witness.record_path(paths, entry["id"]), seen)
     return None if unreadable is None else Outage(*unreadable)
 
 
-def _realm_outage(paths, name: str, row: dict | None, unfinished: Callable) -> Outage:
+def _realm_outage(paths, name: str, row: dict | None, unfinished: Callable, seen: identity_witness.Look) -> Outage:
     state = row and row["state"]
     if state == STARTING:       # by itself: the service can't check its data
         meaning, fix = identity_box.unsettled_text(row)
@@ -118,6 +115,8 @@ def _realm_outage(paths, name: str, row: dict | None, unfinished: Callable) -> O
     sentence, fix = not_serving(name, state, restoring)
     if restoring:
         fix = f"if the restore is still running, let it finish; otherwise {fix}"
+    elif state == "awaiting_finalise":
+        fix = seen.before_restoring() + fix
     # A restore's finalise can take a quarter of an hour: slow, like a start-up.
     return Outage(sentence, fix, starting=state == "awaiting_finalise" and restoring is not False)
 
@@ -154,7 +153,7 @@ def _look(paths, live: dict, systemctl: Callable, statuses: Callable, client: Ad
                                 fix, starting=True, partial=True), **refused}
     down = [name for name in sorted(live) if f"realm:{name}" not in refused
             and (name not in rows or rows[name]["state"] != "ready")]
-    return refused | {f"realm:{name}": _realm_outage(paths, name, rows.get(name), unfinished) for name in down}
+    return refused | {f"realm:{name}": _realm_outage(paths, name, rows.get(name), unfinished, seen) for name in down}
 
 
 # ---- the texts ---------------------------------------------------------------------------------

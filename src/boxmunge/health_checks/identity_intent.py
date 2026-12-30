@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from boxmunge import safe_text
+from boxmunge.health_checks import identity_witness
 from boxmunge.health_checks.identity_findings import Findings, as_root
 from boxmunge.identity import host_paths
 from boxmunge.identity.idp_starting import STARTING
@@ -20,6 +21,7 @@ from boxmunge.identity.idp_starting import STARTING
 OPEN, UNREADABLE = "intent_open", "intent_unreadable"
 RESTORE, RETIRE, FLUSH = "restore.finalise", "realm.tombstone", "flush"
 RUNNING = re.compile(r"An interrupted ([a-z_]+(?:\.[a-z_]+)*) is being resumed")
+MALFORMED = "not a valid intent record"   # in intent_unreadable's message, for a record that was read
 CAUSE = re.compile(r"\((/.+?)\)\. ")   # the file and why, in intent_unreadable's message
 MESSAGE = 1000   # characters: the cause stands near the end of a long message
 REFUSED = "deploys, invites and other changes to the realm are refused"
@@ -63,23 +65,58 @@ def half_retired(row: dict) -> tuple[str, str] | None:
             f"{as_root(f'boxmunge-server identity retire {name}')} again to finish it. The realm can't be put back")
 
 
-def unreadable(row: dict, record: Path) -> tuple[str, str] | None:
-    """The realm's record can't be read: what that does, and the fix. For a record whose owner and
-    mode are as they should be (else identity_witness has said so, with the box's own numbers: the
-    service's message gives those inside its container, so only its cause is quoted)."""
+def _let_it_read(record: Path, seen: identity_witness.Look) -> str:
+    """The fix for a record the service got an error for, not a malformed one: it stays where it is."""
+    owner, group, mode = host_paths.SERVICE_DIRS["witness"]
+    ids = seen.ids(owner, group)
+    needs = (f"{record.parent} needs owner {ids or f'{owner}:{group}, each plus the user-namespace offset of the box,'} "
+             f"and mode {mode:04o}, and the record the same owner and mode {host_paths.WITNESS_FILE_MODE:04o}")
+    if seen.failed is None:
+        first = f"on the host their owner and mode let the service read it ({needs})"
+    else:
+        first = f"their owner and mode could not be checked on the host ({seen.failed}): {needs}"
+        if ids is not None:
+            first += f". To set the record's, {identity_witness.mend(ids, [record])}"
+    return (f"{first}. Look for an access list too ({as_root(f'getfacl {record.parent} {record}')}) and for disk errors "
+            f"({as_root('dmesg')}). Then {identity_witness.RESTART}. Don't move the record away: it holds an "
+            f"operation that isn't finished")
+
+
+def unreadable(row: dict, record: Path, seen: identity_witness.Look) -> tuple[str, str] | None:
+    """The realm's record can't be read: what that does, and the fix, for a record of which the host
+    look (`seen`) shows no wrong owner or mode. The service's message gives the owner as its container
+    numbers it, so only its cause is quoted. Only a record that it calls malformed is moved away."""
     message = _message(row, UNREADABLE)
     if message is None:
         return None
     cause = CAUSE.search(message)
     name = row["realm"]
+    fix = _let_it_read(record, seen) if MALFORMED not in message else (
+        f"the record is damaged: "
+        f"{as_root(f'systemctl stop {host_paths.UNIT}; sudo mv {record} /root/; sudo systemctl start {host_paths.UNIT}')}"
+        f". Sign-in pauses for every realm meanwhile. The operation it records stays unfinished, so do it "
+        f"again (removing a member, say); if the realm then awaits finalise, "
+        f"{as_root(f'boxmunge-server identity restore {name}')}")
     return (f"The identity service can't read {record}, its record of an operation in progress in realm {name}, so "
             f"it refuses sign-ins, sessions, token grants and changes in this realm. "
-            f"It says: {cause[1] + '.' if cause else message}",
-            f"look for disk errors first: {as_root('dmesg')}. Without any, the record is damaged: "
-            f"{as_root(f'systemctl stop {host_paths.UNIT}; sudo mv {record} /root/; sudo systemctl start {host_paths.UNIT}')}"
-            f". Sign-in pauses for every realm meanwhile. The operation it records stays unfinished, so do it "
-            f"again (removing a member, say); if the realm then awaits finalise, "
-            f"{as_root(f'boxmunge-server identity restore {name}')}")
+            f"It says: {cause[1] + '.' if cause else message}", fix)
+
+
+def reading_fails(row: dict) -> bool:
+    """The service got an error for the realm's record, so its other records may give one too."""
+    message = _message(row, UNREADABLE)
+    return message is not None and MALFORMED not in message
+
+
+def refusal(row: dict, seen: identity_witness.Look) -> str | None:
+    """What a realm refuses for its records or a half-finished retire, whatever its state says, in the
+    words of its line in health; None when it refuses nothing for them."""
+    name = row["realm"]
+    problems = seen.of(name)
+    if half_retired(row) is not None or any(p.front for p in problems) \
+            or (_message(row, UNREADABLE) is not None and not seen.explains_unreadable(name)):
+        return "sign-in refused"
+    return "changes refused" if any(p.admin or p.changes for p in problems) else None
 
 
 def open_findings(row: dict, before: str | None, found: Findings) -> None:
