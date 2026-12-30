@@ -51,7 +51,7 @@ def sent():
 
 def _skipped(version="0.3.6", cls="security"):
     return {"action": "blocklisted", "version": version, "class": cls, "source": "endpoint",
-            "manual": None, "current_version": "0.3.5", "blocked": None}
+            "manual": None, "track": None, "current_version": "0.3.5", "blocked": None}
 
 
 def _log(paths) -> list[dict]:
@@ -110,7 +110,7 @@ def test_an_undelivered_alert_is_retried(box):
 def test_a_check_that_skips_nothing_clears_the_health_warning(box, sent):
     record_blocklisted(box, _skipped(), now=NOW)
     record_blocklisted(box, {"action": "up_to_date", "current_version": "0.3.5",
-                             "blocked": None, "manual": None, "source": "endpoint"}, now=NOW)
+                             "blocked": None, "manual": None, "track": None, "source": "endpoint"}, now=NOW)
     assert check_platform_updates(box).status == "ok"
 
 

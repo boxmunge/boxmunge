@@ -1,8 +1,8 @@
 """boxmunge version-check service.
 
 Serves:
-1. GET  /v1/check?v=X                    — security/non-breaking/update offers (and any blocked
-                                            auto-update) for the given version
+1. GET  /v1/check?v=X                    — security/non-breaking/update offers, any security release
+                                            out of reach and the newest release's track
 2. POST /v1/report-failure               — record an upgrade failure
 3. GET  /v1/failures?version=X           — query failure summary for a version
 4. POST /v1/circuit-breaker/trip?version=X   — hold a release (Bearer CB_SECRET)
@@ -56,7 +56,8 @@ import prefix_store
 import retention
 from db_schema import require_current
 from release_catalog import (
-    VERSION_RE, apply_holds, check_response, find_blocked, load_releases, select_offers,
+    VERSION_RE, apply_holds, check_response, find_blocked, latest_track, load_releases,
+    select_offers,
 )
 import stats_page
 import webauthn_store
@@ -268,7 +269,8 @@ def create_app() -> Flask:
         # One query per check, whatever the number of candidates.
         tripped = circuit_breaker.tripped_versions(DB_PATH)
         offers, held = apply_holds(select_offers(releases, version), tripped.__contains__)
-        result = check_response(offers, held, find_blocked(releases, version))
+        result = check_response(offers, held, find_blocked(releases, version),
+                                latest_track(releases, version))
         # The real version, listed or not (a dev build, a dropped release): it is
         # valid X.Y.Z, and the counter caps distinct versions per day.
         counter.record(version)

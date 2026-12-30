@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Blocked platform updates: alert the operator, remember what was said.
 
-Discovery reports ``blocked`` when a security or non-breaking release exists
-that auto-update may not install, because a breaking release lies between
-the box and it or it is in a new major version (boxmunge.release_selection).
-Without a word, the box would sit behind a fix indefinitely, so auto-update
+Discovery reports ``blocked`` when a security release exists that auto-update
+may not install, because a breaking release lies between the box and it or it
+is in a new major version (boxmunge.release_selection). An ordinary release
+out of reach is not one: it gets a quiet notice (boxmunge.release_track).
+Without a word, the box would sit behind the fix indefinitely, so auto-update
 calls ``record_blocked`` whenever it has nothing to install:
 
 - the blocked release is logged (warn) on every run;
@@ -48,7 +49,7 @@ def read_blocked_state(paths: BoxPaths) -> dict[str, Any] | None:
         if raw is None:
             return None
         state = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (OSError, ValueError, RecursionError) as e:  # ValueError: a number too long too
         raise BlockedStateError(f"{path}: unreadable: {e}") from e
     if not isinstance(state, dict) or set(state) != _STATE_KEYS:
         raise BlockedStateError(f"{path}: expected keys {sorted(_STATE_KEYS)}")
@@ -81,25 +82,11 @@ def describe_reason(blocked: dict[str, Any], current: str) -> str:
     return f"{breaking} between this box ({current}) and it is a breaking release"
 
 
-def release_word(blocked: dict[str, Any]) -> str:
-    """What owners call a blocked release: a breakfix release that is itself
-    the breaking release is "Breaking"; one blocked by a new major version
-    may be breaking too, so it is just a "Release"."""
-    reason = blocked["reason"]
-    if blocked["class"] == "breakfix":
-        if reason.get("breaking_release") == blocked["version"]:
-            return "Breaking release"
-        if "major" in reason:
-            return "Release"
-    return f"{CLASS_WORD[blocked['class']]} release"
-
-
 def alert_text(blocked: dict[str, Any], current: str) -> tuple[str, str]:
     """(title, body) of the blocked-update alert."""
-    word = release_word(blocked)
     version = blocked["version"]
-    title = f"{word} {version} needs a manual upgrade"
-    body = (f"{word} {version} cannot be installed automatically: "
+    title = f"Security release {version} needs a manual upgrade"
+    body = (f"Security release {version} cannot be installed automatically: "
             f"{describe_reason(blocked, current)}. Read the release notes, then run "
             f"`upgrade`. Ask your agent to run `upgrade-howto`, then "
             f"`upgrade-check --version {version}`, for what each project needs."
@@ -110,7 +97,9 @@ def alert_text(blocked: dict[str, Any], current: str) -> tuple[str, str]:
 def _alert_due(alerted: dict[str, Any] | None, version: str, now: datetime) -> bool:
     if alerted is None or alerted["version"] != version:
         return True
-    return now - datetime.fromisoformat(alerted["at"]) >= REMIND_AFTER
+    at = datetime.fromisoformat(alerted["at"])
+    # Later than now: the clock was wrong when it was stored.
+    return at > now or now - at >= REMIND_AFTER
 
 
 def _previous_alert(paths: BoxPaths) -> dict[str, Any] | None:

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The version-check service and the box's GitHub fallback must agree.
 
-Both decide which security or break-fix release a box may install, and
-which one it is blocked from, but they are separate implementations
+Both decide which security or break-fix release a box may install, which
+security release it is blocked from and which track the newest release
+belongs to, but they are separate implementations
 (services/version-check/release_catalog.py and
 boxmunge.release_selection). One scenario table runs through three paths:
 
@@ -61,24 +62,52 @@ BREAKING_SECURITY = [
     ("0.21.1", "breakfix", False),
 ]
 
-# (name, releases, caller, security, breakfix, blocked version, blocked reason)
+# Ordinary releases only past the breaking one; the last is not breaking itself.
+ORDINARY = [
+    ("0.12.11", "breakfix", False),
+    ("0.13.0", "feature", True),
+    ("0.13.8", "breakfix", False),
+    ("0.14.0", "breakfix", False),
+]
+SECURITY_THEN_ORDINARY = [
+    *ORDINARY[:2], ("0.13.1", "security", False), ("0.13.2", "breakfix", False)]
+
+# `blocked` names the first breaking release in the way, the track the newest.
+TWO_TRACKS = [*SECURITY_THEN_ORDINARY, ("0.14.0", "breakfix", False),
+              ("0.15.0", "breakfix", True), ("0.15.1", "breakfix", False)]
+
+# (name, releases, caller, security, breakfix, blocked version, blocked reason, track of the newest release)
 SCENARIOS = [
     ("same line", LINES, "0.10.3", "0.11.2", "0.11.2", "1.0.1",
-     {"major": 1}),
+     {"major": 1}, {"major": 1}),
     ("cross line, nothing breaking", LINES, "0.11.0", "0.11.2", "0.11.2", "1.0.1",
-     {"major": 1}),
+     {"major": 1}, {"major": 1}),
     ("on top of a breaking release", LINES, "0.12.0", "0.12.1", "0.12.2", "1.0.1",
+     {"major": 1}, {"major": 1}),
+    ("only a major bump ahead", LINES, "0.12.2", None, None, "1.0.1", {"major": 1},
      {"major": 1}),
-    ("only a major bump ahead", LINES, "0.12.2", None, None, "1.0.1", {"major": 1}),
-    ("newest", LINES, "1.0.1", None, None, None, None),
-    ("breaking minor ahead", LINES[:8], "0.11.2", None, None, "0.12.2",
-     {"breaking_release": "0.12.0"}),
-    ("breaking security release", BREAKING_SECURITY, "0.20.0", None, None, "0.21.1",
-     {"breaking_release": "0.21.0"}),
+    ("newest", LINES, "1.0.1", None, None, None, None, None),
+    ("breaking minor ahead", LINES[:8], "0.11.2", None, None, "0.12.1",
+     {"breaking_release": "0.12.0"}, {"breaking_release": "0.12.0"}),
+    ("breaking security release", BREAKING_SECURITY, "0.20.0", None, None, "0.21.0",
+     {"breaking_release": "0.21.0"}, {"breaking_release": "0.21.0"}),
     ("past the breaking security release", BREAKING_SECURITY, "0.21.0", None, "0.21.1",
-     None, None),
+     None, None, None),
+    ("only ordinary releases out of reach", ORDINARY, "0.12.11", None, None, None, None,
+     {"breaking_release": "0.13.0"}),
+    ("a minor release that is not breaking opens no track", ORDINARY, "0.13.8", None, "0.14.0",
+     None, None, None),
+    ("a security release below an ordinary one", SECURITY_THEN_ORDINARY, "0.12.11", None, None,
+     "0.13.1", {"breaking_release": "0.13.0"}, {"breaking_release": "0.13.0"}),
+    ("two newer tracks", TWO_TRACKS, "0.12.11", None, None, "0.13.1",
+     {"breaking_release": "0.13.0"}, {"breaking_release": "0.15.0"}),
+    ("on the first of two newer tracks", TWO_TRACKS, "0.13.0", "0.13.1", "0.14.0", None, None,
+     {"breaking_release": "0.15.0"}),
+    ("an ordinary release in a new major version",
+     [("0.12.2", "breakfix", False), ("1.0.0", "breakfix", True)], "0.12.2", None, None,
+     None, None, {"major": 1}),
     ("unknown old caller", LINES, "0.9.0", "0.11.2", "0.11.2", "1.0.1",
-     {"major": 1}),
+     {"major": 1}, {"major": 1}),
 ]
 
 
@@ -123,44 +152,56 @@ def _expected_blocked(releases, version, reason):
     return {"version": version, "url": f"{GH}{version}", "class": cls, "reason": reason}
 
 
+def _expected_track(reason, security, breakfix):
+    return reason and {"reason": reason, "exhausted": security is None and breakfix is None}
+
+
+def _answer(entries, caller, is_held=lambda v: False):
+    offers, held = catalog.apply_holds(catalog.select_offers(entries, caller), is_held)
+    return catalog.check_response(offers, held, catalog.find_blocked(entries, caller),
+                                  catalog.latest_track(entries, caller))
+
+
 def _version(result):
     return result["version"] if result.get("action") == "upgrade" else None
 
 
 @pytest.mark.parametrize(
-    "name,releases,caller,security,breakfix,blocked,reason",
+    "name,releases,caller,security,breakfix,blocked,reason,track",
     SCENARIOS, ids=[s[0] for s in SCENARIOS])
 class TestParity:
-    def test_service(self, name, releases, caller, security, breakfix, blocked, reason):
+    def test_service(self, name, releases, caller, security, breakfix, blocked, reason,
+                     track):
         entries = _service_entries(releases)
         offers = catalog.select_offers(entries, caller)
         assert (offers["security"] or {}).get("version") == security
         assert (offers["breakfix"] or {}).get("version") == breakfix
         assert catalog.find_blocked(entries, caller) == _expected_blocked(
             releases, blocked, reason)
+        assert catalog.latest_track(entries, caller) == track
 
     @pytest.mark.parametrize("mode", ["security", "breakfix"])
     def test_box_via_endpoint(self, tmp_path, mode, name, releases, caller, security,
-                              breakfix, blocked, reason):
+                              breakfix, blocked, reason, track):
         entries = _service_entries(releases)
-        offers, held = catalog.apply_holds(catalog.select_offers(entries, caller),
-                                           lambda v: False)
-        body = catalog.check_response(offers, held, catalog.find_blocked(entries, caller))
+        body = _answer(entries, caller)
         with patch("urllib.request.OpenerDirector.open", return_value=_response(body)):
             result = discover_update(_box(tmp_path, caller), mode=mode)
         assert result["source"] == "endpoint"
         assert _version(result) == {"security": security, "breakfix": breakfix}[mode]
         assert result["blocked"] == _expected_blocked(releases, blocked, reason)
+        assert result["track"] == _expected_track(track, security, breakfix)
 
     @pytest.mark.parametrize("mode", ["security", "breakfix"])
     def test_box_via_github(self, tmp_path, mode, name, releases, caller, security,
-                            breakfix, blocked, reason):
+                            breakfix, blocked, reason, track):
         github = _response(_github_entries(releases))
         with patch("urllib.request.OpenerDirector.open", side_effect=[URLError("down"), github]):
             result = discover_update(_box(tmp_path, caller), mode=mode)
         assert result["source"] == "github"
         assert _version(result) == {"security": security, "breakfix": breakfix}[mode]
         assert result["blocked"] == _expected_blocked(releases, blocked, reason)
+        assert result["track"] == _expected_track(track, security, breakfix)
 
 
 def test_shipped_catalog_agrees_for_every_listed_caller():
@@ -174,6 +215,8 @@ def test_shipped_catalog_agrees_for_every_listed_caller():
             box = release_selection.select(entries, caller, mode)
             assert (box or {}).get("version") == (offers[mode] or {}).get("version"), caller
         assert release_selection.find_blocked(entries, caller) == catalog.find_blocked(
+            entries, caller), caller
+        assert release_selection.latest_track(entries, caller) == catalog.latest_track(
             entries, caller), caller
 
 
@@ -196,11 +239,26 @@ HOLD_SCENARIOS = [
     (LINES, "0.12.0", {"0.12.1", "0.12.2"}),
     (LINES, "0.12.1", {"0.12.2"}),
     (BREAKING_SECURITY, "0.21.0", {"0.21.1"}),
+    (LINES[:8], "0.11.0", {"0.11.2"}),
+    (TWO_TRACKS, "0.12.11", {"0.15.1"}),
+    (TWO_TRACKS, "0.13.0", {"0.14.0"}),
 ]
 
 
+def test_a_withdrawn_reachable_release_keeps_the_track_from_being_exhausted(tmp_path):
+    entries = _service_entries(TWO_TRACKS)
+    for held, exhausted in (({"0.14.0", "0.13.1"}, False), ({"0.15.1"}, True)):
+        caller = "0.13.0" if not exhausted else "0.12.11"
+        body = _answer(entries, caller, held.__contains__)
+        with patch("urllib.request.OpenerDirector.open", return_value=_response(body)):
+            result = discover_update(_box(tmp_path / caller, caller), mode="breakfix")
+        assert result["track"] == {"reason": {"breaking_release": "0.15.0"},
+                                   "exhausted": exhausted}
+
+
 def _outcome(result):
-    return (result["action"], result.get("version"), result.get("held"))
+    return tuple(result.get(key) for key in (
+        "action", "version", "held", "blocked", "manual", "track"))
 
 
 @pytest.mark.parametrize("releases,caller,held", HOLD_SCENARIOS,
@@ -208,9 +266,7 @@ def _outcome(result):
 @pytest.mark.parametrize("mode", ["security", "breakfix", "latest"])
 def test_holds_agree_via_endpoint_and_via_github(tmp_path, mode, releases, caller, held):
     entries = _service_entries(releases)
-    offers, held_list = catalog.apply_holds(catalog.select_offers(entries, caller),
-                                            held.__contains__)
-    body = catalog.check_response(offers, held_list, catalog.find_blocked(entries, caller))
+    body = _answer(entries, caller, held.__contains__)
     with patch("urllib.request.OpenerDirector.open", return_value=_response(body)):
         via_endpoint = discover_update(_box(tmp_path / "e", caller), mode=mode)
     github = _github_entries(releases)
@@ -230,9 +286,7 @@ def test_a_held_feature_release_is_never_installed_by_upgrade(tmp_path, caller, 
     """`latest` held: a manual upgrade takes the newest unheld release, or
     refuses, naming the deliberate route; never the held release."""
     entries = _service_entries(FEATURE_TOP)
-    offers, held = catalog.apply_holds(catalog.select_offers(entries, caller),
-                                       {"0.31.0"}.__contains__)
-    body = catalog.check_response(offers, held, catalog.find_blocked(entries, caller))
+    body = _answer(entries, caller, {"0.31.0"}.__contains__)
     with patch("urllib.request.OpenerDirector.open", return_value=_response(body)):
         result = discover_update(_box(tmp_path, caller), mode="latest")
     assert result["action"] == expected

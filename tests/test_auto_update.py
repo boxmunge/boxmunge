@@ -31,12 +31,12 @@ def box(paths: BoxPaths) -> BoxPaths:
 def _upgrade(cls: str, **extra) -> dict:
     return {"action": "upgrade", "version": "0.3.6", "url": URL, "class": cls,
             "source": "endpoint", "current_version": "0.3.5", "blocked": None,
-            "manual": None, **extra}
+            "manual": None, "track": None, **extra}
 
 
 def _up_to_date(blocked=None) -> dict:
     return {"action": "up_to_date", "current_version": "0.3.5", "blocked": blocked,
-            "manual": None, "source": "endpoint"}
+            "manual": None, "track": None, "source": "endpoint"}
 
 
 BLOCKED = {"version": "0.4.2", "class": "security",
@@ -126,11 +126,20 @@ class TestDispatch:
                 if e.get("component") == "auto-update" and "held" in e["msg"]]
         assert held and held[0]["detail"]["held"] == ["0.3.6"]
 
+    @patch("boxmunge.upgrade_discovery.discover_update")
+    def test_an_unusable_track_is_warned(self, mock_discover, box, capsys) -> None:
+        mock_discover.return_value = {**_up_to_date(), "track_error": "'latest_track' is odd"}
+        assert run_auto_update(box) == 0
+        assert "'latest_track' is odd" in capsys.readouterr().err
+        assert any("'latest_track' is odd" in e["msg"] and e["level"] == "warn"
+                   for e in _log_entries(box))
+
     @patch("os.execvp")
     @patch("boxmunge.upgrade_discovery.discover_update")
     def test_blocklisted_skipped_no_exec(self, mock_discover, mock_exec, box) -> None:
         mock_discover.return_value = {"action": "blocklisted", "version": "0.3.6",
                                       "class": "breakfix", "source": "endpoint", "manual": None,
+                                      "track": None,
                                       "current_version": "0.3.5", "blocked": None}
         assert run_auto_update(box) == 0
         mock_exec.assert_not_called()
@@ -175,6 +184,7 @@ class TestBlocked:
     def test_blocklisted_but_blocked_alerts(self, mock_discover, box, sent) -> None:
         mock_discover.return_value = {"action": "blocklisted", "version": "0.3.6",
                                       "class": "security", "source": "endpoint", "manual": None,
+                                      "track": None,
                                       "current_version": "0.3.5", "blocked": BLOCKED}
         assert run_auto_update(box) == 0
         assert len(sent) == 1

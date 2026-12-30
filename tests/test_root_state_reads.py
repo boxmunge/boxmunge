@@ -66,7 +66,7 @@ from boxmunge.os_update_alert import read_os_update_state
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import read_registry, unfinished_removals
 from boxmunge.project_alerts import alert_state, alert_once
-from boxmunge import blocklisted_update, manual_update, start_alerts
+from boxmunge import blocklisted_update, manual_update, release_track, start_alerts
 from boxmunge.state import StateError, read_state
 from boxmunge.supply_chain.decisions import read_decisions
 from boxmunge.supply_chain.inflight import read_inflight
@@ -415,6 +415,9 @@ READERS = [
            {"checked_at": ISO, "problems": [], "alerted": None}, read_os_update_state),
     Reader("manual_update", lambda p: p.platform_manual_update,
            {"version": "0.12.0", "alerted_at": ISO}, manual_update.read_manual),
+    Reader("release_track", lambda p: p.platform_update_track,
+           {"reason": {"breaking_release": "0.13.0"}, "version": "0.13.8", "exhausted": True,
+            "notified_at": ISO}, release_track.read_track),
     Reader("discovery", lambda p: p.update_discovery_state,
            {"answered_at": "2000-01-01T00:00:00+00:00", "failing_since": None,
             "last_error": None},

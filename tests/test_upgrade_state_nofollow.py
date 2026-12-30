@@ -110,11 +110,12 @@ def test_discovery_reports_a_planted_blocklist_as_an_error_action(
     from boxmunge.commands.discover_update_cmd import cmd_discover_update
     paths.config_file.write_text("hostname: t\n")
     fifo = _plant(paths.blocklist, "fifo", tmp_path)
-    candidate = {"version": "9.9.9", "class": "security", "url": "https://example.com/x"}
+    offer = {"version": "0.3.6", "class": "security",
+             "url": "https://github.com/boxmunge/boxmunge/releases/tag/v0.3.6"}
+    answer = {"security": offer, "breakfix": offer, "latest": offer, "blocked": None}
     with patch("boxmunge.commands.discover_update_cmd.BoxPaths", return_value=paths), \
             patch("boxmunge.upgrade_discovery.read_installed_version", return_value="0.3.5"), \
-            patch("boxmunge.upgrade_discovery._check_endpoint", return_value={}), \
-            patch("boxmunge.upgrade_discovery._read_endpoint", return_value=(candidate, None, [], None)):
+            patch("boxmunge.upgrade_discovery._check_endpoint", return_value=answer):
         with pytest.raises(SystemExit) as exc:
             _within(lambda: cmd_discover_update(["--json"]), fifo)
     assert exc.value.code == 0

@@ -26,8 +26,12 @@ breaking release or into a new major version; the operator does that with
 
 A release is reachable from the caller when it has the caller's major
 version and no release in (caller, release] is breaking. It may be on a
-newer minor line. ``blocked`` names the newest security or breakfix release
-that is not reachable, and why, so the box can alert its operator.
+newer minor line. ``blocked`` names the newest security release that is not
+reachable, and why, so the box can alert its operator; ordinary releases that
+follow it do not hide it. When ``latest`` is not reachable, ``latest_track``
+names the track it is on (the newest breaking release up to it, or the major
+version), which the box mentions quietly; else it is null. Boxes before 0.14.1
+ignore the field.
 
 This module is pure (no Flask, no database) so the release lint
 (scripts/release_lint.py) validates releases.json with exactly these rules.
@@ -182,14 +186,15 @@ def select_offers(releases: list[dict], caller: str) -> dict[str, dict | None]:
 
 
 def find_blocked(releases: list[dict], caller: str) -> dict | None:
-    """The newest security or break-fix release newer than ``caller`` that
-    auto-update may not install, with the reason; None if there is none.
+    """The newest security release newer than ``caller`` that auto-update may
+    not install, with the reason, whatever ordinary releases follow it; None
+    if there is none.
 
     Reachability only ever shrinks as versions rise (a breaking release or a
     major bump stays on the path of every later release), so when the newest
-    such release is reachable, every older one is too.
+    security release is reachable, every older one is too.
     """
-    newest = _newest(releases, lambda r: r["class"] in BREAKFIX_CLASSES
+    newest = _newest(releases, lambda r: r["class"] == "security"
                      and version_gt(r["version"], caller))
     if newest is None:
         return None
@@ -197,6 +202,21 @@ def find_blocked(releases: list[dict], caller: str) -> dict | None:
     if reason is None:
         return None
     return {**_offer(newest), "reason": reason}
+
+
+def latest_track(releases: list[dict], caller: str) -> dict | None:
+    """The newer track the newest release is on, when auto-update may not
+    move ``caller`` to it: ``{"major": N}``, or ``{"breaking_release": V}``
+    naming the newest breaking release up to it (``block_reason`` names the
+    oldest). None when it may, or when nothing is newer."""
+    latest = select_offers(releases, caller)["latest"]
+    if latest is None:
+        return None
+    reason = block_reason(releases, caller, latest["version"])
+    if reason is None or "major" in reason:
+        return reason
+    newest = _newest(releases, lambda r: r["breaking"])
+    return {"breaking_release": newest["version"]}
 
 
 def apply_holds(
@@ -244,6 +264,7 @@ def _offer(release: dict | None) -> dict | None:
 
 def check_response(
     offers: dict[str, dict | None], held: list[dict], blocked: dict | None,
+    track: dict | None,
 ) -> dict:
     """Build the /v1/check response body."""
     if offers["security"]:
@@ -260,6 +281,7 @@ def check_response(
         "breakfix": _offer(offers["breakfix"]),
         "latest": _offer(offers["latest"]),
         "blocked": blocked,
+        "latest_track": track,
     }
     if held:
         body["held"] = held

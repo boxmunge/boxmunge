@@ -22,9 +22,9 @@ def _manual(version="0.12.0"):
     return {"version": version, "url": f"{GH}{version}", "class": "feature"}
 
 
-def _result(manual):
+def _result(manual, track=None):
     return {"action": "up_to_date", "current_version": "0.11.8", "blocked": None,
-            "manual": manual, "source": "endpoint"}
+            "manual": manual, "track": track, "source": "endpoint"}
 
 
 @pytest.fixture
@@ -89,6 +89,13 @@ def test_corrupt_state_is_replaced_loudly(box, sent, capsys):
     record_manual(box, _result(_manual()), now=T0)
     assert "platform-manual-update.json" in capsys.readouterr().err
     assert len(sent.calls) == 1 and read_manual(box)["version"] == "0.12.0"
+
+
+@pytest.mark.parametrize("raw", ["9" * 5000, "[" * 200_000])
+def test_unparsable_content_is_a_state_error(box, raw):
+    box.platform_manual_update.write_text(raw)
+    with pytest.raises(ManualStateError):
+        read_manual(box)
 
 
 @pytest.mark.parametrize("state", [
