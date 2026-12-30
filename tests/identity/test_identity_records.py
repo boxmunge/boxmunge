@@ -123,6 +123,8 @@ def test_an_unreadable_record_is_one_warning_with_the_path_on_the_host(box, stat
     assert got.status == "warn" and got.detail.count(f"can't read {path}") == 1, got.detail
     assert cause in got.detail and "sign-in refused" in line(got) and ", ok" not in line(got)
     assert (f"sudo mv {path} /root/" in got.detail) == (cause == BAD)
+    # whoever was being removed gets back in with the move, so that is said before the command
+    assert -1 < got.detail.index("someone whose removal had not finished") < got.detail.index("sudo mv")
     assert "chown 64103" not in got.detail      # the container's own numbers, wrong on the host
 
 

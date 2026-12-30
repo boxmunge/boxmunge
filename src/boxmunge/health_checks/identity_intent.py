@@ -25,6 +25,8 @@ MALFORMED = "not a valid intent record"   # in intent_unreadable's message, for 
 CAUSE = re.compile(r"\((/.+?)\)\. ")   # the file and why, in intent_unreadable's message
 MESSAGE = 1000   # characters: the cause stands near the end of a long message
 REFUSED = "deploys, invites and other changes to the realm are refused"
+ACCESS_RETURNS = ("Once the record is moved, sign-in works again, and that can include someone whose removal had not "
+                  "finished, or an old client secret: have that removal ready to run again at once. To move it, ")
 RESTORE_ENDS_BY_HAND = "The open operation is a restore, which nothing finishes by itself."
 
 
@@ -66,13 +68,16 @@ def half_retired(row: dict) -> tuple[str, str] | None:
 
 
 def _away(record: Path, to: str) -> str:
-    return as_root(f"systemctl stop {host_paths.UNIT}; sudo mv {record} {to}; sudo systemctl start {host_paths.UNIT}")
+    """The commands that move a record away, after what that lets back in: the record is what keeps
+    the realm refused, and it can't be read to say whose access was being removed."""
+    return ACCESS_RETURNS + as_root(f"systemctl stop {host_paths.UNIT}; sudo mv {record} {to}; sudo systemctl start {host_paths.UNIT}")
 
 
 def _without_it(name: str) -> str:
     """What is left to do once the record is out of the way: the service then knows of no operation."""
     return (f"Sign-in pauses for every realm meanwhile. The operation it records stays unfinished, so do it again "
-            f"(removing a member, say); if the realm then awaits finalise, "
+            f"(removing a member, say, or retiring the realm); if the realm then awaits finalise and is not being "
+            f"retired, "
             f"{as_root(f'boxmunge-server identity restore {name}')}")
 
 
@@ -96,7 +101,7 @@ def _let_it_read(name: str, record: Path, seen: identity_witness.Look) -> str:
             f"mode where there is one) and for disk errors ({as_root('dmesg')}). Then {identity_witness.RESTART}. "
             f"Don't move the record away before that: it holds an operation that isn't finished. Only if the same "
             f"error is still there once the disk has been seen to and the service restarted, the record is lost. The "
-            f"realm stays refused while it is there, and a restore stops at it too, so then {_away(record, str(aside))}. "
+            f"realm stays refused while it is there, and a restore stops at it too, so then it has to be moved. {_away(record, str(aside))}. "
             f"{_without_it(name)}, which loses everything since the snapshot")
 
 
@@ -110,7 +115,7 @@ def unreadable(row: dict, record: Path, seen: identity_witness.Look) -> tuple[st
     cause = CAUSE.search(message)
     name = row["realm"]
     fix = _let_it_read(name, record, seen) if MALFORMED not in message else \
-        f"the record is damaged: {_away(record, '/root/')}. {_without_it(name)}"
+        f"the record is damaged and has to be moved. {_away(record, '/root/')}. {_without_it(name)}"
     return (f"The identity service can't read {record}, its record of an operation in progress in realm {name}, so "
             f"it refuses sign-ins, sessions, token grants and changes in this realm. "
             f"It says: {cause[1] + '.' if cause else message}", fix)

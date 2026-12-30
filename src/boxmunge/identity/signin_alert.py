@@ -38,6 +38,8 @@ COMPONENT = "identity-signin"
 SERVICE = rec.SERVICE
 Outage = rec.Outage
 MORE = "`boxmunge health` shows more."
+# The steps for a record that can't be read are longer than a push message, and half of them do harm.
+RECORD_STEPS = "leave the record where it is, and follow the steps that `sudo boxmunge-server health` prints"
 
 
 # ---- one look --------------------------------------------------------------------------------
@@ -99,7 +101,7 @@ def _refused(paths, name: str, entry: dict, row: dict | None, seen: identity_wit
     if stopping:
         return _stopped(stopping[0])
     unreadable = identity_intent.unreadable(row, identity_witness.record_path(paths, entry["id"]), seen)
-    return None if unreadable is None else Outage(*unreadable)
+    return None if unreadable is None else Outage(unreadable[0], RECORD_STEPS)
 
 
 def _realm_outage(paths, name: str, row: dict | None, unfinished: Callable, seen: identity_witness.Look) -> Outage:

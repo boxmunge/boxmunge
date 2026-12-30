@@ -10,7 +10,8 @@ import pytest
 from boxmunge.health_checks import identity_witness as witness
 from boxmunge.identity import host_paths, signin_alert
 from boxmunge.identity.host_setup import Mapped
-from tests.identity.intent_messages import DENIED, RETIRE, running, unreadable
+from boxmunge.pushover import MESSAGE_LIMIT
+from tests.identity.intent_messages import BAD, DENIED, RETIRE, running, unreadable
 from tests.identity.test_signin_alert import Idp, box, one, record, sent, tick, two  # noqa: F401 - fixtures too
 
 
@@ -120,12 +121,16 @@ def test_when_the_host_cant_be_looked_at_a_restore_is_not_the_first_step(one, se
     assert "First make sure that the identity service can read its records" in body and "no record" in body
 
 
-def test_an_error_from_a_record_is_answered_by_moving_it_away_only_last(one, sent, seen):
+@pytest.mark.parametrize("cause", [DENIED, BAD])
+@pytest.mark.parametrize("failed", [None, "no record"])
+def test_the_steps_for_a_record_are_left_to_health(one, sent, seen, cause, failed):
+    """They don't fit a push message, and a cut one could stop the service without starting it."""
+    seen["look"] = witness.Look(failed=failed)
     for minutes in (0, 5):
-        tick(one, minutes, Rows(unreadable(DENIED), shop="ready"))
-    before, last, after = sent.mail[0]["body"].partition("Only if the same error is still there")
-    assert last and "Don't move the record away before that" in before
-    assert "sudo mv" not in before and "sudo mv" in after
+        tick(one, minutes, Rows(unreadable(cause), shop="ready"))
+    body = sent.mail[0]["body"]
+    assert "Leave the record where it is" in body and "sudo boxmunge-server health" in body
+    assert "sudo mv" not in body and "systemctl" not in body and len(body) < MESSAGE_LIMIT
 
 
 def test_a_look_that_fails_says_why_and_is_no_evidence(one):
