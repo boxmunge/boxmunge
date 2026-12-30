@@ -156,8 +156,21 @@ Remove the active CrowdSec decisions (bans) for one IP address, as root:
 sudo boxmunge-server unban <ip>. A single address only: no ranges. Exit 1 if
 the address has no active decision, or if a range ban contains it (a range is
 never lifted implicitly; the error gives the command to lift it knowingly). To
-keep an address from being banned for what CrowdSec detects here, add it to
-the `crowdsec` allowlist in boxmunge.yml.""",
+keep your own address from being banned here again: trust-ip add <ip>.""",
+    "trust-ip": """\
+Usage: boxmunge trust-ip add <ip>
+       boxmunge trust-ip remove <ip>
+       boxmunge trust-ip list
+       boxmunge trust-ip apply
+
+The addresses this box never bans by itself, as root: sudo boxmunge-server
+trust-ip add <ip>. The list is crowdsec.allowlist in boxmunge.yml; CrowdSec and
+fail2ban both follow it. add takes a single address and also lifts a ban already
+on it. apply makes both tools follow the list after you edited it by hand.
+Everyone behind a trusted address is exempt, password guessing over SSH
+included: add only your own, and remove it when it changes (a home address can).
+Bans from CrowdSec's community blocklist, and bans added by hand, still apply.
+Exit 1 if either tool does not follow the list or the address is still banned.""",
     "job": """\
 Usage: boxmunge job run <action> [<params-json>] [--detach]
        boxmunge job show <id> [--events] [--json]

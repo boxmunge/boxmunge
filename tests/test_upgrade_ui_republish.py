@@ -41,7 +41,7 @@ def test_republish_failure_completes_upgrade_but_fails_explicit_heal(
     monkeypatch.setattr("boxmunge.plugin_store.heal_installed", lambda *a, **kw: None)
     monkeypatch.setattr(platform_services, "restart", restart_services)
     monkeypatch.setattr(platform_services, "_systemctl", lambda *a: SimpleNamespace(returncode=0, stdout=""))
-    monkeypatch.setattr(platform_services, "docker", lambda *a: events.append("services"))
+    monkeypatch.setattr(platform_services.gate_start, "recreate", lambda paths: events.append("services"))
     if mode == "full":
         assert upgrade_cmd._run_full(paths, "0.12.8", "0.13.0", True) == 0
         assert events == ["finished"]

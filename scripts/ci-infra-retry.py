@@ -5,7 +5,8 @@ known infrastructure failure, never when any test failed on its own.
 
 Infrastructure means the runner or a registry, not boxmunge: an image pull
 refused or cut off (Docker Hub's rate limit, a registry timeout), the Docker
-daemon unreachable before any test, a package mirror download. The decision
+daemon unreachable before any test, a package mirror or CrowdSec hub download.
+The decision
 reads the JUnit report the command writes: every failed or errored test must
 show one of those signatures in its error lines (the `E` lines and the
 message, never the test's source). Without a report, the output decides only
@@ -52,6 +53,8 @@ INFRA = {
     "package mirror download failed": r"Failed to fetch \S+\s+(?!\s|404)|Temporary failure resolving"
                                       r"|Hash Sum mismatch|dl-cdn\.alpinelinux\.org\S*: "
                                       r"(?:temporary error|network error|DNS)",
+    # The step cuts cscli's message short, so its last cause (a 404, say) may not show.
+    "CrowdSec hub download failed": r"Error while installing 'crowdsecurity/[^']+': while downloading ",
 }
 MISSING, UNPARSEABLE = "missing", "unparseable"  # failed_tests without a report
 # pytest's own progress (`[ 42%]`) or section (`=== FAILURES ===`) lines: a test ran.

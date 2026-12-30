@@ -168,8 +168,10 @@ STARTED_UNITS=(
 # Enabled only while the identity service is (the same test install.sh's
 # identity_install uses); the service's start and last retire do the same.
 IDENTITY_TIMERS=(boxmunge-identity-journal.timer boxmunge-identity-probe.timer)
+# shellcheck source=bootstrap/identity-in-use.sh
+source "$(dirname "${BASH_SOURCE[0]}")/identity-in-use.sh"
 identity_in_use=0
-if systemctl is-enabled --quiet boxmunge-idp.service 2>/dev/null; then identity_in_use=1; fi
+if identity_service_in_use; then identity_in_use=1; fi
 changed=()
 for watcher in "${SRC}/"*.timer "${SRC}/"*.path; do
     if [[ "${identity_in_use}" == 0 && " ${IDENTITY_TIMERS[*]} " == *" ${watcher##*/} "* ]]; then continue; fi

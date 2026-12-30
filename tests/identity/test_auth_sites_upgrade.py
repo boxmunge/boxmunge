@@ -43,7 +43,7 @@ def box(tmp_path, monkeypatch, caddy, alerts):  # noqa: F811
     monkeypatch.setattr("boxmunge.plugin_store.heal_installed", lambda *a, **kw: None)
     monkeypatch.setattr(platform_services, "restart", restart_services)
     monkeypatch.setattr(platform_services, "_systemctl", lambda *a: SimpleNamespace(returncode=0, stdout=""))
-    monkeypatch.setattr(platform_services, "docker", lambda *a: None)
+    monkeypatch.setattr(platform_services.gate_start, "recreate", lambda paths: None)
     monkeypatch.setattr(platform_services, "_apply_identity_pin", lambda p: None)
     return paths
 

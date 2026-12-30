@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from boxmunge.identity.downgrade import identity_downgrade_refusal, projects_using_identity
+from boxmunge.identity import realms
+from boxmunge.identity.downgrade import identity_downgrade_refusal, projects_using_identity, sign_in_stops
 from boxmunge.paths import BoxPaths
 from boxmunge.upgrade_floor import ROLLBACK_SAFETY_FLOOR
 
@@ -134,3 +135,44 @@ def test_ungated_acceptance_refuses_without_identity_or_above_the_floor(tmp_path
         ungated_acceptance(_box(tmp_path, plain=PLAIN), "0.13.3")
     with pytest.raises(ValueError, match="nothing to accept"):
         ungated_acceptance(_box(tmp_path / "x", shop=IDENTITY), "0.13.4")
+
+
+def _realms(paths: BoxPaths, **states: str) -> None:
+    data = realms.empty()
+    for name, state in states.items():
+        data["realms"][name] = {**realms.new_entry("r_" + name, f"auth.{name}.example.test", 1), "state": state,
+                                "members": {f"{name}-app": realms.new_member(None, None)}}
+    paths.config.mkdir(parents=True, exist_ok=True)
+    realms.save(paths, data)
+
+
+def test_a_downgrade_that_stops_sign_in_names_the_live_realms(tmp_path: Path) -> None:
+    paths = _box(tmp_path)
+    _realms(paths, shop="ready", old="retired")
+    text = sign_in_stops(paths, "0.13.8")
+    assert "sign-in stops for realm shop at auth.shop.example.test (used by shop-app) until" in text
+    assert "answer 503" in text and "data are kept" in text and "old" not in text.replace("older", "")
+    # Below the floor the gated routes become public instead: that text is the acceptance's.
+    assert "sign-in stops" in sign_in_stops(paths, "0.13.3") and "503" not in sign_in_stops(paths, "0.13.3")
+
+
+@pytest.mark.parametrize("target", ["0.14.0-rc.1", "0.14.0", "0.14.1+abc1234"])
+def test_a_target_with_the_identity_service_gives_no_sign_in_warning(tmp_path: Path, target: str) -> None:
+    paths = _box(tmp_path)
+    _realms(paths, shop="ready")
+    assert sign_in_stops(paths, target) == ""
+
+
+def test_no_live_realm_gives_no_sign_in_warning(tmp_path: Path) -> None:
+    paths = _box(tmp_path)
+    assert sign_in_stops(paths, "0.13.8") == ""
+    _realms(paths, old="retired")
+    assert sign_in_stops(paths, "0.13.8") == ""
+
+
+def test_an_unreadable_realms_file_still_warns(tmp_path: Path) -> None:
+    paths = _box(tmp_path)
+    _realms(paths, shop="ready")
+    realms.realms_path(paths).write_text("{")
+    text = sign_in_stops(paths, "0.13.8")
+    assert "sign-in stops for every realm on this box" in text and "not valid JSON" in text

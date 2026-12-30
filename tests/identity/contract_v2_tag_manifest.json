@@ -1,8 +1,8 @@
 {
- "tag": "contract-v2.9",
- "commit": "109e40b79c67e9027c2985354236d47798718f33",
+ "tag": "contract-v2.11",
+ "commit": "360df0fe642f5f357c456653129ced231a79261c",
  "sha256": {
-  "CONTRACT.md": "606c1717368caba09213e5052b340708cab1ff84e37a98a23f70808f5900a6b7",
+  "CONTRACT.md": "4a7f6e6743c4b91f42514f686c053bcd466114e63ef3a5067be24ed24e79bb8b",
   "resource-budget.json": "3f75a722fa24c48f6826eb1701b93732ed0c5f29191b11eee3062729552726f5",
   "resource-budget.schema.json": "a839da57494dcb272dc9fae6598afbd0afcc5886fedf1c8e27701fa987cd5e68",
   "schemas/asset.put.args.json": "9adadb5036506f021dc3e89bc8f5d52206900c86f4304a3021680a96de1de7dc",

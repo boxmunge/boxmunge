@@ -457,16 +457,21 @@ refresh_caddy
 # label, and its release signature) before the swap: an image the box can't
 # have or trust stops the install here, and the service keeps the image it
 # runs. Then the gate probe runs on the Caddy just started; identity deploys
-# wait until it passes (boxmunge.identity.gate_probe).
+# wait until it passes (boxmunge.identity.gate_probe). On a box coming back
+# from a release without the service, sign-in is still down here and the probe
+# could only fail: its daily timer or the next identity deploy runs it.
+# shellcheck source=bootstrap/identity-in-use.sh
+source "${SCRIPT_DIR}/bootstrap/identity-in-use.sh"
 identity_install() {
     local venv
-    systemctl is-enabled --quiet boxmunge-idp.service 2>/dev/null || return 0
+    identity_service_in_use || return 0
     venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")"
     if ! "${venv}/bin/python" -I -m boxmunge.identity.service prepare; then
         echo "ERROR: this release's identity service image could not be pulled or checked (see above);" \
              "the identity service keeps running its current image" >&2
         exit 1
     fi
+    if identity_left_enabled; then return 0; fi
     if ! env -u SUDO_USER -u SUDO_UID "${venv}/bin/python" -I -m boxmunge.commands.identity_ensure probe; then
         note_incomplete "the identity gate probe did not pass on the Caddy that runs (see above), so identity" \
             "deploys stay stopped until it does. Fix what it names, then run:" \
@@ -580,8 +585,8 @@ if command -v cscli >/dev/null 2>&1; then
     if [[ "${acquis_rc}" == 0 || "${acquis_rc}" == 3 ]]; then
         apply_crowdsec_policy
     else
-        note_incomplete "CrowdSec is not reading Caddy's access log, and the crowdsec block and" \
-            "401/403 tuning were not applied (see above); fix the cause and run install.sh again"
+        note_incomplete "CrowdSec is not reading Caddy's access log (see above);" \
+            "fix the cause and run install.sh again"
     fi
     if [[ "${acquis_rc}" == 3 ]]; then
         note_incomplete "CrowdSec does not see sshd's failed logins, so its SSH scenarios ban" \
@@ -598,12 +603,12 @@ if command -v cscli >/dev/null 2>&1; then
             "so its bans were not checked either; fix the cause and run install.sh again"
     fi
 else
-    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log, and the crowdsec block and generic 401/403 tuning are not applied"
-    if grep -q '^crowdsec:' "${BOXMUNGE_ROOT}/config/boxmunge.yml" 2>/dev/null; then
-        note_incomplete "boxmunge.yml has a crowdsec block but CrowdSec is not installed, so it is" \
-            "not applied"
-    fi
+    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log, and the generic 401/403 tuning is not applied"
 fi
+# The addresses in the crowdsec block, for fail2ban too, with or without CrowdSec.
+"$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" trust-ip apply \
+    || note_incomplete "the trusted addresses in boxmunge.yml are not in effect (see above); once fixed," \
+        "run: sudo boxmunge-server trust-ip apply"
 
 # ---------------------------------------------------------------------------
 # CLI wrappers (use env-active, not a fixed venv path)

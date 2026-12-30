@@ -210,6 +210,7 @@ class TestAllowedCommands:
             "retention-apply",  # Operator-only (root): writes journald/CrowdSec/auditd config.
             "hold",  # Operator-only (root): preservation holds; deploy must not see them.
             "unban",             # Operator-only (root): cscli needs root.
+            "trust-ip",          # Operator-only (root): the list covers the whole box.
             "retention",         # Operator-only (root): reads docker's and the journal's files.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.
             "_plugin-runner",    # Internal: root source-plugin queue runner.

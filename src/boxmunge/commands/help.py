@@ -177,6 +177,8 @@ Operator only (as root, not in the deploy shell):
                           Take a host-wide publisher trust back
   project-forget <p>      Drop a registry entry whose project directory is gone
   unban <ip>              Lift CrowdSec's ban on one address (as root)
+  trust-ip add <ip>       Never ban this address, and lift its bans (as root;
+                          also: remove <ip>, list, apply)
   access approve <request>
                           Show a request for access and approve it (or --deny)
   access verify           Check the access file (--repair: write a damaged

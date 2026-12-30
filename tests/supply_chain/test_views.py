@@ -16,6 +16,7 @@ from boxmunge.commands.supply_chain_cmd import run_view
 from boxmunge.config import ConfigError
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, Seen, update_ledger
+from boxmunge.supply_chain.refs import frontend_key
 from boxmunge.supply_chain.views import (
     FleetDrift, caddy_rows, fleet_view, load_supply_chain_config, project_view,
 )
@@ -356,6 +357,18 @@ def test_a_recorded_build_names_no_missing_bases(box) -> None:
     worker = next(s for s in project_view(box, "shop", NOW)["services"]
                   if s["service"] == "worker")
     assert worker["why"] == "built on this box from its Dockerfile"
+
+
+def test_a_build_with_a_syntax_line_is_readable_and_shows_its_frontend(box) -> None:
+    _compose(box, {"web": {"build": "."}})
+    key = frontend_key("docker/dockerfile:1")
+    _ledger(box, "shop", bases={"web": {key: _entry(ref=key)}})
+    view = fleet_view(box, NOW)
+    assert "shop" not in [u["target"] for u in view["unreadable"]]
+    (shop,) = [t for t in view["targets"] if t["target"] == "shop"]
+    web = next(s for s in shop["services"] if s["service"] == "web")
+    assert (web["tier"], web["floating_tag"]) == ("built", False)
+    assert web["base_tiers"] == [{"ref": key, "tier": "cooldown", "why": None}]
 
 
 def test_compose_build_never_hides_a_recorded_registry_service(box) -> None:

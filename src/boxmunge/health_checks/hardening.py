@@ -263,10 +263,16 @@ def check_sysctl_hardening() -> HealthCheck:
     return HealthCheck("sysctl", "ok", "Kernel parameters hardened")
 
 
+def identity_in_use() -> bool:
+    """Whether sign-in is on: boxmunge-idp.service is enabled. Raises
+    FileNotFoundError or TimeoutExpired when systemctl cannot answer."""
+    return _run(["systemctl", "is-enabled", "--quiet", "boxmunge-idp.service"], timeout=5).returncode == 0
+
+
 def expected_timers() -> tuple[str, ...]:
     """The timers this box should have running: identity's only with the identity service."""
     try:
-        in_use = _run(["systemctl", "is-enabled", "--quiet", "boxmunge-idp.service"], timeout=5).returncode == 0
+        in_use = identity_in_use()
     except (FileNotFoundError, subprocess.TimeoutExpired):
         in_use = False
     return (*BOXMUNGE_TIMERS, *IDENTITY_TIMERS) if in_use else BOXMUNGE_TIMERS

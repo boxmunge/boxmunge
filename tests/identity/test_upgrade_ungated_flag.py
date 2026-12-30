@@ -9,19 +9,28 @@ from pathlib import Path
 
 import pytest
 
+from boxmunge.identity import realms
+from boxmunge.paths import BoxPaths
+
 REPO = Path(__file__).resolve().parents[2]
 SHIM = REPO / "scripts/boxmunge-upgrade"
 IDENTITY = "schema_version: 5\nname: shop\nidentity:\n  realm: shop\n"
 PLAIN = "schema_version: 3\nname: plain\n"
 
 
-def _run_guard(tmp_path: Path, manifest: str | None, target: str, flag: bool, installed: str = "0.14.0", notify_rc: int = 0):
+def _run_guard(tmp_path: Path, manifest: str | None, target: str, flag: bool, installed: str = "0.14.0", notify_rc: int = 0,
+               realm: bool = False):
     root = tmp_path / "bm"
     if manifest:
         (root / "projects/shop").mkdir(parents=True)
         (root / "projects/shop/manifest.yml").write_text(manifest)
     else:
         (root / "projects").mkdir(parents=True)
+    if realm:
+        (root / "config").mkdir()
+        data = realms.empty()
+        data["realms"]["shop"] = realms.new_entry("r_1", "auth.example.test", 1)
+        realms.save(BoxPaths(root=root), data)
     venv = tmp_path / "venv/bin"
     venv.mkdir(parents=True)
     py = venv / "python"
@@ -104,3 +113,34 @@ def test_the_callers_environment_cannot_set_the_flag() -> None:
     head = text[:text.index("set -euo pipefail")]
     assert "ACCEPT_UNGATED_IDENTITY" not in head
     assert text[text.index("\numask 022\n"):].splitlines()[2].startswith("ACCEPT_UNGATED_IDENTITY=")
+
+
+def test_an_allowed_downgrade_that_stops_sign_in_is_logged_and_alerted(tmp_path: Path) -> None:
+    res, log = _run_guard(tmp_path, IDENTITY, "0.13.8", flag=False, realm=True)
+    assert res.returncode == 0 and res.stdout == "allowed\n", res.stderr
+    assert "audit: warn upgrade 0.13.8 does not run the identity service" in log
+    assert "alert: boxmunge downgrade stops sign-in" in log and "auth.example.test" in log
+
+
+def test_accepting_ungated_routes_also_says_that_sign_in_stops(tmp_path: Path) -> None:
+    res, log = _run_guard(tmp_path, IDENTITY, "0.13.3", flag=True, realm=True)
+    assert res.returncode == 0, res.stderr
+    assert "downgrade ungates identity routes" in log and "downgrade stops sign-in" in log
+
+
+def test_an_undelivered_sign_in_alert_does_not_stop_the_downgrade(tmp_path: Path) -> None:
+    res, log = _run_guard(tmp_path, IDENTITY, "0.13.8", flag=False, realm=True, notify_rc=3)
+    assert res.returncode == 0 and "sign-in alert not delivered (exit 3" in log
+
+
+@pytest.mark.parametrize("target,realm", [("0.13.8", False), ("0.14.0-rc.7", True), ("0.14.1", True)])
+def test_no_sign_in_warning_when_nothing_stops(tmp_path: Path, target: str, realm: bool) -> None:
+    res, log = _run_guard(tmp_path, PLAIN, target, flag=False, realm=realm)
+    assert res.returncode == 0 and log == "", res.stderr
+
+
+def test_the_sign_in_warning_is_repeated_when_the_downgrade_is_done() -> None:
+    text = SHIM.read_text()
+    upgrade = text[text.index("upgrade_to() {"):text.index("cmd_auto() {")]
+    done = upgrade.index('complete, probation started"')
+    assert 'log "WARN: $SIGN_IN_STOPS"' in upgrade[done:]

@@ -28,7 +28,8 @@ from tests.access_helpers import AGENT, AGENT_GRANT, AGENT_KEY, make_document, m
 # Commands no SSH session runs, the owner's included. FORMS has no row for them,
 # so a project key is refused by its default.
 ROOT_ONLY = {"auto-update", "bundle", "container-update", "hold", "install-txn", "project-forget", "retention",
-             "retention-apply", "stash", "unban", "upgrade-readiness"}
+             "retention-apply", "stash", "trust-ip", "unban",
+             "upgrade-readiness"}
 SECRET = "s3cret-v4lue"
 
 

@@ -12,6 +12,11 @@ anything is sent.
   shows who has access. `access add <project> --label TEXT --new` makes the key
   pair on your machine, sends only the public line, and prints where the
   private key is. Needs boxmunge-server 0.14.1.
+- `server-setup` shows the address you connect from, as the server sees it,
+  and asks whether to exempt it from the server's automatic bans.
+  `--trust-ip IP` answers without a prompt; with `--yes` alone nothing is
+  exempt, and it says so. Needs boxmunge-server 0.14.1: with an older release
+  the install goes ahead and says that no address was trusted.
 
 ## 0.6.0
 

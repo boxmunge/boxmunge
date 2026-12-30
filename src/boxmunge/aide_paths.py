@@ -48,6 +48,7 @@ INSTALLER_WRITES: tuple[str, ...] = (
     "/var/lib/boxmunge/access/downgraded.yml",  # what a rollback to 0.14.0 put aside
     "/etc/fail2ban/jail.local",
     "/etc/fail2ban/jail.d/boxmunge-*",
+    "/etc/fail2ban/jail.d/zz-boxmunge-trusted.local",
     "/etc/aide/aide.conf.d/90_boxmunge*",
     # CrowdSec: boxmunge's own files, the hub items it installs or removes, and what it edits
     "/etc/crowdsec/acquis.yaml",

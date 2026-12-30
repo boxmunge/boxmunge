@@ -465,6 +465,27 @@ access_downgrade() {
     die "The downgrade to $1 stopped before the older release was installed (not blocklisted): $output. Until this is resolved plugins may have no access; to stay on this release, run: sudo boxmunge-server upgrade --apply"
 }
 
+# A downgrade that goes ahead to a release without the identity service stops
+# sign-in: logged and alerted here, and repeated when the downgrade is done.
+SIGN_IN_STOPS=""
+warn_sign_in_stops() {
+    local rc=0
+    SIGN_IN_STOPS="$(BM_ROOT="$BOXMUNGE_ROOT" BM_TARGET="$1" "$(active_venv)/bin/python" - <<'PYSIGNIN'
+import os
+from pathlib import Path
+from boxmunge.paths import BoxPaths
+from boxmunge.identity.downgrade import sign_in_stops
+from boxmunge.safe_text import line
+print(line(sign_in_stops(BoxPaths(root=Path(os.environ['BM_ROOT'])), os.environ['BM_TARGET'])))
+PYSIGNIN
+)" || SIGN_IN_STOPS="Could not check whether $1 stops sign-in on this box (see above). A release before 0.14.0 does not run the identity service."
+    [[ -n "$SIGN_IN_STOPS" ]] || return 0
+    bm_log warn upgrade "$SIGN_IN_STOPS"
+    log "WARN: $SIGN_IN_STOPS"
+    notify_via "$(active_venv)/bin/python" "boxmunge downgrade stops sign-in" "$SIGN_IN_STOPS" 1 || rc=$?
+    [[ "$rc" -eq 0 ]] || bm_log warn upgrade "sign-in alert not delivered (exit $rc: no channel or send failed)"
+}
+
 # Refuse a downgrade below the rollback-safety floor while a project uses identity.
 # Older releases would regenerate its Caddy site without the gate. The
 # supervisor's --accept-ungated-identity-routes (ACCEPT_UNGATED_IDENTITY=1,
@@ -493,6 +514,7 @@ PYACCEPT
         log "WARN: $msg"
         notify_via "$(active_venv)/bin/python" "boxmunge downgrade ungates identity routes" "$msg" 1 || rc=$?
         [[ "$rc" -eq 0 ]] || bm_log warn upgrade "ungated-identity alert not delivered (exit $rc: no channel or send failed)"
+        warn_sign_in_stops "$1"
         return 0
     fi
     semver_lt "$1" "$(installed_version)" || return 0
@@ -509,4 +531,5 @@ except Exception as exc:
 PYIDENT
 )" || die "$reason. No downgrade was started and no blocklist entry was made. Fix that, then retry."
     [[ -z "$reason" ]] || die "$reason Supervisors who accept publishing those routes can add --accept-ungated-identity-routes to force-target."
+    warn_sign_in_stops "$1"
 }

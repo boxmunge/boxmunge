@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from boxmunge.supply_chain.ledger import Approval, Entry, Seen, Verification
+from boxmunge.supply_chain.refs import frontend_key
 from boxmunge.supply_chain.tiers import Tier, derive
 
 T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
@@ -82,6 +83,15 @@ def test_built_shows_base_tiers() -> None:
     patched = _derive(_entry(verified=SIGNED), patched=True,
                       bases={"postgres:16-alpine": _entry(verified=SIGNED)})
     assert dict(patched.base_tiers) == {"postgres:16-alpine": Tier.VERIFIED}
+
+
+@pytest.mark.parametrize(("ref", "floating"), [("docker/dockerfile:1", False), ("docker/dockerfile", True)])
+def test_a_built_service_shows_the_tier_of_its_frontend(ref, floating) -> None:
+    """A `# syntax=` line is recorded among the bases under a key that is no image reference."""
+    key = frontend_key(ref)
+    built = _derive(None, build=True, bases={key: _entry(ref=key)})
+    assert built.tier is Tier.BUILT and built.floating_tag is floating
+    assert dict(built.base_tiers) == {key: Tier.COOLDOWN}
 
 
 def test_a_patched_service_with_no_ledger_entry_has_an_untrusted_base() -> None:
