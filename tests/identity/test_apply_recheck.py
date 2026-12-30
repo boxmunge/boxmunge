@@ -10,10 +10,11 @@ import pytest
 
 from boxmunge.commands import upgrade_cmd
 from boxmunge.identity import apply_recheck, gate_probe
+from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup_state import STATE, empty_state
 from boxmunge.identity.backup_store import AgeCipher, Store
 from boxmunge.identity.gate_probe_checks import Problem
-from boxmunge.identity.idp_starting import StillStarting
+from boxmunge.identity.idp_starting import START_UP_WAIT, StartUpStopped, StillStarting
 from boxmunge.identity.service import JOURNAL_UNIT, PROBE_UNIT
 from boxmunge.paths import BoxPaths
 
@@ -26,6 +27,7 @@ class Systemd:
     """Units run at once; `outcomes` says what each start does."""
 
     def __init__(self):
+        self.waits = []
         self.calls, self.enabled, self.running, self.on_start = [], True, set(), {}
 
     def __call__(self, *args, timeout=30):
@@ -55,7 +57,8 @@ def box(tmp_path):
 def systemd(monkeypatch):
     fake = Systemd()
     monkeypatch.setattr(apply_recheck, "_systemctl", fake)
-    monkeypatch.setattr(apply_recheck, "wait_until_started", lambda *a, **kw: fake.calls.append(("waited",)))
+    monkeypatch.setattr(apply_recheck, "wait_until_started", lambda idp, wait, **kw: (
+        fake.waits.append((wait, kw)), fake.calls.append(("waited",))))
     return fake
 
 
@@ -84,6 +87,7 @@ def test_a_failed_probe_runs_once_after_the_service_is_up(box, systemd, capsys):
     apply_recheck.repeat_failed(box)
     assert systemd.calls[1:] == [("waited",), ("is-active", PROBE_UNIT), ("reset-failed", PROBE_UNIT),
                                  ("start", PROBE_UNIT)]
+    assert systemd.waits == [(START_UP_WAIT, {"realm_wait": START_UP_WAIT})]    # one realm may be what failed
     assert gate_probe.last_result(box)["ok"] and "The identity gate probe passes now." in capsys.readouterr().out
 
 
@@ -98,6 +102,7 @@ def test_a_failed_journal_run_runs_once_more(box, systemd, key):
 def test_a_job_that_fails_again_keeps_its_failure_and_is_not_run_a_third_time(box, systemd, capsys):
     gate_probe.record(box, IMAGE, DOWN)
     journal(box, failures=[EXPORT])
+    systemd.on_start[PROBE_UNIT] = lambda: gate_probe.record(box, IMAGE, DOWN)
     apply_recheck.repeat_failed(box)
     assert systemd.started == [PROBE_UNIT, JOURNAL_UNIT]
     assert not gate_probe.last_result(box)["ok"]
@@ -121,7 +126,28 @@ def test_a_run_that_does_not_end_is_left_and_the_failure_stands(box, systemd, ca
     systemd.on_start[PROBE_UNIT] = slow
     apply_recheck.repeat_failed(box)
     assert not gate_probe.last_result(box)["ok"]
-    assert f"had not ended after 300 s; journalctl -u {PROBE_UNIT}" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f"still has a failure on record (the repeat had not ended when this job's 300 s were over; journalctl -u {PROBE_UNIT})" in out
+
+
+def test_time_that_went_on_an_earlier_run_is_not_put_down_to_the_repeat(box, systemd, capsys):
+    def slow():
+        raise subprocess.TimeoutExpired("systemctl", 300)
+
+    gate_probe.record(box, IMAGE, DOWN)
+    systemd.running.add(PROBE_UNIT)
+    systemd.on_start[PROBE_UNIT] = slow
+    apply_recheck.repeat_failed(box)
+    out = capsys.readouterr().out
+    assert systemd.started == [PROBE_UNIT] and "the repeat" not in out
+    assert "was not retried, so its failure stays on record (a run that had begun before had not ended when" in out
+
+
+def test_a_probe_that_recorded_nothing_new_was_not_retried(box, systemd, capsys):
+    """It leaves realms out whose restore is not finished, and records a pass nowhere then."""
+    gate_probe.record(box, IMAGE, DOWN)
+    apply_recheck.repeat_failed(box)
+    assert "gate probe was not retried, so its failure stays on record: gate check" in capsys.readouterr().out
 
 
 def test_the_two_starts_of_one_job_share_one_limit(box, monkeypatch):
@@ -135,18 +161,22 @@ def test_the_two_starts_of_one_job_share_one_limit(box, monkeypatch):
 
     monkeypatch.setattr(apply_recheck, "_systemctl", systemctl)
     monkeypatch.setattr(apply_recheck.time, "monotonic", lambda: now[0])
-    assert apply_recheck._run_unit(PROBE_UNIT)
+    assert apply_recheck._run_unit(PROBE_UNIT) is None
     assert limits == [300, 100]
 
 
-def test_a_service_that_stays_starting_does_not_stop_the_repeat(box, systemd, monkeypatch, capsys):
+@pytest.mark.parametrize("problem, says", [
+    (StillStarting("health", 180), "start-up work after 180 s"),
+    (StartUpStopped("health", IdentityRefusal("connect", "internal", None, "No answer.", "Check it.")),
+     "stopped answering during its start-up work")])
+def test_a_service_that_stays_starting_does_not_stop_the_repeat(box, systemd, monkeypatch, capsys, problem, says):
     def still(*a, **kw):
-        raise StillStarting("health", 180)
+        raise problem
 
     monkeypatch.setattr(apply_recheck, "wait_until_started", still)
     gate_probe.record(box, IMAGE, DOWN)
     apply_recheck.repeat_failed(box)
-    assert systemd.started == [PROBE_UNIT] and "start-up work after 180 s" in capsys.readouterr().out
+    assert systemd.started == [PROBE_UNIT] and says in capsys.readouterr().out
 
 
 def test_nothing_runs_while_the_identity_service_is_disabled(box, systemd):
