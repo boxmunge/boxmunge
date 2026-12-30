@@ -36,8 +36,12 @@ def box(paths, monkeypatch, tmp_path):
     monkeypatch.setattr(cmd, "log_operation", lambda *a, **k: None)
     monkeypatch.setattr(cmd, "log_error", lambda *a, **k: None)
     monkeypatch.setattr(cmd.crowdsec_policy, "CROWDSEC_DIR", tmp_path)
-    monkeypatch.setattr(cmd.crowdsec_policy, "apply", 
-                        lambda p: did.append(("cs-apply",)) or did_locked == [True] and ["x"])
+
+    def policy(p):
+        assert did_locked == [True]   # both tools change under the settings lock
+        did.append(("cs-apply",))
+        return ["x"]
+    monkeypatch.setattr(cmd.crowdsec_policy, "apply", policy)
     monkeypatch.setattr(cmd.fail2ban_trust, "apply", lambda e: did.append(("f2b-apply", e)) or True)
     monkeypatch.setattr(cmd.fail2ban_trust, "lift", lambda ip: did.append(("f2b-lift", ip)) or 1)
     monkeypatch.setattr(cmd, "range_decisions", lambda ip: [])
