@@ -33,6 +33,10 @@ def twice(box, monkeypatch):
     return first, run(*box)
 
 
+def intent_path(box) -> Path:
+    return host_paths.witness_dir(box[0]) / f"{box[1].realms['community'].realm_id}.intent"
+
+
 def line(got) -> str:
     """The realm's own line in the detail."""
     return next(part for part in got.detail.split(" | ") if part.startswith("community (auth.example.com)"))
@@ -115,19 +119,30 @@ def test_a_half_finished_retire_says_to_retire_again_and_never_to_restore(box, s
 def test_an_unreadable_record_is_one_warning_with_the_path_on_the_host(box, state, cause):
     warned(box[1], unreadable(cause), state=state)
     got = run(*box)
-    path = host_paths.witness_dir(box[0]) / f"{box[1].realms['community'].realm_id}.intent"
+    path = intent_path(box)
     assert got.status == "warn" and got.detail.count(f"can't read {path}") == 1, got.detail
     assert cause in got.detail and "sign-in refused" in line(got) and ", ok" not in line(got)
     assert (f"sudo mv {path} /root/" in got.detail) == (cause == BAD)
     assert "chown 64103" not in got.detail      # the container's own numbers, wrong on the host
 
 
-def test_an_error_from_a_record_never_moves_it_away_and_gives_the_hosts_numbers(box, monkeypatch):
+def only_as_a_last_resort(got: str, path) -> bool:
+    """The record is moved, on its own disk, only once everything else has been tried."""
+    before, last, after = got.partition("Only if the same error is still there once the disk has been seen to")
+    aside = path.parent.parent / f"{path.name}.unreadable"
+    return bool(last) and "sudo mv" not in before and "Don't move the record away before that" in before \
+        and f"sudo mv {path} {aside};" in after and "a restore stops at it too" in after \
+        and after.index("sudo mv") < after.index("do it again") < after.index("identity restore community")
+
+
+def test_an_error_from_a_record_moves_it_away_last_and_gives_the_hosts_numbers(box, monkeypatch):
     """Too many open files, say, or an access list: the owner and mode look right."""
     monkeypatch.setattr(check, "_witness", lambda paths, live: witness.Look(mapped=Mapped(1048576)))
     warned(box[1], unreadable(DENIED))
     got = run(*box).detail
-    assert "sudo mv" not in got and "Don't move the record away" in got and "getfacl" in got
+    path = intent_path(box)
+    assert only_as_a_last_resort(got, path), got
+    assert f"sudo ls -ld {path.parent} {path} (needs root) shows a + after the mode" in got and "getfacl" not in got
     assert "owner 1112679:1112676 and mode 2750" in got and "mode 0640" in got and "damaged" not in got
 
 
@@ -136,7 +151,8 @@ def test_when_the_host_look_failed_too_the_fix_says_so(box, monkeypatch, mapped)
     monkeypatch.setattr(check, "_witness", lambda paths, live: witness.Look(failed="EMFILE", mapped=mapped))
     warned(box[1], unreadable(DENIED))
     got = run(*box).detail
-    assert "their owner and mode could not be checked on the host (EMFILE)" in got and "sudo mv" not in got
+    assert "their owner and mode could not be checked on the host (EMFILE)" in got
+    assert only_as_a_last_resort(got, intent_path(box)), got
     assert ("sudo chown 1112679:1112676" in got) == (mapped is not None)
     assert ("plus the user-namespace offset" in got) == (mapped is None)
 
@@ -222,7 +238,44 @@ def test_an_altered_store_is_an_error_whenever_admin_can_read_the_generation(hos
         os.chmod(host.file(wrong[0]), wrong[1])
     warned(host.box[1], TAMPERED, state="awaiting_finalise")
     got = run(*host.box)
-    assert got.status == "error" and "looks altered" in got.detail and "Fix: restore it" in got.detail
+    assert got.status == "error" and "looks altered" in got.detail and got.detail.count("looks altered") == 1
+    # Where admin can't read another record, that finding says not to restore yet, and so does this one.
+    first = f"Fix: {witness.MEND_FIRST}restore it" if wrong and wrong[1] == 0o040 else "Fix: restore it"
+    assert first in got.detail, got.detail
+
+
+@pytest.mark.parametrize("chain, status", [
+    (["a", "b"], "error"), (["a", "b", "nowhere"], "warn"), (["a", "a"], "warn"), (["a", "/etc/elsewhere"], "error"),
+    (["a", "closed"], "warn"), (["a", "."], "warn")])
+def test_a_link_to_a_link_is_judged_by_what_admin_reads_at_its_end(host, chain, status):
+    """The generation behind links: the altered store stays an error unless admin surely can't read it."""
+    generation = host.file(".gen")
+    generation.rename(host.dir / "b")
+    (host.dir / "closed").write_text("{}")
+    os.chmod(host.dir / "closed", 0o040)
+    if chain[-1] != "b":
+        (host.dir / "b").unlink()
+    for name, target in zip([generation.name, *chain], chain):
+        if not (host.dir / name).is_symlink():
+            (host.dir / name).symlink_to(target)
+    warned(host.box[1], TAMPERED, state="awaiting_finalise")
+    got = run(*host.box)
+    assert got.status == status and ("looks altered" in got.detail) == (status == "error"), got.detail
+    assert f"{generation}, is a link" in got.detail
+    # What such a target is inside admin's container isn't known here, so nothing is restored yet.
+    assert (witness.MEND_FIRST in got.detail) == chain[-1].startswith("/")
+
+
+def test_a_chain_longer_than_linux_follows_is_not_read(host):
+    generation = host.file(".gen")
+    generation.rename(host.dir / "end")
+    names = [generation.name, *(f"l{n}" for n in range(witness.LINKS)), "end"]
+    for name, target in zip(names, names[1:]):
+        (host.dir / name).symlink_to(target)
+    assert witness.look(host.paths, host.live).explains_altered("community")
+    generation.unlink()
+    generation.symlink_to(names[2])     # one fewer
+    assert not witness.look(host.paths, host.live).explains_state("community")
 
 
 @pytest.mark.parametrize("failed, warnings", [("EMFILE", [TAMPERED]), (None, [TAMPERED, unreadable(DENIED)])])
@@ -250,6 +303,33 @@ def test_a_directory_front_cant_search_is_one_finding_for_every_realm(host):
     assert f"in {host.dir} (owner" in got.detail and "of every realm are refused" in got.detail
     assert "being restored, though no restore runs" in got.detail and line(got).endswith("sign-in refused")
     assert "systemctl restart boxmunge-idp.service" in got.detail and "mode 2750" in got.detail
+
+
+@pytest.mark.parametrize("closed", [(".gen",), (".gen", ".intent"), (".head", ".intent")])
+def test_behind_a_directory_front_cant_search_what_admin_cant_read_is_named_too(host, closed):
+    for suffix in closed:
+        os.chmod(host.file(suffix), 0o040)
+    for suffix in set(witness.RECORDS) - set(closed):
+        os.chmod(host.file(suffix), 0o600)      # closed to front alone: the directory's finding covers it
+    os.chmod(host.dir, 0o700)
+    warned(host.box[1], TAMPERED, *([unreadable(DENIED)] if ".intent" in closed else []), state="awaiting_finalise")
+    got = run(*host.box)
+    altered = ".gen" not in closed
+    assert ("looks altered" in got.detail) == altered and got.detail.count("Fix:") == 2 + altered, got.detail
+    assert got.status == ("error" if altered else "warn") and "owner and mode let" not in got.detail
+    assert f"in {host.dir} (owner" in got.detail and "don't restore anything because of its reports" in got.detail
+    assert all((str(host.file(s)) in got.detail) == (s in closed) for s in witness.RECORDS)
+    assert line(got).endswith("sign-in refused")
+
+
+def test_behind_a_directory_front_cant_search_a_link_admin_reads_is_left_out(host):
+    host.file(".gen").rename(host.dir / "elsewhere")
+    host.file(".gen").symlink_to("elsewhere")
+    os.chmod(host.dir, 0o700)
+    assert witness.look(host.paths, host.live).realms == {}
+    (host.dir / "elsewhere").unlink()
+    [problem] = witness.look(host.paths, host.live).realms["community"]
+    assert problem.admin and "is a link" in problem.what
 
 
 def test_a_directory_admin_cant_write_is_a_warning_that_changes_fail(host):

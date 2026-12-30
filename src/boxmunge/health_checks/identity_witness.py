@@ -28,6 +28,9 @@ RECORDS = (GEN, ".head", INTENT)
 READ, WRITE, SEARCH = 0o4, 0o2, 0o1
 RESTART = as_root(f"systemctl restart {host_paths.UNIT}")
 CHECKED_AGAIN = "The service then checks the data again: don't restore anything because of its reports before that"
+MEND_FIRST = ("first put right the realm's record that another finding here names, because the service then checks the "
+              "data again. Only if it still reports this after that, ")
+LINKS = 40     # how many links in a row Linux follows
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,7 @@ class Problem:
     admin: bool = False     # the service's own reports about the realm rest on what it couldn't read
     changes: bool = False   # sign-in goes on, and changes are refused
     records: tuple[str, ...] = ()
+    unsure: bool = False    # `admin` is only likely: it can't be told here what admin gets
 
 
 @dataclass(frozen=True)
@@ -52,7 +56,7 @@ class Look:
         return [*([self.directory] if self.directory is not None else []), *self.realms.get(realm, [])]
 
     def _stops_admin(self, realm: str, record: str) -> bool:
-        return any(p.admin and (p is self.directory or record in p.records) for p in self.of(realm))
+        return any(p.admin and not p.unsure and (p is self.directory or record in p.records) for p in self.of(realm))
 
     def explains_state(self, realm: str) -> bool:
         """admin can't read a record, so it takes the realm for one put back from a snapshot."""
@@ -144,21 +148,26 @@ def _wrong_modes(realm: str, wrong: list[tuple[Path, str, os.stat_result]], mapp
                    + (f". {CHECKED_AGAIN}" if admin else ""), front, admin, records=tuple(s for _, s, _ in wrong))
 
 
-def _followed(fd: int, path: Path, mapped: Mapped) -> bool:
-    """admin, which follows a link, can read what this one names: a plain file beside it. Any other
-    target is looked for inside its container, where only these directories exist."""
-    target = os.readlink(path.name, dir_fd=fd)
-    if "/" in target:
-        return False
-    try:
-        st = os.stat(target, dir_fd=fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    return stat.S_ISREG(st.st_mode) and not _blocked(st, mapped, READ)[1]
+def _followed(fd: int, path: Path, mapped: Mapped) -> bool | None:
+    """Whether admin, which follows links, can read what this one leads to in the end, through names
+    beside it. None: a target with a directory in it is looked up inside admin's container, so it
+    can't be told here."""
+    name = path.name
+    for _ in range(LINKS):
+        name = os.readlink(name, dir_fd=fd)
+        if "/" in name:
+            return None
+        try:
+            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISLNK(st.st_mode):
+            return stat.S_ISREG(st.st_mode) and not _blocked(st, mapped, READ)[1]
+    return False
 
 
-def _not_a_file(realm: str, path: Path, suffix: str, link: bool, followed: bool) -> Problem:
-    """admin only ever puts a plain file there. front refuses a link in place of `.gen` or `.head`;
+def _not_a_file(realm: str, path: Path, suffix: str, link: bool, followed: bool | None) -> Problem:
+    """`followed`: whether admin can read it all the same, None when that isn't known. admin only ever puts a plain file there. front refuses a link in place of `.gen` or `.head`;
     one in place of `.intent` it follows inside its container, so what it makes of it isn't known here."""
     refused = not (link and suffix == INTENT)
     effect = "so sign-ins of this realm are refused" if refused else \
@@ -171,10 +180,12 @@ def _not_a_file(realm: str, path: Path, suffix: str, link: bool, followed: bool)
                    f"and start the unit again. "
                    f"{f'{CHECKED_AGAIN}. ' if admin else ''}If the realm awaits finalise once the unit runs, "
                    f"{as_root(f'boxmunge-server identity restore {realm}')}",
-                   front=refused, admin=admin, changes=not refused, records=(suffix,))
+                   front=refused, admin=admin, changes=not refused, records=(suffix,), unsure=followed is None)
 
 
-def _records(directory: Path, fd: int, realm: str, realm_id: str, mapped: Mapped) -> list[Problem]:
+def _records(directory: Path, fd: int, realm: str, realm_id: str, mapped: Mapped, front_shut: bool) -> list[Problem]:
+    """`front_shut`: front can't get into the directory at all, which is reported for every realm, so
+    only what admin can't read is left to say."""
     found, wrong = [], []
     for suffix in RECORDS:
         path = directory / f"{realm_id}{suffix}"
@@ -184,8 +195,12 @@ def _records(directory: Path, fd: int, realm: str, realm_id: str, mapped: Mapped
             continue   # an operation that ended just now, say; the service itself reports one it misses
         if not stat.S_ISREG(st.st_mode):
             link = stat.S_ISLNK(st.st_mode)
-            found.append(_not_a_file(realm, path, suffix, link, link and _followed(fd, path, mapped)))
-        elif any(_blocked(st, mapped, READ)):
+            problem = _not_a_file(realm, path, suffix, link, link and _followed(fd, path, mapped))
+            if problem.admin or not front_shut:
+                found.append(problem)
+            continue
+        front, admin = _blocked(st, mapped, READ)
+        if admin or (front and not front_shut):
             wrong.append((path, suffix, st))
     return ([_wrong_modes(realm, wrong, mapped)] if wrong else []) + found
 
@@ -211,13 +226,15 @@ def _look(where: Path, live: dict, mapped: Mapped) -> Look:
         except FileNotFoundError:
             st = None
         problem = _directory(where, st, mapped)
-        if problem is not None and not problem.changes:
-            return Look(problem, mapped=mapped)    # no record in it can be judged
+        if problem is not None and (st is None or not stat.S_ISDIR(st.st_mode) or problem.admin):
+            return Look(problem, mapped=mapped)    # no record in it can be judged, or admin reaches none
         fd = os.open(where.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
     finally:
         os.close(parent)
     try:
-        realms = {name: _records(where, fd, name, entry["id"], mapped) for name, entry in sorted(live.items())}
+        front_shut = problem is not None and problem.front
+        realms = {name: _records(where, fd, name, entry["id"], mapped, front_shut)
+                  for name, entry in sorted(live.items())}
     finally:
         os.close(fd)
     return Look(problem, {name: problems for name, problems in realms.items() if problems}, mapped=mapped)

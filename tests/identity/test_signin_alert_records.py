@@ -120,10 +120,12 @@ def test_when_the_host_cant_be_looked_at_a_restore_is_not_the_first_step(one, se
     assert "First make sure that the identity service can read its records" in body and "no record" in body
 
 
-def test_an_error_from_a_record_is_not_answered_by_moving_it_away(one, sent, seen):
+def test_an_error_from_a_record_is_answered_by_moving_it_away_only_last(one, sent, seen):
     for minutes in (0, 5):
         tick(one, minutes, Rows(unreadable(DENIED), shop="ready"))
-    assert "sudo mv" not in sent.mail[0]["body"] and "Don't move the record away" in sent.mail[0]["body"]
+    before, last, after = sent.mail[0]["body"].partition("Only if the same error is still there")
+    assert last and "Don't move the record away before that" in before
+    assert "sudo mv" not in before and "sudo mv" in after
 
 
 def test_a_look_that_fails_says_why_and_is_no_evidence(one):

@@ -285,6 +285,8 @@ def _warning(name: str, w: dict, found: _Findings, state: str, seen: identity_wi
     if code == "store_schema_tampered":
         if seen.explains_altered(name):
             return   # said of a store whose record it can't read; reported with that record
+        if seen.explains_state(name):
+            first = identity_witness.MEND_FIRST     # another of its records, whose finding says not to restore yet
         found.add("error", f"Realm {name}'s data store looks altered ({w['message']})",
                   f"{first}restore it from its last snapshot: {_restore(name)}")
     elif code == "journal_refused":

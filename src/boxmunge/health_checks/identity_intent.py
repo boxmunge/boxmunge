@@ -65,38 +65,52 @@ def half_retired(row: dict) -> tuple[str, str] | None:
             f"{as_root(f'boxmunge-server identity retire {name}')} again to finish it. The realm can't be put back")
 
 
-def _let_it_read(record: Path, seen: identity_witness.Look) -> str:
-    """The fix for a record the service got an error for, not a malformed one: it stays where it is."""
+def _away(record: Path, to: str) -> str:
+    return as_root(f"systemctl stop {host_paths.UNIT}; sudo mv {record} {to}; sudo systemctl start {host_paths.UNIT}")
+
+
+def _without_it(name: str) -> str:
+    """What is left to do once the record is out of the way: the service then knows of no operation."""
+    return (f"Sign-in pauses for every realm meanwhile. The operation it records stays unfinished, so do it again "
+            f"(removing a member, say); if the realm then awaits finalise, "
+            f"{as_root(f'boxmunge-server identity restore {name}')}")
+
+
+def _let_it_read(name: str, record: Path, seen: identity_witness.Look) -> str:
+    """The fix for a record the service got an error for, not a malformed one: it stays where it is
+    while there is hope of reading it. After that only moving it helps: every start and every
+    `restore.finalise` reads it first and stops at the error. It is renamed on the same disk, because
+    a move to another one would have to read it."""
     owner, group, mode = host_paths.SERVICE_DIRS["witness"]
     ids = seen.ids(owner, group)
     needs = (f"{record.parent} needs owner {ids or f'{owner}:{group}, each plus the user-namespace offset of the box,'} "
              f"and mode {mode:04o}, and the record the same owner and mode {host_paths.WITNESS_FILE_MODE:04o}")
     if seen.failed is None:
-        first = f"on the host their owner and mode let the service read it ({needs})"
+        first = f"on the host the record's owner and mode let the part of the service that says this read it ({needs})"
     else:
         first = f"their owner and mode could not be checked on the host ({seen.failed}): {needs}"
         if ids is not None:
             first += f". To set the record's, {identity_witness.mend(ids, [record])}"
-    return (f"{first}. Look for an access list too ({as_root(f'getfacl {record.parent} {record}')}) and for disk errors "
-            f"({as_root('dmesg')}). Then {identity_witness.RESTART}. Don't move the record away: it holds an "
-            f"operation that isn't finished")
+    aside = record.parent.parent / f"{record.name}.unreadable"
+    return (f"{first}. Look for an access list too ({as_root(f'ls -ld {record.parent} {record}')} shows a + after the "
+            f"mode where there is one) and for disk errors ({as_root('dmesg')}). Then {identity_witness.RESTART}. "
+            f"Don't move the record away before that: it holds an operation that isn't finished. Only if the same "
+            f"error is still there once the disk has been seen to and the service restarted, the record is lost. The "
+            f"realm stays refused while it is there, and a restore stops at it too, so then {_away(record, str(aside))}. "
+            f"{_without_it(name)}, which loses everything since the snapshot")
 
 
 def unreadable(row: dict, record: Path, seen: identity_witness.Look) -> tuple[str, str] | None:
     """The realm's record can't be read: what that does, and the fix, for a record of which the host
     look (`seen`) shows no wrong owner or mode. The service's message gives the owner as its container
-    numbers it, so only its cause is quoted. Only a record that it calls malformed is moved away."""
+    numbers it, so only its cause is quoted. Only a record that it calls malformed is moved away at once."""
     message = _message(row, UNREADABLE)
     if message is None:
         return None
     cause = CAUSE.search(message)
     name = row["realm"]
-    fix = _let_it_read(record, seen) if MALFORMED not in message else (
-        f"the record is damaged: "
-        f"{as_root(f'systemctl stop {host_paths.UNIT}; sudo mv {record} /root/; sudo systemctl start {host_paths.UNIT}')}"
-        f". Sign-in pauses for every realm meanwhile. The operation it records stays unfinished, so do it "
-        f"again (removing a member, say); if the realm then awaits finalise, "
-        f"{as_root(f'boxmunge-server identity restore {name}')}")
+    fix = _let_it_read(name, record, seen) if MALFORMED not in message else \
+        f"the record is damaged: {_away(record, '/root/')}. {_without_it(name)}"
     return (f"The identity service can't read {record}, its record of an operation in progress in realm {name}, so "
             f"it refuses sign-ins, sessions, token grants and changes in this realm. "
             f"It says: {cause[1] + '.' if cause else message}", fix)
