@@ -76,9 +76,10 @@ def container_started(docker, name: str) -> datetime:
     return datetime.fromisoformat(result.stdout.strip())
 
 
-# The service answers visitors on its own during that work: only what changes a realm waits.
-START_UP_WAITS = ("Sign-in goes on for realms that were ready; deploys, restores and changes to members wait "
-                  "until it is done.")
+# Visitors are answered on their own during that work, except for a realm whose store still
+# has an older schema. The service refuses everything that would change a realm.
+START_UP_WAITS = ("Sign-in goes on for realms whose data is already up to date; a realm whose data still has to be "
+                  "updated is unavailable until then. Deploys, restores and every other change wait until it is done.")
 
 
 def starting_findings(started_at: datetime, now: datetime, warnings: list[dict], found: Findings) -> None:
@@ -92,7 +93,8 @@ def starting_findings(started_at: datetime, now: datetime, warnings: list[dict],
     said = "".join(f" It says: {safe_text.line(w['message'])}" for w in warnings if w["code"] == ADMIN_STARTING)
     found.add("warn", f"The identity service has been at its start-up work for "
                       f"{int((now - started_at).total_seconds() // 60)} minutes, normally seconds. {START_UP_WAITS} "
-                      f"A member or realm removed just before it started may still have access until then.{said}",
+                      f"A member or realm removal that was interrupted when the service last stopped may not take "
+                      f"effect until then.{said}",
               f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')} shows what it is doing; if it makes no "
               f"progress, {RESTART}")
 
