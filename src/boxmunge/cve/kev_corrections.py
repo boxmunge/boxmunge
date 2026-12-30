@@ -23,10 +23,12 @@ accepted is recorded as withdrawn by the caller (cve.kev_withdrawals), so no
 removal lifts a quarantine without the operator.
 
 File: state/kev/refresh.json, {"sources": {URL: {"missing": {CVE: [day, ...]},
-"failed": {"at", "why", "refused", "advice", "cause"} | null, "told": cause |
-null}}}. A source has an entry only while its list is not being refreshed;
-``told`` is the wait its owner was last told about. Whoever writes it holds
-kev_lock.lists_lock. It is a convenience: one that
+"failed": {"at", "why", "refused", "advice", "cause"} | null, "told":
+{cause: day}}}}. A source has an entry only while its list is not being
+refreshed; ``told`` holds the waits its owner was told about and the last day
+each was met, and outlives a complete answer in between, so a source that
+serves full and short lists in turn is not told about each time. Whoever
+writes it holds kev_lock.lists_lock. It is a convenience: one that
 cannot be read is started afresh (the wait begins again), and an earlier
 boxmunge ignores it.
 """
@@ -113,8 +115,8 @@ def _sources(paths: BoxPaths) -> dict[str, dict[str, Any]]:
                     date.fromisoformat(day)
             if entry["failed"] is not None:
                 _failure(entry["failed"])
-            if not isinstance(entry["told"], (str, type(None))):
-                raise ValueError("told is not text")
+            for day in entry["told"].values():
+                date.fromisoformat(day)
         return sources
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         raise StateError(f"cannot read the KEV refresh record {path}: {e!r}; the next "
@@ -166,30 +168,41 @@ def _plain(text: str) -> str:
 
 def note_failure(paths: BoxPaths, source: str, failure: Failure) -> None:
     sources = _sources_or_afresh(paths)
-    entry = sources.setdefault(source, {"missing": {}, "failed": None, "told": None})
+    entry = sources.setdefault(source, {"missing": {}, "failed": None, "told": {}})
     entry["failed"] = {"at": failure.at.isoformat(), "why": _plain(failure.why),
                        "refused": failure.refused, "advice": failure.advice,
                        "cause": failure.cause}
     _write(paths, sources)
 
 
-def note_refreshed(paths: BoxPaths, source: str) -> None:
-    """``source``'s list was cached: nothing is missing or failing."""
+def note_refreshed(paths: BoxPaths, source: str, *, corrected: bool = False) -> None:
+    """``source``'s list was cached: nothing is missing or failing.
+    ``corrected``: it dropped CVEs, so what was waited for has come."""
     sources = _sources_or_afresh(paths)
-    if sources.pop(source, None) is not None:
-        _write(paths, sources)
+    entry = sources.pop(source, None)
+    if entry is None:
+        return
+    if entry["told"] and not corrected:
+        kept = {"missing": {}, "failed": None, "told": entry["told"]}
+        if kept == entry:
+            return
+        sources[source] = kept
+    _write(paths, sources)
 
 
-def told(paths: BoxPaths, source: str) -> str | None:
-    """The cause of the wait the owner was last told about, or None."""
-    return _sources_or_afresh(paths).get(source, {}).get("told")
+def told(paths: BoxPaths, source: str, today: date) -> Set[str]:
+    """The causes the owner was told ``source``'s list waits for, unless the
+    wait was last met too long ago to be the same one."""
+    entry = _sources_or_afresh(paths).get(source, {"told": {}})
+    return {cause for cause, day in entry["told"].items()
+            if abs(today - date.fromisoformat(day)) <= _STEADY_WINDOW}
 
 
-def note_told(paths: BoxPaths, source: str, cause: str) -> None:
-    """The owner was told ``source``'s list waits for ``cause``."""
+def note_told(paths: BoxPaths, source: str, cause: str, today: date) -> None:
+    """The owner knows ``source``'s list waits for ``cause``; met today."""
     sources = _sources_or_afresh(paths)
     if source in sources:
-        sources[source]["told"] = cause
+        sources[source]["told"][cause] = today.isoformat()
         _write(paths, sources)
 
 
@@ -204,8 +217,6 @@ def note_listed(paths: BoxPaths, answered: Collection[str], listed: Set[str]) ->
         if kept != entry["missing"]:
             changed = True
             entry["missing"] = kept
-            if not kept:
-                entry["told"] = None  # what is missing next is another refusal
     if changed:
         _write(paths, sources)
 
@@ -215,7 +226,7 @@ def _count_day(paths: BoxPaths, source: str, dropped: Set[str], today: date,
     """Record that ``dropped``, all the cached CVEs the answer lacks, are
     missing today; {CVE: the days it was}."""
     sources = _sources_or_afresh(paths)
-    entry = sources.setdefault(source, {"missing": {}, "failed": None, "told": None})
+    entry = sources.setdefault(source, {"missing": {}, "failed": None, "told": {}})
     missing = {}
     for cve in sorted(dropped):
         before = {d for d in entry["missing"].get(cve, ())

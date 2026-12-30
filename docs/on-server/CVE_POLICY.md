@@ -1384,9 +1384,13 @@ towards it. A list that only exceeds what is left of the allowance is
 accepted within a day.
 
 While the cached CISA catalog is fresh, a catalog the box waits for sends one
-normal-priority notice (`CISA KEV list not taken yet — previous catalog
-kept`), not the nightly priority-1 alert. You hear again when the reason
-changes or the catalog goes stale.
+normal-priority notice (`CISA KEV list not taken yet`), not the nightly
+priority-1 alert, also when a later source answered. Until the box takes the
+list, CVEs that only it adds are not counted. You hear again when the reason
+changes or the catalog goes stale. A source that serves full and short lists
+in turn is not told about each time: the notice repeats only after a
+correction was taken, or 10 days without that reason. The `kev-watch` row of
+`health` shows the wait meanwhile.
 
 Accepted removals are logged and recorded as withdrawn (below). For CISA's
 catalog the run also sends a normal-priority notice, `CISA KEV no longer
@@ -1414,7 +1418,17 @@ not take it, the next scan sends it again. To accept the withdrawal, run `boxmun
 quarantine of it is not held for that CVE again. A scan or release whose
 images no longer contain the withdrawn CVEs is a fix, and lifts the
 quarantine as usual. When an accepted catalog lists the CVE again, its
-withdrawal record is dropped. If `withdrawn.json` cannot be read, scans
+withdrawal record is dropped.
+
+A list can be refreshed while a scan runs. Before a quarantine is lifted (by
+a scan, `security resume`, a deploy or autofix), and before the deploy guard
+lets a release through, the box reads the lists and the withdrawals again. If
+a CVE the scan found was listed meanwhile, the quarantine stays, whatever the
+posture, and the next scan, resume or deploy judges it. It also stays, and
+the message says why, when the lists cannot be read or another refresh holds
+them for more than 30 seconds.
+
+If `withdrawn.json` cannot be read, scans
 keep every cleared quarantine, and refreshes are rejected (priority 1),
 until root repairs or removes the file. If it cannot be written, free space
 and keep the file: it holds the records that keep quarantines in place.
@@ -2233,7 +2247,7 @@ several findings are involved the title names the worst and adds
 | `[<hostname>] CVE policy enforcement begins in <N>h` (one-time) | priority-1 |
 | `[<hostname>] CISA KEV feed stale — exploitation defense degraded` | priority-1 |
 | `[<hostname>] CISA KEV refresh rejected — previous catalog kept` | priority-1 |
-| `[<hostname>] CISA KEV list not taken yet — previous catalog kept` (cached CVEs are missing from it; once per reason) | normal |
+| `[<hostname>] CISA KEV list not taken yet` (cached CVEs are missing from it; once per reason) | normal |
 | `[<hostname>] CISA KEV no longer lists <N> CVEs` (a correction, accepted) | normal |
 | `[boxmunge:<project>] Quarantine kept — CISA KEV withdrew <CVE>` (once; `security resume` accepts it) | priority-1 |
 | `[<hostname>] CVE scan incomplete — <N> projects not fully scanned` | priority-1 |

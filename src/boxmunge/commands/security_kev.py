@@ -3,7 +3,7 @@
 run, load it, and alert on what the refresh found."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from boxmunge.cve.alerting import (
     Alert,
@@ -60,7 +60,7 @@ def refresh_kev_and_alert(paths: BoxPaths, now: datetime, *, nightly: bool = Tru
         return kev
     stale_reason = kev.stale_reason(now.date())
     if stale_reason is None and not refresh.needs_alert:
-        _tell_waiting(paths, kev, refresh)
+        _tell_waiting(paths, kev, refresh, now.date())
         return kev
     if stale_reason is not None and _all_lagging(refresh):
         stale_reason += ("; every source answered this run, but with a catalog "
@@ -86,21 +86,23 @@ def refresh_kev_and_alert(paths: BoxPaths, now: datetime, *, nightly: bool = Tru
     return kev
 
 
-def _tell_waiting(paths: BoxPaths, kev: KevCatalog, refresh: KevRefresh) -> None:
-    """Tell the owner about each wait not told yet, or told with another
-    cause; recorded once delivered."""
-    new = [(f.source, f.waiting) for f in refresh.waiting
-           if f.waiting and told(paths, f.source) != f.waiting.cause]
-    if not new:
-        return
-    lines = [f"{source}: {waiting_text(w.why, w.cause, w.settles, source, stale=False)}."
-             for source, w in new]
-    if not _send(paths, format_kev_waiting_alert(kev, lines)):
+def _tell_waiting(paths: BoxPaths, kev: KevCatalog, refresh: KevRefresh,
+                  today: date) -> None:
+    """Tell the owner about each wait not told yet, also when another source
+    answered; recorded once delivered."""
+    waits = [(f.source, f.waiting) for f in refresh.waiting if f.waiting]
+    new = [(source, w) for source, w in waits if w.cause not in told(paths, source, today)]
+    if new:
+        lines = [f"{source}: {waiting_text(w.why, w.cause, w.settles, source, stale=False)}."
+                 for source, w in new]
+        if not _send(paths, format_kev_waiting_alert(kev, lines)):
+            waits = [w for w in waits if w not in new]
+    if not waits:
         return
     try:
         with lists_lock(paths):
-            for source, w in new:
-                note_told(paths, source, w.cause)
+            for source, w in waits:
+                note_told(paths, source, w.cause, today)
     except KevLockError as e:
         log_warning("cve-scan", f"KEV wait told but not noted, so it is told again: {e}",
                     paths, project=None)

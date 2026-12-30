@@ -101,6 +101,7 @@ def download(url: str, *, etag: str | None = None, last_modified: str | None = N
     return Downloaded(body, got.get("ETag"), got.get("Last-Modified"))
 
 
+RETRY_ADVICE = "The next refresh tries again"
 CACHE_ADVICE = "Free space on the box's disk; the next refresh tries again"
 
 

@@ -190,17 +190,24 @@ def _why_not_refreshed(paths: BoxPaths, url: str, *, stale: bool) -> str:
 
 
 def _cisa_waits(paths: BoxPaths, now: datetime) -> tuple[str, bool]:
-    """(the row's words on a CISA catalog the box waits to take, whether the
-    cached one is stale); ("", False) when there is none. Its other failures
-    have their own nightly alert."""
+    """(the row's words on a CISA catalog the box waits to take, or could not
+    lock the lists for, whether the cached one is stale); ("", False) when
+    there is none. A wait counts when another source answered too. Its other
+    failures have their own nightly alert."""
     kev = load_kev(paths)
     stale = kev.stale_reason(now.date())
-    for url in kev_config(paths).sources:
+    sources = kev_config(paths).sources
+    for i, url in enumerate(sources):
         try:
             failure = last_failure(paths, url)
         except StateError:
             return "", False  # the EU row names the file
-        if failure and failure.cause and (kev.fetched_at is None or failure.at > kev.fetched_at):
+        if failure is None:
+            continue
+        # Over once this source, or one ranked above it, was cached since.
+        settled = (kev.fetched_at is not None and failure.at <= kev.fetched_at
+                   and kev.source in sources[:i + 1])
+        if not settled and (stale or now - failure.at <= timedelta(days=1)):
             why = _why_not_refreshed(paths, url, stale=stale is not None)
             return (f"cisa_kev not usable: {stale}{why}" if stale
                     else f"cisa_kev still usable{why}"), stale is not None
