@@ -4037,7 +4037,8 @@ its projects, says since when, and gives the same fix as the `identity` row. It 
 checks in a row, at least four minutes apart, find the problem (four when the service or a realm is still
 starting, a restart of the unit is under way, or a realm's restore is finishing; for that last case the
 alert says to let the restore finish if it is still running). For a start-up, the alert says that sign-in
-*may* be down: a realm whose data is up to date is served meanwhile. It repeats at most once a day while the
+*may* be down: a realm whose data is up to date is served meanwhile. It says the same of a realm whose
+data the service can't check just now; if sign-in then does go down, it alerts at once. It repeats at most once a day while the
 problem lasts, and sends one "Sign-in works again" notice when it ends; if the problem comes back
 before that notice was delivered, it alerts again after two checks. When the service comes back and a
 realm is still down, the service's notice waits until that realm has been told, and names only the

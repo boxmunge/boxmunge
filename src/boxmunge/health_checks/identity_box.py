@@ -83,6 +83,16 @@ START_UP_WAITS = ("Sign-in goes on for realms whose data is already up to date; 
                   "updated is unavailable until then. Deploys, restores and every other change wait until it is done.")
 
 
+def start_up_text(warnings: list[dict]) -> tuple[str, str]:
+    """What start-up work that takes long means, with what the service says about it, and the
+    fix. Its last try may have failed, so this never says that it ends by itself."""
+    said = "".join(f" It says: {safe_text.line(w['message'])}" for w in warnings if w["code"] == ADMIN_STARTING)
+    return (f"{START_UP_WAITS} A member or realm removal that was interrupted when the service last stopped may not "
+            f"take effect until then.{said}",
+            f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')} shows what it is doing; if it makes no "
+            f"progress, {RESTART}")
+
+
 def starting_findings(started_at: datetime, now: datetime, warnings: list[dict], found: Findings) -> None:
     """The start-up work after a start: normally seconds, so a note, and a warning once it
     has taken START_UP_SLOW_AFTER, with what the service says about it (why its last try
@@ -91,13 +101,25 @@ def starting_findings(started_at: datetime, now: datetime, warnings: list[dict],
     if now - started_at < START_UP_SLOW_AFTER:
         found.notes.append(f"The identity service is finishing its start-up work. {START_UP_WAITS}")
         return
-    said = "".join(f" It says: {safe_text.line(w['message'])}" for w in warnings if w["code"] == ADMIN_STARTING)
+    text, fix = start_up_text(warnings)
     found.add("warn", f"The identity service has been at its start-up work for "
-                      f"{int((now - started_at).total_seconds() // 60)} minutes, normally seconds. {START_UP_WAITS} "
-                      f"A member or realm removal that was interrupted when the service last stopped may not take "
-                      f"effect until then.{said}",
-              f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')} shows what it is doing; if it makes no "
-              f"progress, {RESTART}")
+                      f"{int((now - started_at).total_seconds() // 60)} minutes, normally seconds. {text}", fix)
+
+
+def unsettled_text(row: dict) -> tuple[str, str]:
+    """What it means that a realm stays `starting` by itself, and what the owner does about it."""
+    name = row["realm"]
+    said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"]
+                   if w["code"] in (STORE_UNSETTLED, UNREADABLE))
+    if not said and any(w["code"] == NOT_READ_IN_TIME for w in row["warnings"]):
+        return ("The identity service ran out of time before it got to it, which says nothing about the data. "
+                "Sign-ins, deploys and admin changes most likely go on.",
+                "check what else uses the disk that holds the identity data")
+    return (f"Until it can, deploys and admin changes in this realm are refused and it gets no new snapshot. "
+            f"Sign-ins go on for now, but may stop with a maintenance page.{said}",
+            f"check the disk that holds the identity data ({as_root('dmesg')} shows disk errors) and "
+            f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')}; if the data is damaged, "
+            f"{as_root(f'boxmunge-server identity restore {name}')}")
 
 
 def unsettled_findings(row: dict, before: str | None, found: Findings) -> None:
@@ -114,13 +136,8 @@ def unsettled_findings(row: dict, before: str | None, found: Findings) -> None:
     if before is None or text not in before or (NOT_READ_IN_TIME in codes and STORE_UNSETTLED not in codes):
         found.notes.append(f"{text}; the identity service tries again by itself.")
         return
-    said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"] if w["code"] == STORE_UNSETTLED)
-    found.add("warn", f"{text}, and could not at the last check either. Until it can, deploys and admin changes "
-                      f"in this realm are refused and it gets no new snapshot. Sign-ins go on for now, but may stop "
-                      f"with a maintenance page.{said}",
-              f"check the disk that holds the identity data ({as_root('dmesg')} shows disk errors) and "
-              f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')}; if the data is damaged, "
-              f"{as_root(f'boxmunge-server identity restore {name}')}")
+    meaning, fix = unsettled_text(row)
+    found.add("warn", f"{text}, and could not at the last check either. {meaning}", fix)
 
 
 def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=None) -> dict:

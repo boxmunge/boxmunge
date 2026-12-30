@@ -22,7 +22,7 @@ from boxmunge.health_checks import identity_box, identity_journal, identity_star
 from boxmunge.health_checks.identity_findings import Findings as _Findings, as_root, utc as _utc
 from boxmunge.identity import gate_probe, host_paths, realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal
-from boxmunge.identity.idp_starting import ADMIN_STARTING, STARTING, STARTING_SIGN_IN, service_starting
+from boxmunge.identity.idp_starting import ADMIN_STARTING, STARTING, service_starting
 from boxmunge.identity.image_check import ImageRefused
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.identity.service import ServiceError
@@ -174,8 +174,8 @@ def _instance_warning(w: dict, found: _Findings) -> None:
 
 def not_serving(realm: str, state: str | None, restoring: bool | None = None) -> tuple[str, str]:
     """What is wrong with a live realm and what the owner does about it, in one sentence each:
-    `state` is its state in the service's health (any state of the contract but `ready`), or None
-    when the service does not have it. `restoring`: the owner's restore of it is known unfinished
+    `state` is its state in the service's health (any state of the contract but `ready` and
+    `starting`, see identity_box.unsettled_text), or None when the service does not have it. `restoring`: the owner's restore of it is known unfinished
     (True), known not to be (False), or not known (None), for `awaiting_finalise`."""
     if state is None:
         return f"Realm {realm} is in boxmunge's records but the identity service does not have it.", _reconcile(realm)
@@ -190,9 +190,6 @@ def not_serving(realm: str, state: str | None, restoring: bool | None = None) ->
                 f"The identity service tries again at every start.", identity_box.ROLLBACK)
     if state == identity_start_up.START_UP_FAILED:
         return identity_start_up.set_aside_text(realm), identity_start_up.set_aside_fix(_restore(realm))
-    if state == "starting":
-        return (f"Realm {realm} is still starting. {STARTING_SIGN_IN}",
-                "nothing to run: it finishes by itself; if it stays so, boxmunge health says why")
     if state != "awaiting_finalise":   # a state a later contract adds: said plainly, never a crash
         return f"Realm {realm} is {state.replace('_', ' ')} and is not serving sign-ins.", _restore(realm)
     again = f"{_restore(realm, '<snapshot>')} (without a snapshot it lists them)"

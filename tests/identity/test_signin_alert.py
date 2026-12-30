@@ -36,12 +36,15 @@ class Idp:
 
     def __init__(self, **states):
         self.states, self.answers, self.warnings = states, True, []
+        self.realm_warnings = [{"code": "store_unsettled", "message": "read failed"}]
 
     def call(self, op, args):
         assert op == "health"
         if not self.answers:
             raise IdentityRefusal("connect", "internal", None, "Can't reach the identity service.", "Check it.")
-        return {"warnings": self.warnings, "realms": [{"realm": n, "state": s} for n, s in self.states.items()]}
+        return {"warnings": self.warnings, "realms": [
+            {"realm": n, "state": s, "warnings": self.realm_warnings if s == "starting" else []}
+            for n, s in self.states.items()]}
 
 
 class Sent:
@@ -204,7 +207,9 @@ def test_starting_needs_four_looks_in_a_row(one, sent):
         tick(one, minutes, idp)
     assert sent.mail == []
     tick(one, 15, idp)
-    assert len(sent.mail) == 1 and "starting" in sent.mail[0]["body"]
+    (mail,) = sent.mail
+    assert "could not be checked" in mail["body"] and "boxmunge-server identity restore shop" in mail["body"]
+    assert "by itself" not in mail["body"]      # it may not: its store can't be read
 
 
 def test_the_service_at_its_start_up_work_is_a_starting_outage_and_realms_are_not_judged(one, sent):
@@ -446,8 +451,9 @@ STATES = [
     ("journal_too_new", "Realm shop's journal is newer than the identity service, so it is not being served."),
     ("start_up_failed", "Realm shop is set aside: the identity service stopped twice while it was starting this "
                         "realm. Its data is kept, visitors see a maintenance page, and the other realms go on."),
-    ("starting", "Realm shop is still starting. Sign-in to it goes on if its data is already up to date; if its "
-                 "data still has to be updated, it is unavailable until then."),
+    ("starting", "Realm shop's data could not be checked at several checks in a row. Until it can, deploys and admin "
+                 "changes in this realm are refused and it gets no new snapshot. Sign-ins go on for now, but may stop "
+                 "with a maintenance page. It says: read failed"),
 ]
 
 
@@ -637,3 +643,83 @@ def test_an_answer_that_breaks_the_contract_is_a_service_outage(one, sent):
 def test_a_state_the_text_does_not_know_is_said_plainly_and_does_not_crash_the_health_row():
     from boxmunge.health_checks.identity import not_serving
     assert not_serving("shop", "later_state")[0] == "Realm shop is later state and is not serving sign-ins."
+
+
+@pytest.mark.parametrize("code, says", [
+    ("store_unreadable", "It says: m"), ("store_not_read_in_time", "which says nothing about the data")])
+def test_a_realm_that_stays_starting_says_what_the_service_says(one, sent, code, says):
+    idp = Idp(shop="starting")
+    idp.realm_warnings = [{"code": code, "message": "m"}]
+    for minutes in range(0, 20, 5):
+        tick(one, minutes, idp)
+    (mail,) = sent.mail
+    assert says in mail["body"] and ("identity restore" in mail["body"]) == (code == "store_unreadable")
+
+
+def _start_up() -> Idp:
+    idp = Idp(shop="starting")
+    idp.warnings = [{"code": "admin_starting", "message": "the last try failed"}]
+    return idp
+
+
+def _told_of_a_start_up(box, sent) -> None:
+    for minutes in range(0, 20, 5):
+        tick(box, minutes, _start_up())
+    assert titles(sent) == ["Sign-in may be down"]
+    assert "the last try failed" in sent.mail[0]["body"] and "by itself" not in sent.mail[0]["body"]
+
+
+def test_a_service_that_stops_after_a_start_up_alert_is_told_at_once_and_then_daily(one, sent):
+    _told_of_a_start_up(one, sent)
+    for minutes in range(20, 23 * 60, 5):
+        tick(one, minutes, _start_up(), statuses=FRONT_DOWN)
+    assert titles(sent)[1:] == ["Sign-in is down"]
+    assert "partial" not in record(one)["service"]
+    tick(one, 20 + 24 * 60, _start_up(), statuses=FRONT_DOWN)
+    assert titles(sent)[2:] == ["Sign-in is still down"]
+
+
+def test_a_realm_that_goes_from_starting_to_not_served_is_told_at_once(one, sent):
+    for minutes in range(0, 20, 5):
+        tick(one, minutes, Idp(shop="starting"))
+    sent.delivers = False
+    tick(one, 20, Idp(shop="store_not_migrated"))
+    sent.delivers = True
+    tick(one, 25, Idp(shop="store_not_migrated"))
+    tick(one, 30, Idp(shop="store_not_migrated"))
+    assert titles(sent) == ["Sign-in may be down for realm shop", *["Sign-in is down for realm shop"] * 2]
+
+
+def test_a_full_outage_that_becomes_a_start_up_is_not_told_again(one, sent):
+    for minutes in (0, 5):
+        tick(one, minutes, Idp(shop="ready"), statuses=FRONT_DOWN)
+    for minutes in range(10, 60, 5):
+        tick(one, minutes, _start_up())
+    tick(one, 60, Idp(shop="ready"))
+    assert titles(sent) == ["Sign-in is down", "Sign-in works again"] and "it had been down since" in sent.mail[1]["body"]
+
+
+def test_the_notice_after_a_start_up_alert_does_not_say_sign_in_was_down(one, sent):
+    _told_of_a_start_up(one, sent)
+    tick(one, 20, Idp(shop="ready"))
+    assert titles(sent)[1:] == ["Sign-in works again"]
+    assert "it may have been down since 2026-12-27 03:00 UTC" in sent.mail[1]["body"]
+    assert "had been" not in sent.mail[1]["body"]
+
+
+def test_a_realm_down_and_one_starting_are_named_apart(two, sent):
+    for minutes in (0, 5):
+        tick(two, minutes, Idp(shop="ready", forum="starting"))
+    for minutes in (10, 15):
+        tick(two, minutes, Idp(shop="store_too_new", forum="starting"))
+    assert titles(sent) == ["Sign-in is down for realm shop and may be down for realm forum"]
+
+
+def test_a_record_from_before_partial_was_kept_counts_as_a_full_alert(one, sent):
+    for minutes in (0, 5):
+        tick(one, minutes, Idp(shop="store_too_new"))
+    assert "partial" not in record(one)["realm:shop"]
+    tick(one, 10, Idp(shop="store_not_migrated"))
+    tick(one, 15, Idp(shop="ready"))
+    assert titles(sent) == ["Sign-in is down for realm shop", "Sign-in works again"]
+    assert "it had been down since" in sent.mail[1]["body"]
