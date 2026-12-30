@@ -34,6 +34,7 @@ SERVICE_DIRS = {
     "export": (ADMIN, ADMIN, 0o700),
     "keys": (SIGNER, SIGNER, 0o700),
 }
+WITNESS_FILE_MODE = 0o640   # what admin gives each record in witness/ (contract §3.3)
 RUN_DIRS = {"signer": (SIGNER, GROUP, 0o750), "admin": (ADMIN, ADMIN, 0o700)}
 
 
@@ -71,6 +72,11 @@ def realm_stores_dir(paths) -> Path:
 
 def journal_dir(paths) -> Path:
     return identity_root(paths) / "journal"
+
+
+def witness_dir(paths) -> Path:
+    """`witness/`: the identity service's records of each realm (`<realm_id>.gen`, `.head`, `.intent`)."""
+    return identity_root(paths) / "witness"
 
 
 def export_dir(paths) -> Path:

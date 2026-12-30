@@ -5,7 +5,9 @@ Each tick, on a box with a live realm, makes one look (while no restore or image
 service) and finds the outages: `service` (a container is not running, a restore left the service
 stopped, or the admin socket does not answer `health`; realms are then not judged) and
 `realm:<name>` (a live realm whose health state is neither ready nor starting, or that the service
-does not have). `starting` is a slower outage under the same key. An outage is alerted after
+does not have, or whose records it can't read, whatever its state says: the service then refuses
+the realm). A record directory that can't be searched stops every realm, so that is `service`.
+`starting` is a slower outage under the same key. An outage is alerted after
 LOOKS looks in a row (LOOKS_STARTING for the slower kind: a service or realm that is starting,
 a unit that is being restarted, a restore that is finishing), repeated every REPEAT while it lasts, and
 ends with one "works again" notice. Everything due in one tick is one alert. An alert counts as
@@ -20,7 +22,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from boxmunge import safe_text
-from boxmunge.health_checks import identity_box
+from boxmunge.health_checks import identity_box, identity_intent, identity_witness
 from boxmunge.health_checks.identity import not_serving
 from boxmunge.health_checks.identity_findings import logs, utc
 from boxmunge.identity import host_paths, idp_heal, maintenance, realms
@@ -36,6 +38,8 @@ COMPONENT = "identity-signin"
 SERVICE = rec.SERVICE
 Outage = rec.Outage
 MORE = "`boxmunge health` shows more."
+# The steps for a record that can't be read are longer than a push message, and half of them do harm.
+RECORD_STEPS = "leave the record where it is, and follow the steps that `sudo boxmunge-server health` prints"
 
 
 # ---- one look --------------------------------------------------------------------------------
@@ -62,6 +66,12 @@ def _unfinished(paths) -> set[str] | None:
         return None
 
 
+def _witness(paths, live: dict) -> identity_witness.Look:
+    """What the host shows of the service's records. When it can't be told, the identity row of
+    health says so; here it is no evidence that sign-in is down."""
+    return identity_witness.look(paths, live)
+
+
 def _containers_down(paths, marker: dict | None, down: list[str], systemctl: Callable) -> Outage:
     if marker is None:
         unit = systemctl("show", "--property=ActiveState", "--value", host_paths.UNIT).stdout.strip()
@@ -75,7 +85,26 @@ def _containers_down(paths, marker: dict | None, down: list[str], systemctl: Cal
     return Outage(what, identity_box.heal_fix(state, ", ".join(down) or "its containers"))
 
 
-def _realm_outage(paths, name: str, row: dict | None, unfinished: Callable) -> Outage:
+def _stopped(problem: identity_witness.Problem) -> Outage:
+    """front refuses what it can't read; what only admin can't read leaves sign-in going for now."""
+    return Outage(problem.what, problem.fix, partial=not problem.front)
+
+
+def _refused(paths, name: str, entry: dict, row: dict | None, seen: identity_witness.Look) -> Outage | None:
+    """A realm refused for its records, or half retired: what its state alone doesn't say, or
+    says with another fix. None for a realm whose state is the better answer."""
+    if row is None or row["state"] not in ("ready", STARTING, "awaiting_finalise"):
+        return None
+    if (half_retired := identity_intent.half_retired(row)) is not None:
+        return Outage(*half_retired)
+    stopping = sorted((p for p in seen.realms.get(name, []) if p.front or p.admin), key=lambda p: not p.front)
+    if stopping:
+        return _stopped(stopping[0])
+    unreadable = identity_intent.unreadable(row, identity_witness.record_path(paths, entry["id"]), seen)
+    return None if unreadable is None else Outage(unreadable[0], RECORD_STEPS)
+
+
+def _realm_outage(paths, name: str, row: dict | None, unfinished: Callable, seen: identity_witness.Look) -> Outage:
     state = row and row["state"]
     if state == STARTING:       # by itself: the service can't check its data
         meaning, fix = identity_box.unsettled_text(row)
@@ -88,12 +117,14 @@ def _realm_outage(paths, name: str, row: dict | None, unfinished: Callable) -> O
     sentence, fix = not_serving(name, state, restoring)
     if restoring:
         fix = f"if the restore is still running, let it finish; otherwise {fix}"
+    elif state == "awaiting_finalise":
+        fix = seen.before_restoring() + fix
     # A restore's finalise can take a quarter of an hour: slow, like a start-up.
     return Outage(sentence, fix, starting=state == "awaiting_finalise" and restoring is not False)
 
 
 def _look(paths, live: dict, systemctl: Callable, statuses: Callable, client: AdminClient,
-          unfinished: Callable) -> dict[str, Outage]:
+          unfinished: Callable, witness: Callable) -> dict[str, Outage]:
     try:
         marker = maintenance.left_stopped(paths)
     except StateError as e:
@@ -105,6 +136,9 @@ def _look(paths, live: dict, systemctl: Callable, statuses: Callable, client: Ad
                                 identity_box.DOCKER_FIX)}
     if marker is not None or down:
         return {SERVICE: _containers_down(paths, marker, down, systemctl)}
+    seen = witness(paths, live)
+    if seen.directory is not None and (seen.directory.front or seen.directory.admin):
+        return {SERVICE: _stopped(seen.directory)}
     try:
         health = client.call("health", {})
     except (IdentityRefusal, OSError) as e:    # no answer, or one that breaks the contract (IdentityRefusal)
@@ -112,13 +146,16 @@ def _look(paths, live: dict, systemctl: Callable, statuses: Callable, client: Ad
         return {SERVICE: Outage(f"The identity service's containers run, but it gives no usable answer "
                                 f"({safe_text.line(reason, 200).rstrip('.')}).",
                                 f"{identity_box.RESTART}; if that does not help, {logs(host_paths.UNIT)}")}
+    rows = {row["realm"]: row for row in health["realms"]}
+    refused = {f"realm:{name}": outage for name, entry in sorted(live.items())
+               if (outage := _refused(paths, name, entry, rows.get(name), seen)) is not None}
     if service_starting(health):
         text, fix = identity_box.start_up_text(health["warnings"])
         return {SERVICE: Outage(f"The identity service is still at its start-up work, which normally takes seconds. {text}",
-                                fix, starting=True, partial=True)}
-    rows = {row["realm"]: row for row in health["realms"]}
-    return {f"realm:{name}": _realm_outage(paths, name, rows.get(name), unfinished)
-            for name in sorted(live) if name not in rows or rows[name]["state"] != "ready"}
+                                fix, starting=True, partial=True), **refused}
+    down = [name for name in sorted(live) if f"realm:{name}" not in refused
+            and (name not in rows or rows[name]["state"] != "ready")]
+    return refused | {f"realm:{name}": _realm_outage(paths, name, rows.get(name), unfinished, seen) for name in down}
 
 
 # ---- the texts ---------------------------------------------------------------------------------
@@ -156,7 +193,7 @@ def _title(due: list[str], entries: dict, outages: dict[str, Outage]) -> str:
 
 def tick(paths, *, now: datetime | None = None, systemctl: Callable = idp_heal._systemctl,
          statuses: Callable = _statuses, client: AdminClient | None = None,
-         unfinished: Callable = _unfinished) -> None:
+         unfinished: Callable = _unfinished, witness: Callable = _witness) -> None:
     """One tick's look and what follows from it. Run as root, never read-only."""
     now = now or datetime.now(timezone.utc)
     doc = rec.load(paths)
@@ -174,7 +211,7 @@ def tick(paths, *, now: datetime | None = None, systemctl: Callable = idp_heal._
         if client is None:
             from boxmunge.commands.identity_ensure import admin_client
             client = admin_client("operator:supervisor")
-        outages = _look(paths, live, systemctl, statuses, client, unfinished)
+        outages = _look(paths, live, systemctl, statuses, client, unfinished, witness)
     new, due, ended = rec.count(doc.get("outages", {}), outages, live, now)
     if due:
         body = "\n".join([*(_paragraph(k, outages[k], new[k], live) for k in due), MORE])
