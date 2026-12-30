@@ -15,9 +15,10 @@ minor line (see boxmunge.release_selection). Every result also carries
 why, or None; ``manual``: the offered newest release when auto-update will
 not install it and it is not ``blocked`` (an ordinary release that needs a
 manual upgrade), or None; and ``track``: when the newest release is on a newer
-track (a breaking release or a major version is in the way), the block
-``reason`` that names the track, and ``exhausted``, true when the answer
-holds no newer release this box can reach; else None.
+track (a breaking release or a major version is in the way), the ``reason``
+that names the track (the newest breaking release, or the major) and
+``exhausted``, true when the answer holds no newer release this box can
+reach; else None. ``track_unknown`` is true when the answer did not say.
 
 The version-check endpoint is asked first. Its answer also carries the
 releases its circuit breaker holds (``held``): a held release is never
@@ -226,17 +227,25 @@ def _endpoint_blocked(blocked: Any) -> dict[str, Any] | None:
 
 
 def _endpoint_track(result: dict[str, Any], held: list[str]) -> dict[str, Any]:
-    """{"track": ...} from the optional ``latest_track`` field. One this box
-    cannot read adds ``track_error``, which auto-update warns about: like
-    ``latest``, it only words a notice, so it must never stop an install."""
-    reason = result.get("latest_track")
+    """{"track": ...} from the optional ``latest_track`` field; null means no
+    newer track. An answer without the field, or with one this box cannot
+    read, does not say: ``track_unknown`` is true. The latter also adds
+    ``track_error``, which auto-update warns about: like ``latest``, the field
+    only words a notice, so it must never stop an install."""
+    if "latest_track" not in result:
+        return {"track": None, "track_unknown": True}
+    reason = result["latest_track"]
     if reason is None:
         return {"track": None}
     problem = reason_problem(reason)
     if problem is not None:
-        return {"track": None, "track_error": f"'latest_track' {problem}"}
+        return {"track": None, "track_unknown": True,
+                "track_error": f"'latest_track' {problem}"}
     # A held release besides `latest` is a reachable one, withdrawn for now.
-    reachable = result["security"] is not None or result["breakfix"] is not None or bool(held)
+    latest = result["latest"]
+    newest = latest.get("version") if isinstance(latest, dict) else None
+    reachable = (result["security"] is not None or result["breakfix"] is not None
+                 or any(version != newest for version in held))
     return {"track": {"reason": dict(reason), "exhausted": not reachable}}
 
 
@@ -277,7 +286,7 @@ def _read_endpoint(
     result: Any, mode: str, current: str,
 ) -> tuple[dict[str, Any] | None, list[str], dict[str, Any]]:
     """(candidate, held versions, {blocked, manual, track}) from a /v1/check
-    response; the last also has track_error when the track is unusable."""
+    response; the last also has track_unknown and track_error (_endpoint_track)."""
     if not isinstance(result, dict):
         raise EndpointContractError("response is not a JSON object")
     for field in ("security", "breakfix", "latest", "blocked"):

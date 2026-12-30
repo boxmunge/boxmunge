@@ -4,7 +4,7 @@
 Discovery reports ``manual`` when the newest release is one auto-update will
 not install and that is not a blocked security release, which has its own
 alert (boxmunge.blocked_update). Auto-update calls ``record_manual`` after
-every discovery. When the release is on a newer track, the notice is about
+every discovery that installs nothing, last. When the release is on a newer track, the notice is about
 the track (boxmunge.release_track). Otherwise (a box with
 ``auto_update.breakfix: false``, a historical feature release, or an answer
 that names no track):
@@ -56,7 +56,7 @@ def read_manual(paths: BoxPaths) -> dict[str, Any] | None:
         if raw is None:
             return None
         state = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (OSError, ValueError, RecursionError) as e:  # ValueError: a number too long too
         raise ManualStateError(f"{path}: unreadable: {e}") from e
     if not isinstance(state, dict) or set(state) != _STATE_KEYS:
         raise ManualStateError(f"{path}: expected keys {sorted(_STATE_KEYS)}")
@@ -88,9 +88,11 @@ def _write(paths: BoxPaths, version: str, alerted_at: str) -> None:
 def record_manual(paths: BoxPaths, result: dict[str, Any],
                   *, now: datetime | None = None) -> None:
     """Announce ``result["track"]`` or, without one, ``result["manual"]``
-    once; clear what no longer applies.
+    once; clear what no longer applies. An answer that does not say whether
+    there is a newer track leaves the recorded one as it is.
 
-    ``result`` is any non-error discover_update result.
+    ``result`` is any non-error discover_update result. Raises OSError when
+    the state cannot be written; the caller keeps that off everything else.
     """
     now = now or datetime.now(timezone.utc)
     manual, track = result["manual"], result["track"]
@@ -101,7 +103,8 @@ def record_manual(paths: BoxPaths, result: dict[str, Any],
         else:
             paths.platform_manual_update.unlink(missing_ok=True)
         return
-    paths.platform_update_track.unlink(missing_ok=True)
+    if not result.get("track_unknown"):
+        paths.platform_update_track.unlink(missing_ok=True)
     if manual is None:
         paths.platform_manual_update.unlink(missing_ok=True)
         return

@@ -11,6 +11,7 @@ import pytest
 
 from boxmunge.blocked_update import read_blocked_state
 from boxmunge.commands.auto_update_cmd import run_auto_update
+from boxmunge.health_checks.platform_updates import check_platform_updates
 from boxmunge.manual_update import read_manual, record_manual
 from boxmunge.release_track import TrackStateError, notice_text, read_track
 from boxmunge.version import write_installed_version
@@ -51,18 +52,20 @@ def sent():
         yield fake
 
 
-def test_the_notice_says_where_fixes_go_and_what_to_do():
-    text = notice_text(R13, "0.13.8", exhausted=True)
-    assert text == (
-        "This box's release track has no newer release it can install by itself. Fixes now go "
-        "to the newer track, which starts with release 0.13.0 (newest release: 0.13.8). Moving "
-        "to it is a manual upgrade: ask your agent to run `upgrade-howto`")
-    assert "major version 1" in notice_text({"major": 1}, "1.0.0", exhausted=True)
+def test_the_notice_says_why_it_is_manual_and_what_to_do():
+    assert notice_text(R13, "0.13.8", exhausted=True) == (
+        "This box's release track has no newer release it can install by itself. The newest "
+        "track starts with the breaking release 0.13.0 (newest release: 0.13.8). Automatic "
+        "updates never cross a breaking release, so moving to it is a manual upgrade: ask your "
+        "agent to run `upgrade-howto`")
+    major = notice_text({"major": 1}, "1.0.2", exhausted=True)
+    assert "The newest track is major version 1 (newest release: 1.0.2)" in major
+    assert "never cross a major version" in major and "breaking" not in major
 
 
 def test_no_claim_of_no_newer_releases_while_one_is_reachable():
     text = notice_text(R13, "0.13.8", exhausted=False)
-    assert "no newer release" not in text and "Fixes now go" not in text
+    assert "no newer release" not in text
     assert "manual upgrade" in text and "`upgrade-howto`" in text
 
 
@@ -124,15 +127,105 @@ def test_a_track_first_seen_on_a_security_release_is_announced_later(box, sent):
     assert len(sent.calls) == 1
 
 
-def test_no_track_clears_the_track_and_keeps_once_per_version(box, sent):
+def test_an_explicit_no_track_clears_the_track_and_keeps_once_per_version(box, sent):
     record_manual(box, _result("0.13.8"), now=T0)
-    # The service stops naming the track: 0.13.8 has been announced already.
     record_manual(box, _result("0.13.8", reason=None), now=T0)
     assert len(sent.calls) == 1 and not box.platform_update_track.exists()
     record_manual(box, _result("0.13.9", reason=None), now=T0)
     assert sent.calls[1]["title"] == "0.13.9 needs a manual upgrade"
     record_manual(box, _result(None, reason=None), now=T0)
     assert not box.platform_manual_update.exists()
+
+
+@pytest.mark.parametrize("version", ["0.13.8", None])
+def test_an_answer_that_does_not_say_keeps_the_track(box, sent, version):
+    """The field goes away and comes back within 30 days: nothing more is said."""
+    record_manual(box, _result("0.13.8"), now=T0)
+    kept = box.platform_update_track.read_text()
+    for day in (1, 2):
+        record_manual(box, {**_result(version, reason=None), "track_unknown": True},
+                      now=T0 + timedelta(days=day))
+        assert box.platform_update_track.read_text() == kept
+    record_manual(box, _result("0.13.8"), now=T0 + timedelta(days=3))
+    assert len(sent.calls) == 1
+    record_manual(box, _result("0.13.8"), now=T0 + timedelta(days=30))
+    assert len(sent.calls) == 2
+
+
+def test_a_second_track_is_announced_when_it_opens(box, sent):
+    r15 = {"breaking_release": "0.15.0"}
+    record_manual(box, _result("0.14.0"), now=T0)
+    for day, version in enumerate(["0.15.0", "0.15.1", "0.15.2"], start=1):
+        record_manual(box, _result(version, r15), now=T0 + timedelta(days=day))
+    assert len(sent.calls) == 2
+    assert "0.13.0" in sent.calls[0]["body"]
+    assert "breaking release 0.15.0" in sent.calls[1]["body"]
+    assert "0.13.0" not in sent.calls[1]["body"]
+
+
+def test_a_stored_time_later_than_now_is_due_and_rewritten(box, sent):
+    record_manual(box, _result(), now=T0 + timedelta(days=400))
+    record_manual(box, _result(), now=T0)
+    assert len(sent.calls) == 2 and read_track(box)["notified_at"] == T0.isoformat()
+    record_manual(box, _result(), now=T0 + timedelta(days=1))
+    assert len(sent.calls) == 2
+
+
+def test_nothing_is_sent_that_could_not_be_recorded(box, sent):
+    """Or it would go out again on every run."""
+    box.platform_update_track.mkdir()
+    with pytest.raises(OSError):
+        record_manual(box, _result(), now=T0)
+    assert sent.calls == []
+
+
+@pytest.fixture
+def log(box):
+    return lambda: [json.loads(line) for line in box.log_file.read_text().splitlines()]
+
+
+def test_a_failing_notice_never_stops_an_install(box, sent):
+    box.platform_update_track.mkdir()
+    offer = {**_result(), "action": "upgrade", **_offer("0.12.12", "security")}
+    with patch("boxmunge.upgrade_discovery.discover_update", return_value=offer), \
+            patch("os.execvp") as install:
+        run_auto_update(box)
+    install.assert_called_once()
+    assert sent.calls == []
+
+
+@pytest.mark.parametrize("action", ["up_to_date", "blocklisted"])
+def test_a_failing_notice_never_stops_the_security_alert(box, sent, log, capsys, action):
+    box.platform_update_track.mkdir()
+    blocked = {**_offer("0.13.1", "security"), "reason": R13}
+    result = {**_result("0.13.2", blocked=blocked), "action": action,
+              **({"version": "0.12.12", "class": "breakfix"} if action == "blocklisted" else {})}
+    with patch("boxmunge.upgrade_discovery.discover_update", return_value=result), \
+            patch("boxmunge.blocklisted_update.notify", return_value=True):
+        assert run_auto_update(box) == 0
+    assert [c["title"] for c in sent.calls] == ["Security release 0.13.1 needs a manual upgrade"]
+    assert "platform-update-track.json" in capsys.readouterr().err
+    assert any(e["level"] == "error" and "notice" in e["msg"] for e in log())
+    check = check_platform_updates(box)
+    assert check.status == "warn" and "platform-update-track.json" in check.detail
+
+
+def test_the_security_alert_goes_out_before_the_quiet_notice(box, sent):
+    blocked = {**_offer("0.13.1", "security"), "reason": R13}
+    with patch("boxmunge.upgrade_discovery.discover_update",
+               return_value=_result("0.13.2", blocked=blocked)):
+        run_auto_update(box)
+    assert [c["priority"] for c in sent.calls] == [1, -1]
+
+
+@pytest.mark.parametrize("raw", ["9" * 5000, "[" * 200_000,
+                                 '{"reason": {"major": ' + "9" * 5000 + "}}"])
+def test_unparsable_content_is_a_state_error_and_is_replaced(box, sent, capsys, raw):
+    box.platform_update_track.write_text(raw)
+    with pytest.raises(TrackStateError, match="platform-update-track.json"):
+        read_track(box)
+    record_manual(box, _result(), now=T0)
+    assert "replacing it" in capsys.readouterr().err and read_track(box)["reason"] == R13
 
 
 def test_the_older_state_file_keeps_its_shape_for_a_rollback(box, sent):

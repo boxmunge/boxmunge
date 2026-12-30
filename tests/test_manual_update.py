@@ -91,6 +91,13 @@ def test_corrupt_state_is_replaced_loudly(box, sent, capsys):
     assert len(sent.calls) == 1 and read_manual(box)["version"] == "0.12.0"
 
 
+@pytest.mark.parametrize("raw", ["9" * 5000, "[" * 200_000])
+def test_unparsable_content_is_a_state_error(box, raw):
+    box.platform_manual_update.write_text(raw)
+    with pytest.raises(ManualStateError):
+        read_manual(box)
+
+
 @pytest.mark.parametrize("state", [
     {"version": "0.12.0"}, {"version": "x", "alerted_at": T0.isoformat()},
     {"version": "0.12.0", "alerted_at": "yesterday"},

@@ -4,7 +4,7 @@
  "when": "after",
  "kind": "fact",
  "title": "Fewer alerts about releases that need a manual upgrade",
- "change": "A box that stays behind a breaking release no longer gets a priority-1 alert every day about ordinary releases it cannot install by itself. It sends one low-priority notice when a newer release track opens and a reminder at most every 30 days while it stays behind; new versions on that track send nothing. health shows the newer track in the platform-updates line, which stays ok. A security release that the box cannot install by itself still sends a priority-1 alert every day and keeps that line at a warning, also when ordinary releases follow it.",
+ "change": "A box that stays behind a breaking release no longer gets a priority-1 alert every day about ordinary releases it cannot install by itself. It sends one low-priority notice when a newer release track opens and a reminder at most every 30 days while it stays behind; further ordinary releases on that track send nothing, and the next breaking release opens a new track. health shows the newer track in the platform-updates line, which stays ok. A security release that the box cannot install by itself still sends a priority-1 alert every day and keeps that line at a warning, also when ordinary releases follow it.",
  "verify": "boxmunge health shows the platform-updates line as ok, unless a security release is out of reach or the line names another reason.",
  "files": [],
  "superseded_by": null,

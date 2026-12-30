@@ -111,6 +111,14 @@ class TestAlerting:
         assert len(notify.calls) == 1
         assert read_blocked_state(paths)["alerted"]["at"] == later.isoformat()
 
+    def test_a_stored_time_later_than_now_is_due_and_rewritten(self, paths):
+        """The clock was wrong when it was stored: never silent until then."""
+        _record(paths, _blocked(), now=T0 + timedelta(days=400))
+        notify = _record(paths, _blocked())
+        assert len(notify.calls) == 1
+        assert read_blocked_state(paths)["alerted"]["at"] == T0.isoformat()
+        assert _record(paths, _blocked(), now=T0 + timedelta(hours=1)).calls == []
+
     def test_new_blocked_version_alerts_at_once(self, paths):
         _record(paths, _blocked())
         notify = _record(paths, _blocked("0.11.3"), now=T0 + timedelta(hours=6))
@@ -158,7 +166,7 @@ class TestReadState:
         assert read_blocked_state(paths) is None
 
     @pytest.mark.parametrize("content", [
-        "{not json", "[]", json.dumps({"blocked": None}),
+        "{not json", "[]", "9" * 5000, "[" * 200_000, json.dumps({"blocked": None}),
         json.dumps({"checked_at": "x", "current_version": "0.1.0", "blocked": "0.2.0",
                     "alerted": None}),
         json.dumps({"checked_at": "x", "current_version": "0.1.0", "blocked": None,

@@ -28,9 +28,10 @@ A release is reachable from the caller when it has the caller's major
 version and no release in (caller, release] is breaking. It may be on a
 newer minor line. ``blocked`` names the newest security release that is not
 reachable, and why, so the box can alert its operator; ordinary releases that
-follow it do not hide it. ``latest_track`` says why ``latest`` is not
-reachable, if it is not: that names the newer track it belongs to, which the
-box mentions quietly. Boxes before 0.14.1 ignore the field.
+follow it do not hide it. When ``latest`` is not reachable, ``latest_track``
+names the track it is on (the newest breaking release up to it, or the major
+version), which the box mentions quietly; else it is null. Boxes before 0.14.1
+ignore the field.
 
 This module is pure (no Flask, no database) so the release lint
 (scripts/release_lint.py) validates releases.json with exactly these rules.
@@ -204,11 +205,18 @@ def find_blocked(releases: list[dict], caller: str) -> dict | None:
 
 
 def latest_track(releases: list[dict], caller: str) -> dict | None:
-    """Why auto-update may not move ``caller`` to the newest release: the
-    block reason that names the newer track it belongs to. None when it may,
-    or when nothing is newer."""
+    """The newer track the newest release is on, when auto-update may not
+    move ``caller`` to it: ``{"major": N}``, or ``{"breaking_release": V}``
+    naming the newest breaking release up to it (``block_reason`` names the
+    oldest). None when it may, or when nothing is newer."""
     latest = select_offers(releases, caller)["latest"]
-    return block_reason(releases, caller, latest["version"]) if latest else None
+    if latest is None:
+        return None
+    reason = block_reason(releases, caller, latest["version"])
+    if reason is None or "major" in reason:
+        return reason
+    newest = _newest(releases, lambda r: r["breaking"])
+    return {"breaking_release": newest["version"]}
 
 
 def apply_holds(

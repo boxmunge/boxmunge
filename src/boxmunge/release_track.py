@@ -3,9 +3,10 @@
 
 Once a breaking release (or a new major version) is out, every later release
 lies past it, so auto-update on this box installs none of them. The track is
-named by what is in the way (release_selection.block_reason for the newest
-release), never by a version number: not every X.Y.0 is breaking. It does
-not change as further releases come out on it.
+named by the newest breaking release, or by the major version
+(release_selection.latest_track), never by a version number: not every X.Y.0
+is breaking. It does not change as further ordinary releases come out on it;
+the next breaking release opens another.
 
 Moving on is the owner's decision, so the notice is quiet:
 
@@ -49,16 +50,16 @@ class TrackStateError(ValueError):
 
 def notice_text(reason: dict[str, Any], version: str, *, exhausted: bool) -> str:
     """The notice. ``exhausted``: the box can reach no newer release by itself."""
-    start = (f"major version {reason['major']}" if "major" in reason
-             else f"release {reason['breaking_release']}")
-    if exhausted:
-        return (f"This box's release track has no newer release it can install by itself. "
-                f"Fixes now go to the newer track, which starts with {start} (newest "
-                f"release: {version}). Moving to it is a manual upgrade: ask your agent to "
-                f"run `upgrade-howto`")
-    return (f"A newer release track, which starts with {start}, is out (newest release: "
-            f"{version}). This box does not move to it by itself. Moving to it is a manual "
-            f"upgrade: ask your agent to run `upgrade-howto`")
+    if "major" in reason:
+        track, border = f"is major version {reason['major']}", "major version"
+    else:
+        track = f"starts with the breaking release {reason['breaking_release']}"
+        border = "breaking release"
+    opening = ("This box's release track has no newer release it can install by itself. "
+               if exhausted else "A newer release track is out. ")
+    return (f"{opening}The newest track {track} (newest release: {version}). Automatic updates "
+            f"never cross a {border}, so moving to it is a manual upgrade: ask your agent to "
+            f"run `upgrade-howto`")
 
 
 def read_track(paths: BoxPaths) -> dict[str, Any] | None:
@@ -74,7 +75,7 @@ def read_track(paths: BoxPaths) -> dict[str, Any] | None:
         if raw is None:
             return None
         state = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (OSError, ValueError, RecursionError) as e:  # ValueError: a number too long too
         raise TrackStateError(f"{path}: unreadable: {e}") from e
     if not isinstance(state, dict) or set(state) != _STATE_KEYS:
         raise TrackStateError(f"{path}: expected keys {sorted(_STATE_KEYS)}")
@@ -118,6 +119,14 @@ def _previous(paths: BoxPaths) -> dict[str, Any] | None:
         return None
 
 
+def _due(notified_at: str | None, now: datetime) -> bool:
+    if notified_at is None:
+        return True
+    at = datetime.fromisoformat(notified_at)
+    # Later than now: the clock was wrong when it was stored.
+    return at > now or now - at >= REMIND_AFTER
+
+
 def record_track(paths: BoxPaths, track: dict[str, Any], manual: dict[str, Any] | None,
                  now: datetime) -> str | None:
     """Record ``track``, announcing it if a notice is due. Returns when it was
@@ -127,18 +136,24 @@ def record_track(paths: BoxPaths, track: dict[str, Any], manual: dict[str, Any] 
     previous = _previous(paths)
     notified_at = (previous["notified_at"]
                    if previous is not None and previous["reason"] == reason else None)
-    due = notified_at is None or now - datetime.fromisoformat(notified_at) >= REMIND_AFTER
-    if manual is not None and due:
+
+    def write() -> None:
+        atomic_write_text(paths.platform_update_track, json.dumps(
+            {"reason": reason, "version": manual["version"] if manual else None,
+             "exhausted": exhausted, "notified_at": notified_at}, indent=2) + "\n")
+
+    # Written before sending too: a notice that cannot be recorded would go
+    # out again on every run.
+    write()
+    if manual is not None and _due(notified_at, now):
         message = notice_text(reason, manual["version"], exhausted=exhausted)
         print(f"NOTE: {message}")
         if notify(paths, TITLE, f"{message}\n{manual['url']}", component=COMPONENT, priority=-1):
             notified_at = now.isoformat()
+            write()
             log_operation(COMPONENT, f"Alert sent: {message}", paths,
                           detail={"version": manual["version"], "track": reason})
         else:
             log_warning(COMPONENT, f"Alert not delivered ({message}); retrying on the next run",
                         paths)
-    atomic_write_text(paths.platform_update_track, json.dumps(
-        {"reason": reason, "version": manual["version"] if manual else None,
-         "exhausted": exhausted, "notified_at": notified_at}, indent=2) + "\n")
     return notified_at

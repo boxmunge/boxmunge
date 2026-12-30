@@ -49,7 +49,8 @@ def _offer(version, cls):
 
 def _endpoint(security=None, breakfix=None, latest=None, status="up_to_date", blocked=None):
     return _response({"status": status, "security": security,
-                      "breakfix": breakfix, "latest": latest, "blocked": blocked})
+                      "breakfix": breakfix, "latest": latest, "blocked": blocked,
+                      "latest_track": None})
 
 
 def _blocked(version="0.4.2", cls="security", reason=None):
@@ -571,6 +572,7 @@ class TestTrack:
         with patch("urllib.request.OpenerDirector.open", return_value=_response(payload)):
             result = discover_update(_setup(tmp_path), mode="breakfix")
         assert result["track"] is None and "track_error" not in result
+        assert result["track_unknown"] is True
         assert result["manual"]["version"] == "0.4.2"
 
     def test_an_ordinary_blocked_release_is_a_manual_one(self, tmp_path):
@@ -596,3 +598,8 @@ class TestTrack:
                            breakfix=_offer("0.3.2", "security"))
         assert result["action"] == "upgrade" and result["version"] == "0.3.2"
         assert result["track"] is None and "latest_track" in result["track_error"]
+        assert result["track_unknown"] is True
+
+    def test_an_explicit_null_is_no_track(self, tmp_path):
+        result = self._run(tmp_path, latest_track=None)
+        assert result["track"] is None and "track_unknown" not in result

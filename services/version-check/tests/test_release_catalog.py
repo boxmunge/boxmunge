@@ -225,7 +225,8 @@ class TestCrossLine:
         assert data["blocked"]["version"] == "0.13.1"
         assert data["blocked"]["class"] == "security"
         assert data["blocked"]["reason"] == {"breaking_release": "0.12.0"}
-        assert data["latest_track"] == {"breaking_release": "0.12.0"}
+        # The track is named by the newest breaking release, not the first.
+        assert data["latest_track"] == {"breaking_release": "0.13.0"}
 
     def test_breaking_release_at_or_below_caller_does_not_block(self) -> None:
         catalog = [_rel("0.11.3", "security"), _rel("0.11.0", "feature", breaking=True)]

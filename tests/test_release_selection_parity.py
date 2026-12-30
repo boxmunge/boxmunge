@@ -72,6 +72,10 @@ ORDINARY = [
 SECURITY_THEN_ORDINARY = [
     *ORDINARY[:2], ("0.13.1", "security", False), ("0.13.2", "breakfix", False)]
 
+# `blocked` names the first breaking release in the way, the track the newest.
+TWO_TRACKS = [*SECURITY_THEN_ORDINARY, ("0.14.0", "breakfix", False),
+              ("0.15.0", "breakfix", True), ("0.15.1", "breakfix", False)]
+
 # (name, releases, caller, security, breakfix, blocked version, blocked reason, track of the newest release)
 SCENARIOS = [
     ("same line", LINES, "0.10.3", "0.11.2", "0.11.2", "1.0.1",
@@ -95,6 +99,10 @@ SCENARIOS = [
      None, None, None),
     ("a security release below an ordinary one", SECURITY_THEN_ORDINARY, "0.12.11", None, None,
      "0.13.1", {"breaking_release": "0.13.0"}, {"breaking_release": "0.13.0"}),
+    ("two newer tracks", TWO_TRACKS, "0.12.11", None, None, "0.13.1",
+     {"breaking_release": "0.13.0"}, {"breaking_release": "0.15.0"}),
+    ("on the first of two newer tracks", TWO_TRACKS, "0.13.0", "0.13.1", "0.14.0", None, None,
+     {"breaking_release": "0.15.0"}),
     ("an ordinary release in a new major version",
      [("0.12.2", "breakfix", False), ("1.0.0", "breakfix", True)], "0.12.2", None, None,
      None, None, {"major": 1}),
@@ -231,11 +239,26 @@ HOLD_SCENARIOS = [
     (LINES, "0.12.0", {"0.12.1", "0.12.2"}),
     (LINES, "0.12.1", {"0.12.2"}),
     (BREAKING_SECURITY, "0.21.0", {"0.21.1"}),
+    (LINES[:8], "0.11.0", {"0.11.2"}),
+    (TWO_TRACKS, "0.12.11", {"0.15.1"}),
+    (TWO_TRACKS, "0.13.0", {"0.14.0"}),
 ]
 
 
+def test_a_withdrawn_reachable_release_keeps_the_track_from_being_exhausted(tmp_path):
+    entries = _service_entries(TWO_TRACKS)
+    for held, exhausted in (({"0.14.0", "0.13.1"}, False), ({"0.15.1"}, True)):
+        caller = "0.13.0" if not exhausted else "0.12.11"
+        body = _answer(entries, caller, held.__contains__)
+        with patch("urllib.request.OpenerDirector.open", return_value=_response(body)):
+            result = discover_update(_box(tmp_path / caller, caller), mode="breakfix")
+        assert result["track"] == {"reason": {"breaking_release": "0.15.0"},
+                                   "exhausted": exhausted}
+
+
 def _outcome(result):
-    return (result["action"], result.get("version"), result.get("held"))
+    return tuple(result.get(key) for key in (
+        "action", "version", "held", "blocked", "manual", "track"))
 
 
 @pytest.mark.parametrize("releases,caller,held", HOLD_SCENARIOS,

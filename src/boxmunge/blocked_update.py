@@ -49,7 +49,7 @@ def read_blocked_state(paths: BoxPaths) -> dict[str, Any] | None:
         if raw is None:
             return None
         state = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (OSError, ValueError, RecursionError) as e:  # ValueError: a number too long too
         raise BlockedStateError(f"{path}: unreadable: {e}") from e
     if not isinstance(state, dict) or set(state) != _STATE_KEYS:
         raise BlockedStateError(f"{path}: expected keys {sorted(_STATE_KEYS)}")
@@ -97,7 +97,9 @@ def alert_text(blocked: dict[str, Any], current: str) -> tuple[str, str]:
 def _alert_due(alerted: dict[str, Any] | None, version: str, now: datetime) -> bool:
     if alerted is None or alerted["version"] != version:
         return True
-    return now - datetime.fromisoformat(alerted["at"]) >= REMIND_AFTER
+    at = datetime.fromisoformat(alerted["at"])
+    # Later than now: the clock was wrong when it was stored.
+    return at > now or now - at >= REMIND_AFTER
 
 
 def _previous_alert(paths: BoxPaths) -> dict[str, Any] | None:

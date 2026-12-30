@@ -4835,12 +4835,15 @@ release after a breaking one (or in a new major version) is on a newer
 release track, which only a manual upgrade reaches:
 
 - auto-update sends one low-priority alert when such a track opens, then a
-  reminder at most every 30 days while the box stays behind it. New releases on
-  that track send nothing. Once the box's own track has no newer release left to
-  install, the alert says: "This box's release track has no newer release it can
-  install by itself. Fixes now go to the newer track, which starts with release
-  0.13.0 (newest release: 0.13.8). Moving to it is a manual upgrade: ask your
-  agent to run `upgrade-howto`".
+  reminder at most every 30 days while the box stays behind it. Further ordinary
+  releases on that track send nothing; the next breaking release opens a new
+  track, with a notice of its own. Once the box's own track has no newer release
+  left to install, the alert says: "This box's release track has no newer release
+  it can install by itself. The newest track starts with the breaking release
+  0.13.0 (newest release: 0.14.0). Automatic updates never cross a breaking
+  release, so moving to it is a manual upgrade: ask your agent to run
+  `upgrade-howto`". A run that installs an update leaves the notice to the next
+  run.
 - `health` keeps `platform-updates` `OK` and adds the same sentence to its
   detail until the box is on that track.
 

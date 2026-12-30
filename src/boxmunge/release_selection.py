@@ -9,8 +9,8 @@ scenario table through both and fails if they ever disagree.
 The rule: a security (or break-fix) candidate is the newest release of that
 class newer than the box, with the box's major version, and with no breaking
 release in (box, candidate], the candidate included. ``find_blocked`` names
-the newest security release that rule excludes, and why; ``latest_track``
-says why it excludes the newest release, if it does.
+the newest security release that rule excludes, and why; when it excludes the
+newest release, ``latest_track`` names the track that one is on.
 
 On GitHub a release's class and breaking flag come from markers in its title
 or notes: ``[security]``, ``[breakfix]`` and ``[breaking]``. The release
@@ -197,11 +197,18 @@ def find_blocked(releases: list[dict[str, Any]], current: str) -> dict[str, Any]
 
 
 def latest_track(releases: list[dict[str, Any]], current: str) -> dict[str, Any] | None:
-    """Why auto-update may not move ``current`` to the newest release: the
-    block reason that names the newer track it belongs to. None when it may,
-    or when nothing is newer."""
+    """The newer track the newest release is on, when auto-update may not
+    move ``current`` to it: ``{"major": N}``, or ``{"breaking_release": V}``
+    naming the newest breaking release up to it (``block_reason`` names the
+    oldest). None when it may, or when nothing is newer."""
     latest = select(releases, current, "latest")
-    return block_reason(releases, current, latest["version"]) if latest else None
+    if latest is None:
+        return None
+    reason = block_reason(releases, current, latest["version"])
+    if reason is None or "major" in reason:
+        return reason
+    newest = _newest(releases, lambda r: r["breaking"])
+    return {"breaking_release": newest["version"]}
 
 
 def withhold(offers: dict[str, dict[str, Any] | None],
