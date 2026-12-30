@@ -173,7 +173,8 @@ class AdminClient:
 
 # Rules the schemas don't express (contract §6.5-6.7, §6.16).
 _STATUS_NULLABLE_WHEN_READY = {"disabled_at", "secret_rotated_at",
-                               "previous_secret_valid_until", "finalised_at"}
+                               "previous_secret_valid_until", "finalised_at",
+                               "starting_reason"}       # §6.16: null in every state but `starting`
 _LIST_ROW_READY = ("display_name", "revision", "clients", "users_active")
 # The only states whose counts may be null: a restore awaiting finalise, the
 # not-ready ones and a start-up still at work. Every other state, `ready` and any the schemas add, must count.

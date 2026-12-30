@@ -91,10 +91,10 @@ def test_gate_refresh_fails_install_when_the_gate_does_not_stay_up(paths, monkey
     calls = []
     monkeypatch.setattr(plugin_backend, "gate_runtime", lambda *args: "a" * 64)
     monkeypatch.setattr(plugin_backend, "systemctl", lambda *args: calls.append(("systemctl", *args)))
-    monkeypatch.setattr(plugin_backend, "docker", lambda *args: calls.append(("docker", *args)))
+    monkeypatch.setattr(plugin_backend.gate_start, "recreate", lambda paths: calls.append(("gate recreated",)))
 
     def crash(paths_):
-        assert any("--force-recreate" in call for call in calls), "checked before the gate was recreated"
+        assert ("gate recreated",) in calls, "checked before the gate was recreated"
         raise ValueError("The passkey gate container boxmunge-gate is restarting")
     monkeypatch.setattr(gate_health, "wait_running", crash)
     with pytest.raises(ValueError, match="restarting"):

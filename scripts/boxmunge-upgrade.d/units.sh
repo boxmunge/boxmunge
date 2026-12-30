@@ -172,7 +172,9 @@ retire_unshipped_units() {
     # Timers and path units are disabled
     # first, so none starts a service again, then the services are stopped
     # (one still running, the job runner say, would go on running the code
-    # of the release rolled back from), then all are removed.
+    # of the release rolled back from), then all are removed. Services keep
+    # their enablement links: the next upgrade's installer knows by the link
+    # that the identity service was in use (bootstrap/identity-in-use.sh).
     local removed=()
     while IFS= read -r unit; do
         [[ -e "$src/${unit##*/}" ]] || removed+=("$unit")

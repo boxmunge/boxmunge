@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from boxmunge import gate_start
 from boxmunge.commands import deploy, stage_cmd
 from boxmunge.platform_names import (
     PLATFORM_COMPOSE_PROJECTS, compose_project_collision, platform_compose_projects,
@@ -155,7 +156,7 @@ def test_platform_compose_project_inventory_matches_units_defaults_and_plugin_ca
     # Calls outside units must retain the same names, including plugin -p
     # name rather than assuming its prefixed container name is its project.
     observed = set()
-    for filename in ("plugin_backend.py", "platform_services.py"):
+    for filename in ("plugin_backend.py", "platform_services.py", "gate_start.py"):
         tree = ast.parse((Path("src/boxmunge") / filename).read_text())
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call) or len(node.args) < 3:
@@ -163,7 +164,7 @@ def test_platform_compose_project_inventory_matches_units_defaults_and_plugin_ca
             if all(isinstance(arg, ast.Constant) for arg in node.args[:2]) and [a.value for a in node.args[:2]] == ["compose", "-p"]:
                 value = node.args[2]
                 observed.add(value.value if isinstance(value, ast.Constant) else ast.unparse(value))
-    assert observed == {"boxmunge-gate", "name"}
+    assert observed == {"PROJECT", "name"} and gate_start.PROJECT == "boxmunge-gate"
     monkeypatch.setattr("boxmunge.plugin_store.installed", lambda _: {"dashboard": object()})
     assert platform_compose_projects(paths) == actual | {"dashboard"}
 

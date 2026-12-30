@@ -108,7 +108,7 @@ def derive(service: str, entry: Entry | None, *, build: bool, patched: bool, hou
                       drift=drift)
     soak, when = _soak(entry, tier, hours, now)
     return ServiceTier(service, tier, why, soak, when,
-                       entry is not None and parse_image_ref(entry.ref).floating, {})
+                       entry is not None and parse_image_ref(base_image(entry.ref)).floating, {})
 
 
 def _tier(entry: Entry | None, *, hours: int, held: str | None, updates_enabled: bool,

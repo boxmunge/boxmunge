@@ -455,6 +455,47 @@ def test_platform_services_moves_an_enabled_service_to_the_pin(paths, monkeypatc
     assert "Realm shop: serving." in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("result", ["ok", "fails", "times out"])
+def test_an_inactive_unit_is_started_once_the_containers_run(paths, monkeypatch, capsys, result):
+    """After a rollback to a release without the service, only the unit is still missing."""
+    seen = []
+
+    def systemctl(*args):
+        seen.append(args[0])
+        if args[0] == "start" and result == "times out":
+            raise subprocess.TimeoutExpired(args, 300)
+        failed = args[0] == "is-active" or (args[0] == "start" and result == "fails")
+        return subprocess.CompletedProcess(args, 3 if failed else 0, "", "")
+    monkeypatch.setattr(platform_services, "_systemctl", systemctl)
+    monkeypatch.setattr(service, "start", lambda paths, progress: seen.append("containers") or [])
+    platform_services._apply_identity_pin(paths)
+    assert seen == ["is-enabled", "containers", "is-active", "reset-failed", "start"]
+    err = capsys.readouterr().err
+    assert (f"{host_paths.UNIT} did not start" in err) == (result != "ok")
+    assert "was not moved to this release's image" not in err  # slots.sh goes by those words
+
+
+def test_an_active_unit_is_left_alone(paths, monkeypatch):
+    seen = []
+    monkeypatch.setattr(platform_services, "_systemctl",
+                        lambda *a: seen.append(a[0]) or subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setattr(service, "start", lambda paths, progress: [])
+    platform_services._apply_identity_pin(paths)
+    assert seen == ["is-enabled", "is-active"]
+
+
+def test_a_failed_switch_does_not_start_the_unit(paths, monkeypatch):
+    seen = []
+    monkeypatch.setattr(platform_services, "_systemctl",
+                        lambda *a: seen.append(a[0]) or subprocess.CompletedProcess(a, 0, "", ""))
+
+    def refuse(paths, progress):
+        raise service.ServiceError("off-box copy failed")
+    monkeypatch.setattr(service, "start", refuse)
+    platform_services._apply_identity_pin(paths)
+    assert seen == ["is-enabled"]
+
+
 def test_a_failed_switch_is_reported_and_does_not_fail_the_apply(paths, monkeypatch, capsys):
     monkeypatch.setattr(platform_services, "_systemctl", lambda *a: subprocess.CompletedProcess(a, 0, "", ""))
 
