@@ -257,6 +257,43 @@ def test_a_referrers_listing_404_is_no_miss(tmp_path: Path, capsys) -> None:
     assert "1 referrers listings went to Docker Hub" in capsys.readouterr().out
 
 
+# From a CI run in which Docker Hub did not answer a listing.
+FALLBACK_LOG = r"""127.0.0.1 - - [30/Dec/2026:07:27:15 +0000] "GET /v2/library/alpine/manifests/sha256:6243dec9286873e0392f0527f96c394684dc6fa12661f0bd19253dcd5561e70a?ns=docker.io HTTP/1.1" 200 838 "" "docker/29.4.2 go/go1.26.2 git-commit/d329809 kernel/7.0.0-1024-azure os/linux arch/amd64 containerd-client/2.2.3+unknown storage-driver/overlayfs UpstreamClient(Docker-Client/29.4.2 \\(linux\\))"
+127.0.0.1 - - [30/Dec/2026:07:27:15 +0000] "GET /v2/library/alpine/referrers/sha256:6243dec9286873e0392f0527f96c394684dc6fa12661f0bd19253dcd5561e70a?ns=docker.io HTTP/1.1" 404 19 "" "docker/29.4.2 go/go1.26.2 git-commit/d329809 kernel/7.0.0-1024-azure os/linux arch/amd64 containerd-client/2.2.3+unknown storage-driver/overlayfs UpstreamClient(Docker-Client/29.4.2 \\(linux\\))"
+time="2026-12-30T07:29:29.752463523Z" level=error msg="response completed with error" err.code="manifest unknown" err.detail="unknown tag=sha256-6243dec9286873e0392f0527f96c394684dc6fa12661f0bd19253dcd5561e70a" err.message="manifest unknown" go.version=go1.26.8 http.request.host="127.0.0.1:47301" http.request.id=01a2c5da-a298-7375-a3a5-d86216d9e2c8 http.request.method=GET http.request.remoteaddr="127.0.0.1:39752" http.request.uri="/v2/library/alpine/manifests/sha256-6243dec9286873e0392f0527f96c394684dc6fa12661f0bd19253dcd5561e70a?ns=docker.io" http.request.useragent="docker/29.4.2 go/go1.26.2 git-commit/d329809 kernel/7.0.0-1024-azure os/linux arch/amd64 containerd-client/2.2.3+unknown storage-driver/overlayfs UpstreamClient(Docker-Client/29.4.2 \\(linux\\))" http.response.contenttype=application/json http.response.duration="229.287µs" http.response.status=404 http.response.written=165 instance.id=01a2c5d7-763e-7551-a41b-45507cd0824a vars.name=library/alpine vars.reference=sha256-6243dec9286873e0392f0527f96c394684dc6fa12661f0bd19253dcd5561e70a version=3.1.2
+127.0.0.1 - - [30/Dec/2026:07:29:29 +0000] "GET /v2/library/alpine/manifests/sha256-6243dec9286873e0392f0527f96c394684dc6fa12661f0bd19253dcd5561e70a?ns=docker.io HTTP/1.1" 404 165 "" "docker/29.4.2 go/go1.26.2 git-commit/d329809 kernel/7.0.0-1024-azure os/linux arch/amd64 containerd-client/2.2.3+unknown storage-driver/overlayfs UpstreamClient(Docker-Client/29.4.2 \\(linux\\))"
+"""
+HELD = "6243dec9286873e0392f0527f96c394684dc6fa12661f0bd19253dcd5561e70a"
+
+
+def test_the_fallback_tag_of_a_listing_is_no_miss(tmp_path: Path, capsys) -> None:
+    assert FALLBACK_LOG.count(f"/manifests/sha256-{HELD}?ns=docker.io HTTP") == 1
+    assert ci.misses(_log(tmp_path, FALLBACK_LOG)) == 0
+    assert "0 failed; 2 referrers listings went to Docker Hub" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change", [
+    lambda text: text.replace(f"/manifests/sha256:{HELD}", "/manifests/sha256:" + "a" * 64),  # not served
+    lambda text: text.replace(f"alpine/manifests/sha256-{HELD}", f"nginx/manifests/sha256-{HELD}"),
+    lambda text: text.replace(f"/manifests/sha256-{HELD}", f"/manifests/sha256-{HELD}.sig"),
+    lambda text: text.replace(f"/manifests/sha256-{HELD}", f"/manifests/sha256-{HELD[:-1]}"),
+    lambda text: text.replace(f"/manifests/sha256:{HELD}?ns=docker.io HTTP/1.1\" 200",
+                              f"/manifests/sha256:{HELD}?ns=docker.io HTTP/1.1\" 404"),
+    lambda text: text.replace('HTTP/1.1" 404 165', 'HTTP/1.1" 500 165'),
+])
+def test_anything_near_a_fallback_tag_still_fails(tmp_path: Path, change) -> None:
+    text = change(FALLBACK_LOG)
+    assert text != FALLBACK_LOG
+    assert ci.misses(_log(tmp_path, text + SERVED)) == 1
+
+
+def test_a_fallback_tag_alone_does_not_show_that_a_daemon_pulled(tmp_path: Path) -> None:
+    """verify served the digest; the daemon's only request is the lookup."""
+    lines = FALLBACK_LOG.splitlines()
+    ours = lines[0][:lines[0].index('"docker/')] + '"Python-urllib/3.14"'
+    assert ci.misses(_log(tmp_path, "\n".join([ours, lines[-1]]))) == 1
+
+
 def test_readiness_probes_are_no_daemon_requests(tmp_path: Path) -> None:
     """serve's curl and run-in-dind.sh's wget ask /v2/: no pull, so a log of
     only those (and verify's) vouches for nothing."""
