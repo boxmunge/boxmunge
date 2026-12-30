@@ -371,7 +371,7 @@ READERS = [
            lambda p: overlay_stamp.read_stamp(p, P)),
     Reader("kev_corrections", lambda p: p.kev_refresh,
            {"sources": {"https://eu.example/dump": {"missing": {}, "failed": {
-               "at": ISO, "why": "HTTP 503", "refused": False, "advice": ""}}}},
+               "at": ISO, "why": "HTTP 503", "refused": False, "advice": "", "cause": ""}, "told": None}}},
            lambda p: kev_corrections.last_failure(p, "https://eu.example/dump").why),
     Reader("kev_source_history", lambda p: p.kev_sources,
            {"sources": {"https://cisa.example/kev.json":

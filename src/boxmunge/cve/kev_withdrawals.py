@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from boxmunge.cve.kev_lock import KevLockError, lists_lock
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.paths import BoxPaths
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
@@ -35,7 +36,13 @@ KEV_MAX_REMOVALS = 3
 
 
 class KevWithdrawalsError(Exception):
-    """The withdrawals file cannot be read or written; names the file."""
+    """The withdrawals file cannot be read or written; names the file.
+    ``advice`` is what puts it right: a file that cannot be written must be
+    kept, as removing it drops the holds in it."""
+
+    def __init__(self, reason: str, advice: str = "Repair or remove it as root") -> None:
+        super().__init__(reason)
+        self.advice = advice
 
 
 @dataclass(frozen=True)
@@ -60,7 +67,7 @@ def _entries(paths: BoxPaths) -> dict[str, dict[str, Any]]:
             if not all(isinstance(p, str) for p in entry.get("accepted", [])):
                 raise ValueError("an entry's accepted list is not project names")
         return entries
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         raise KevWithdrawalsError(f"cannot read the KEV withdrawals {path}: {e!r}") from e
 
 
@@ -70,7 +77,8 @@ def _write(paths: BoxPaths, entries: dict[str, dict[str, Any]]) -> None:
                           json.dumps({"withdrawn": dict(sorted(entries.items()))}, indent=2) + "\n")
     except OSError as e:
         raise KevWithdrawalsError(
-            f"cannot write the KEV withdrawals {paths.kev_withdrawn}: {e}") from e
+            f"cannot write the KEV withdrawals {paths.kev_withdrawn}: {e}",
+            "Free space on the box's disk, and keep the file: it holds quarantines") from e
 
 
 def load_withdrawals(paths: BoxPaths) -> dict[str, Withdrawal]:
@@ -84,7 +92,8 @@ def record_withdrawals(
     paths: BoxPaths, source: str, withdrawn: Iterable[str], listed: Iterable[str],
 ) -> None:
     """Add ``withdrawn`` (from ``source``) and drop every CVE the accepted
-    catalog lists again (``listed``). Raises KevWithdrawalsError."""
+    catalog lists again (``listed``). The caller holds kev_lock.lists_lock until the
+    catalog is cached too. Raises KevWithdrawalsError."""
     entries = _entries(paths)
     now = datetime.now(timezone.utc).isoformat()
     for cve in withdrawn:
@@ -100,6 +109,15 @@ def accept_withdrawals(paths: BoxPaths, project: str, cves: Iterable[str]) -> li
     """Record that ``project``'s operator accepted the withdrawal of each of
     ``cves`` that is recorded (`security resume`); return those, sorted.
     Raises KevWithdrawalsError."""
+    try:
+        with lists_lock(paths):
+            return _accept(paths, project, cves)
+    except KevLockError as e:
+        raise KevWithdrawalsError(f"the withdrawals were not accepted: {e}",
+                                  "Run the command again") from e
+
+
+def _accept(paths: BoxPaths, project: str, cves: Iterable[str]) -> list[str]:
     entries = _entries(paths)
     accepted = sorted(c for c in set(cves) if c in entries
                       and project not in entries[c].get("accepted", []))

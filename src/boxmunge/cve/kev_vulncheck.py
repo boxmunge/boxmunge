@@ -38,8 +38,9 @@ from typing import Any
 from boxmunge.cve.kev_config import KevConfig
 from boxmunge.cve.kev_corrections import Failure, note_failure, note_refreshed
 from boxmunge.cve.kev_http import (
-    ResponseTooLarge, SourceResult, describe, download, unreachable_advice,
+    CACHE_ADVICE, ResponseTooLarge, SourceResult, describe, download, unreachable_advice,
 )
+from boxmunge.cve.kev_lock import KevLockError, lists_lock
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.paths import BoxPaths
 
@@ -47,8 +48,8 @@ _LOGGER = logging.getLogger("boxmunge")
 
 VULNCHECK_URL = "https://api.vulncheck.com/v3/index/vulncheck-kev"
 _PAGE_SIZE = 300
-# VulnCheck's list is larger than CISA's (over 1,400 in November 2026) and
-# only grows. Fewer is a broken reply, not a smaller list.
+# VulnCheck's list is larger than CISA's (over 1,400 in November 2026).
+# Fewer is a broken reply, not a corrected list.
 VULNCHECK_MIN_ENTRIES = 1000
 # A list this size is ~20 pages: a cursor that never ends is a fault.
 _MAX_PAGES = 100
@@ -59,7 +60,12 @@ _WAIT = ("The box asks again at every refresh; if this lasts for days, look for 
 
 
 class _Rejected(Exception):
-    """The reply came back but is not a usable list."""
+    """The reply came back but is not a usable list. ``advice`` is what the
+    operator can do about it."""
+
+    def __init__(self, reason: str, advice: str = _WAIT) -> None:
+        super().__init__(reason)
+        self.advice = advice
 
 
 def _page(body: bytes) -> tuple[list[str], str | None]:
@@ -102,7 +108,7 @@ def _entries(token: str) -> list[str]:
         raise _Rejected(f"it still had more after {_MAX_PAGES} pages")
     if len(seen) < VULNCHECK_MIN_ENTRIES:
         raise _Rejected(f"it lists {len(seen)} CVEs, below the floor of "
-                        f"{VULNCHECK_MIN_ENTRIES} (the list only grows)")
+                        f"{VULNCHECK_MIN_ENTRIES} (the whole list is longer)")
     return list(seen)
 
 
@@ -111,7 +117,7 @@ def _store(paths: BoxPaths, now: datetime, entries: list[str]) -> None:
         atomic_write_text(paths.kev_vulncheck, json.dumps(
             {"fetched_at": now.isoformat(), "entries": entries}, indent=2) + "\n")
     except OSError as e:
-        raise _Rejected(f"fetched, but the cache write failed: {e}") from e
+        raise _Rejected(f"fetched, but the cache write failed: {e}", CACHE_ADVICE) from e
 
 
 def _advice(e: Exception) -> str:
@@ -124,19 +130,27 @@ def refresh_vulncheck(paths: BoxPaths, config: KevConfig, now: datetime) -> Sour
     """Refresh VulnCheck's list; None when the operator has not set a token."""
     if config.vulncheck_token is None:
         return None
+    failure = None
     try:
         entries = _entries(config.vulncheck_token)
         _store(paths, now, entries)
     except (_Rejected, ResponseTooLarge) as e:
         error = f"rejected: {e}"
-        failure = Failure(now, str(e), True, _WAIT)
+        failure = Failure(now, str(e), True, e.advice if isinstance(e, _Rejected) else _WAIT)
     except (OSError, http.client.HTTPException) as e:
         error = describe(e)
         failure = Failure(now, error, False, _advice(e))
-    else:
-        note_refreshed(paths, VULNCHECK_URL)
+    try:
+        with lists_lock(paths):
+            if failure is None:
+                note_refreshed(paths, VULNCHECK_URL)
+            else:
+                note_failure(paths, VULNCHECK_URL, failure)
+    except KevLockError as e:  # only the note is missing; the list is cached or not
+        _LOGGER.warning("VulnCheck KEV refresh not noted for health: %s", e,
+                        extra={"component": "cve-scan", "project": None, "detail": None})
+    if failure is None:
         return SourceResult(VULNCHECK_URL, "updated")
-    note_failure(paths, VULNCHECK_URL, failure)
     _LOGGER.warning("VulnCheck KEV list not refreshed (%s)", error,
                     extra={"component": "cve-scan", "project": None,
                            "detail": {"source": VULNCHECK_URL, "error": error}})

@@ -265,6 +265,8 @@ class BoxPaths:
         self.kev_sources = self.state / "kev" / "sources.json"
         # Why a known-exploited list was last not refreshed (cve.kev_corrections).
         self.kev_refresh = self.state / "kev" / "refresh.json"
+        # Held while any of these lists is judged and replaced (cve.kev_lock).
+        self.kev_lists_lock = self.state / ".kev-lists.lock"
         # The optional known-exploited sources beside CISA's (cve.exploited):
         # ENISA's EU KEV and, when the operator opts in, VulnCheck's.
         self.kev_enisa = self.state / "kev" / "enisa.json"

@@ -59,11 +59,14 @@ from typing import Any
 from boxmunge.config import ConfigError
 from boxmunge.cve.kev import KEV_DEFAULT_SOURCES, KevCatalog, load_kev
 from boxmunge.cve.kev_config import kev_config
-from boxmunge.cve.kev_corrections import listed_ids, note_refreshed, refusal
+from boxmunge.cve.kev_corrections import (
+    Failure, Refusal, listed_ids, note_failure, note_listed, note_refreshed, refusal,
+)
 from boxmunge.cve.kev_enisa import refresh_enisa
 from boxmunge.cve.kev_http import (
-    NotModified, ResponseTooLarge, SourceResult, describe, download,
+    CACHE_ADVICE, Downloaded, NotModified, ResponseTooLarge, SourceResult, describe, download,
 )
+from boxmunge.cve.kev_lock import KevLockError, lists_lock
 from boxmunge.cve.kev_vulncheck import refresh_vulncheck
 from boxmunge.cve.kev_source_history import KevHistoryError, Served, load_history, note_served
 from boxmunge.cve.kev_withdrawals import KevWithdrawalsError, record_withdrawals
@@ -72,8 +75,8 @@ from boxmunge.paths import BoxPaths
 
 _LOGGER = logging.getLogger("boxmunge")
 
-# The catalog held ~1,770 entries in November 2026 and only grows. A refresh
-# below this floor is a broken feed, not a smaller catalog.
+# The catalog held ~1,770 entries in November 2026. A refresh below this
+# floor is a broken feed, not a corrected catalog.
 KEV_MIN_ENTRIES = 1000
 # A dateReleased further ahead than this is bogus, not clock skew: CISA
 # stamps the catalog when it publishes it.
@@ -107,9 +110,11 @@ class SourceFailure:
     kind: str
     error: str
     overridden: bool = False  # a DISAGREES of the first source, past the bound
+    waiting: Refusal | None = None  # a REJECTED the box expects to settle by itself
 
     def line(self) -> str:
-        return f"{self.source}: {self.error}"
+        then = f". Meanwhile {self.waiting.settles}" if self.waiting else ""
+        return f"{self.source}: {self.error}{then}"
 
 
 @dataclass(frozen=True)
@@ -146,7 +151,14 @@ class KevRefresh:
     @property
     def needs_alert(self) -> bool:
         """True when nothing was cached and a failure needs the operator."""
-        return not self.updated and any(f.kind in _ALERTING_KINDS for f in self.failures)
+        return not self.updated and any(
+            f.kind in _ALERTING_KINDS and f.waiting is None for f in self.failures)
+
+    @property
+    def waiting(self) -> tuple[SourceFailure, ...]:
+        """When nothing was cached: the sources whose catalog may be a
+        correction, which the box waits to take."""
+        return () if self.updated else tuple(f for f in self.failures if f.waiting)
 
 
 class _Failed(Exception):
@@ -156,6 +168,7 @@ class _Failed(Exception):
         super().__init__(reason)
         self.kind = kind
         self.ids = ids  # a disagreeing source's IDs, which later ones may not drop
+        self.waiting: Refusal | None = None
         self.released: datetime | None = None  # set once the catalog's date is known
 
 
@@ -244,6 +257,16 @@ def _check_content(
     vulns: list[Any], released: datetime, cached: KevCatalog, now: datetime,
     paths: BoxPaths, ctx: _Context,
 ) -> tuple[list[str], list[str]]:
+    cve_ids = sorted({
+        v["cveID"] for v in vulns
+        if isinstance(v, dict) and isinstance(v.get("cveID"), str)
+    })
+    # What an answer lists is not steadily missing from its source's catalog,
+    # however old the answer. It speaks for the other sources only when it is
+    # newer than the cache: a mirror that stopped syncing must not hold back
+    # a correction for good.
+    current = cached.released_at is None or released > cached.released_at
+    note_listed(paths, ctx.sources if current else (ctx.url,), frozenset(cve_ids))
     held_to_cache = ctx.held_to_cache
     baseline = _baseline(cached, now, held_to_cache=held_to_cache)
     # Before the content checks: a lagging catalog also lacks the entries
@@ -252,13 +275,9 @@ def _check_content(
         raise _Failed(LAGGING, f"catalog released {released.isoformat()} is older than "
                                f"the cached one released {baseline.isoformat()} "
                                f"(from {cached.source}): the source is lagging")
-    cve_ids = sorted({
-        v["cveID"] for v in vulns
-        if isinstance(v, dict) and isinstance(v.get("cveID"), str)
-    })
     if len(cve_ids) < KEV_MIN_ENTRIES:
         raise _Failed(REJECTED, f"feed returned {len(cve_ids)} entries, below the floor "
-                                f"of {KEV_MIN_ENTRIES} (the catalog only grows)")
+                                f"of {KEV_MIN_ENTRIES} (the whole catalog is longer)")
     withdrawn = sorted(cached.cve_ids - set(cve_ids))
     # Not held to the cache, so not refused above: older, missing cached IDs
     # and no newer than its own last catalog means it has not caught up
@@ -283,9 +302,11 @@ def _check_content(
         refused = refusal(paths, ctx.url, cached.cve_ids, frozenset(cve_ids), now=now,
                           newer=newer is None or released > newer, family=ctx.sources)
     except KevWithdrawalsError as e:
-        raise _Failed(REJECTED, f"{e}. Repair or remove it as root") from e
+        raise _Failed(REJECTED, f"{e}. {e.advice}") from e
     if refused is not None:
-        raise _Failed(REJECTED, refused)
+        failed = _Failed(REJECTED, refused.why)
+        failed.waiting = refused
+        raise failed
     return cve_ids, withdrawn
 
 
@@ -294,7 +315,11 @@ def _failed(paths: BoxPaths, url: str, e: _Failed, cached: KevCatalog, now: date
     """The failure of a source whose catalog failed a check, and the IDs
     later sources may not drop (a young disagreement's). One that came with
     a release date is recorded as served."""
-    failure = SourceFailure(url, e.kind, f"{'rejected: ' if e.kind == REJECTED else ''}{e}")
+    failure = SourceFailure(url, e.kind, f"{'rejected: ' if e.kind == REJECTED else ''}{e}",
+                            waiting=e.waiting)
+    if e.waiting is not None:
+        note_failure(paths, url, Failure(now, e.waiting.why, True, e.waiting.settles,
+                                         e.waiting.cause))
     if e.released is None:
         return failure, frozenset()
     try:
@@ -340,6 +365,7 @@ def _confirm_cached(paths: BoxPaths, url: str, cached: KevCatalog, now: datetime
                     ) -> SourceFailure | None:
     """The source says the cached catalog is current: record the check."""
     assert cached.released_at is not None
+    note_refreshed(paths, url)  # it answers with the cached list
     failed = _write_catalog(paths, {
         "source": url, "released_at": cached.released_at.isoformat(),
         "fetched_at": now.isoformat(), "cve_ids": sorted(cached.cve_ids),
@@ -347,36 +373,58 @@ def _confirm_cached(paths: BoxPaths, url: str, cached: KevCatalog, now: datetime
     })
     if failed is None:
         return None
-    return SourceFailure(url, REJECTED, f"unchanged, but the cache write failed: {failed}")
+    return SourceFailure(url, REJECTED, f"unchanged, but the cache write failed: {failed}. "
+                                        f"{CACHE_ADVICE}")
 
 
 def _try_source(
-    paths: BoxPaths, url: str, cached: KevCatalog, ctx: _Context, *, protected: bool,
+    paths: BoxPaths, url: str, sources: tuple[str, ...], last_served: datetime | None,
+    contradicting: dict[str, frozenset[str]], *, record_history: bool,
 ) -> tuple[SourceFailure | None, list[str], frozenset[str]]:
     """Fetch, check and cache one source's catalog: (failure, withdrawn IDs,
     the IDs of a disagreeing catalog)."""
     now = datetime.now(timezone.utc)
+    asked = load_kev(paths)
     try:
-        got = download(url, **_validators(url, cached))
-        if isinstance(got, NotModified):
-            return _confirm_cached(paths, url, cached, now), [], frozenset()
-        cve_ids, released, withdrawn = _validate(_parse(got.body), cached, now, paths, ctx)
+        got = download(url, **_validators(url, asked))
     except ResponseTooLarge as e:
         return SourceFailure(url, REJECTED, f"rejected: {e}"), [], frozenset()
-    except _Failed as e:
-        failure, listed = _failed(paths, url, e, cached, now, protected=protected,
-                                  record=ctx.record_history)
-        return failure, [], listed
     except (OSError, http.client.HTTPException) as e:
         # HTTPError/URLError and socket errors are OSErrors; a body cut
         # short is an http.client.IncompleteRead.
         return SourceFailure(url, UNREACHABLE, describe(e)), [], frozenset()
     try:
+        with lists_lock(paths):
+            cached = load_kev(paths)  # another refresh may have replaced it meanwhile
+            if isinstance(got, NotModified):
+                if cached.source != url or cached.cve_ids != asked.cve_ids:
+                    return None, [], frozenset()
+                return _confirm_cached(paths, url, cached, now), [], frozenset()
+            ctx = _Context(url, sources, _held_to_cache(url, sources, cached), last_served,
+                           contradicting, record_history=record_history)
+            return _take(paths, url, got, cached, now, ctx)
+    except KevLockError as e:
+        return SourceFailure(url, REJECTED, f"fetched, but not cached: {e}"), [], frozenset()
+
+
+def _take(
+    paths: BoxPaths, url: str, got: Downloaded, cached: KevCatalog, now: datetime, ctx: _Context,
+) -> tuple[SourceFailure | None, list[str], frozenset[str]]:
+    """Check a catalog against the cached one and cache it; as _try_source.
+    The caller holds lists_lock."""
+    try:
+        cve_ids, released, withdrawn = _validate(_parse(got.body), cached, now, paths, ctx)
+    except _Failed as e:
+        failure, listed = _failed(paths, url, e, cached, now,
+                                  protected=_protected(url, ctx.sources),
+                                  record=ctx.record_history)
+        return failure, [], listed
+    try:
         # Before the cache: a withdrawal must outlive the catalog that made it.
         record_withdrawals(paths, url, withdrawn, cve_ids)
     except KevWithdrawalsError as e:
-        return SourceFailure(url, REJECTED, f"fetched, but not cached: {e}. Repair or "
-                                            f"remove it as root"), [], frozenset()
+        return SourceFailure(url, REJECTED, f"fetched, but not cached: {e}. {e.advice}"), \
+            [], frozenset()
     failed = _write_catalog(paths, {
         "source": url,
         "released_at": released.isoformat(),
@@ -386,7 +434,8 @@ def _try_source(
         "last_modified": got.last_modified,
     })
     if failed is not None:
-        return (SourceFailure(url, REJECTED, f"fetched, but the cache write failed: {failed}"),
+        return (SourceFailure(url, REJECTED, f"fetched, but the cache write failed: {failed}. "
+                                             f"{CACHE_ADVICE}"),
                 [], frozenset())
     note_refreshed(paths, url)
     try:
@@ -416,7 +465,6 @@ def refresh_from(paths: BoxPaths, sources: tuple[str, ...], *,
                  nightly: bool = True) -> KevRefresh:
     """Try ``sources`` in order; cache the first catalog that passes.
     ``nightly`` False (the KEV watch) leaves the source history alone."""
-    cached = load_kev(paths)
     try:
         history = load_history(paths)
     except KevHistoryError as e:
@@ -428,11 +476,9 @@ def refresh_from(paths: BoxPaths, sources: tuple[str, ...], *,
     contradicting: dict[str, frozenset[str]] = {}
     for url in sources:
         seen = history.get(url)
-        ctx = _Context(url, sources, _held_to_cache(url, sources, cached),
-                       seen.released_at if seen else None, dict(contradicting),
-                       record_history=nightly)
-        failure, withdrawn, listed = _try_source(paths, url, cached, ctx,
-                                                 protected=_protected(url, sources))
+        failure, withdrawn, listed = _try_source(
+            paths, url, sources, seen.released_at if seen else None, dict(contradicting),
+            record_history=nightly)
         if listed:
             contradicting[url] = listed
         if failure is None:
@@ -444,7 +490,7 @@ def refresh_from(paths: BoxPaths, sources: tuple[str, ...], *,
             return KevRefresh(source=url, failures=tuple(failures),
                               withdrawn=tuple(withdrawn))
         _LOGGER.warning(
-            "KEV source %s failed (%s)", url, failure.error,
+            "KEV source %s failed (%s)", url, failure.line().removeprefix(f"{url}: "),
             extra=_extra({"source": url, "kind": failure.kind, "error": failure.error}),
         )
         failures.append(failure)

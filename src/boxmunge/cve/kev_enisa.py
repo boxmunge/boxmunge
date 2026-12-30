@@ -23,10 +23,14 @@ from typing import Any
 
 from boxmunge.cve.exploited import ENISA_TAGS
 from boxmunge.cve.kev_config import KevConfig
-from boxmunge.cve.kev_corrections import Failure, listed_ids, note_failure, note_refreshed, refusal
-from boxmunge.cve.kev_http import (
-    NotModified, ResponseTooLarge, SourceResult, describe, download, unreachable_advice,
+from boxmunge.cve.kev_corrections import (
+    OLDER, Failure, Refusal, listed_ids, note_failure, note_listed, note_refreshed, refusal,
 )
+from boxmunge.cve.kev_http import (
+    CACHE_ADVICE, Downloaded, NotModified, ResponseTooLarge, SourceResult, describe, download,
+    unreachable_advice,
+)
+from boxmunge.cve.kev_lock import KevLockError, lists_lock
 from boxmunge.cve.kev_withdrawals import KevWithdrawalsError, record_withdrawals
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
@@ -35,8 +39,8 @@ from boxmunge.paths import BoxPaths
 _LOGGER = logging.getLogger("boxmunge")
 
 ENISA_URL = "https://euvdservices.enisa.europa.eu/api/kev/dump"
-# The dump held ~1,500 entries in November 2026 and only grows. Fewer is a
-# broken feed, not a smaller list.
+# The dump held ~1,500 entries in November 2026. Fewer is a broken feed,
+# not a corrected list.
 ENISA_MIN_ENTRIES = 1000
 
 
@@ -47,11 +51,12 @@ _WAIT = ("The box asks again at every refresh; if this lasts for days, look for 
 
 class _Rejected(Exception):
     """The dump came back but is not a usable list. ``advice`` is what the
-    operator can do about it, "" when the message says it."""
+    operator can do about it; ``cause`` is set when the box is waiting."""
 
-    def __init__(self, reason: str, advice: str = _WAIT) -> None:
+    def __init__(self, reason: str, advice: str = _WAIT, cause: str = "") -> None:
         super().__init__(reason)
         self.advice = advice
+        self.cause = cause
 
 
 def _entries(body: bytes) -> tuple[dict[str, list[str]], dict[str, str]]:
@@ -89,14 +94,18 @@ def _entries(body: bytes) -> tuple[dict[str, list[str]], dict[str, str]]:
         merged.extend(s for s in sources if s not in merged)
     if len(entries) < ENISA_MIN_ENTRIES:
         raise _Rejected(f"it lists {len(entries)} CVEs, below the floor of "
-                        f"{ENISA_MIN_ENTRIES} (the list only grows)")
+                        f"{ENISA_MIN_ENTRIES} (the whole list is longer)")
     return entries, dates
 
 
 def _cached(paths: BoxPaths) -> dict[str, Any] | None:
     """The cache document when it is usable, else None (a full fetch then
     replaces it). A cache is only confirmed unchanged if it can be rewritten."""
-    raw = read_text_nofollow_or_none(paths.kev_enisa)
+    try:
+        raw = read_text_nofollow_or_none(paths.kev_enisa)
+    except OSError as e:
+        raise _Rejected(f"the cached copy {paths.kev_enisa} cannot be read: {e}",
+                        "Put it back as a plain file, as root") from e
     if raw is None:
         return None
     try:
@@ -104,8 +113,8 @@ def _cached(paths: BoxPaths) -> dict[str, Any] | None:
         ok = (isinstance(doc, dict) and isinstance(doc["entries"], dict)
               and isinstance(doc["fetched_at"], str)
               and all(isinstance(doc[k], (str, type(None))) for k in ("etag", "last_modified"))
-              and _newest_cached(doc) is not None)
-    except (ValueError, KeyError, TypeError):
+              and _newest_dated(doc) is not None)
+    except (ValueError, KeyError, TypeError, RecursionError):
         ok = False
     if not ok:
         _LOGGER.warning("ENISA cache %s is unreadable: fetching the list afresh", paths.kev_enisa,
@@ -114,12 +123,20 @@ def _cached(paths: BoxPaths) -> dict[str, Any] | None:
     return doc
 
 
-def _newest_cached(cached: dict[str, Any]) -> date:
+def _newest_dated(cached: dict[str, Any]) -> date:
     """The latest ``dateAdded`` the cached copy held. A copy from before
     0.14.1 does not say: then the day it was fetched stands in for it."""
     newest = cached.get("newest_added")
     return (date.fromisoformat(newest) if newest is not None
             else datetime.fromisoformat(cached["fetched_at"]).date())
+
+
+def _newest_cached(cached: dict[str, Any], now: datetime) -> date | None:
+    """That date to hold a new list to, or None for one still to come: the
+    clock was ahead when it was stored, and it would hold back every list
+    until then (as for CISA's, kev_refresh._baseline)."""
+    newest = _newest_dated(cached)
+    return newest if newest <= now.date() else None
 
 
 def _added(raw: str, now: datetime) -> date | None:
@@ -136,19 +153,21 @@ def _store(paths: BoxPaths, now: datetime, doc: dict[str, Any]) -> None:
         atomic_write_text(paths.kev_enisa, json.dumps(
             {"fetched_at": now.isoformat(), **doc}, indent=2) + "\n")
     except OSError as e:
-        raise _Rejected(f"fetched, but the cache write failed: {e}", "") from e
+        raise _Rejected(f"fetched, but the cache write failed: {e}", CACHE_ADVICE) from e
 
 
-def _fetch(paths: BoxPaths, now: datetime) -> str:
-    """Refresh the cache; ``updated`` or ``unchanged``. Raises on failure."""
+def _take(paths: BoxPaths, now: datetime, asked: dict[str, Any] | None,
+          got: Downloaded | NotModified) -> str:
+    """Judge the answer against the cache as it is now, and cache it;
+    ``updated`` or ``unchanged``, or _Rejected. The caller holds lists_lock."""
     cached = _cached(paths)
-    got = download(ENISA_URL, **({"etag": cached["etag"], "last_modified": cached["last_modified"]}
-                                 if cached else {}))
     if isinstance(got, NotModified):
-        assert cached is not None  # validators were only sent with a cache
-        _store(paths, now, {k: v for k, v in cached.items() if k != "fetched_at"})
+        # Unless another refresh has replaced the copy that was asked about.
+        if cached is not None and asked is not None and cached["entries"] == asked["entries"]:
+            _store(paths, now, {k: v for k, v in cached.items() if k != "fetched_at"})
         return "unchanged"
     entries, dates = _entries(got.body)
+    note_listed(paths, (ENISA_URL,), entries.keys())
     added = {cve: day for cve, raw in dates.items() if (day := _added(raw, now)) is not None}
     newest = max(added.values(), default=None)
     _record_drops(paths, cached, entries, added, now)
@@ -171,7 +190,7 @@ def _record_drops(paths: BoxPaths, cached: dict[str, Any] | None,
             _check_drops(paths, cached, held, entries, added, now)
         record_withdrawals(paths, ENISA_URL, dropped, entries)
     except KevWithdrawalsError as e:
-        raise _Rejected(f"fetched, but not cached: {e}. Repair or remove it as root", "") from e
+        raise _Rejected(f"fetched, but not cached: {e}", e.advice) from e
     if dropped:
         _LOGGER.warning("ENISA's list no longer holds %s", listed_ids(dropped),
                         extra={"component": "cve-scan", "project": None,
@@ -180,19 +199,47 @@ def _record_drops(paths: BoxPaths, cached: dict[str, Any] | None,
 
 def _check_drops(paths: BoxPaths, cached: dict[str, Any], held: set[str],
                  entries: dict[str, list[str]], added: dict[str, date], now: datetime) -> None:
-    baseline = _newest_cached(cached)
+    baseline = _newest_cached(cached, now)
     # Only a copy taken after the cached one can hold an entry the cache
     # lacks that was added since the cache's newest.
-    newer = any(day >= baseline for cve, day in added.items() if cve not in held)
+    newer = baseline is None or any(
+        day >= baseline for cve, day in added.items() if cve not in held)
     refused = refusal(paths, ENISA_URL, held, entries.keys(), newer=newer, now=now)
-    if refused is None and cached.get("newest_added") is not None and (
+    if refused is None and baseline is not None and cached.get("newest_added") is not None and (
             max(added.values(), default=date.min) < baseline):
-        refused = (f"it lacks {listed_ids(held - entries.keys())} and its newest entry is older "
-                   f"than the cached copy's ({baseline}), so it is an older copy. Nothing to "
-                   f"do: the box asks again at every refresh and accepts the list by itself "
-                   f"once it holds an entry from {baseline} or later")
+        refused = Refusal(
+            f"it lacks {listed_ids(held - entries.keys())} and its newest entry is older than "
+            f"the cached copy's ({baseline}), so it is an older copy", OLDER,
+            f"the box asks again at every refresh and accepts the list by itself once it "
+            f"holds an entry from {baseline} or later")
     if refused is not None:
-        raise _Rejected(refused, "")
+        raise _Rejected(refused.why, refused.settles, refused.cause)
+
+
+def _refresh(paths: BoxPaths, now: datetime) -> tuple[str, Failure | None]:
+    """(status, why it failed). Raises KevLockError."""
+    failure = got = asked = None
+    try:
+        asked = _cached(paths)
+        got = download(ENISA_URL, **({"etag": asked["etag"],
+                                      "last_modified": asked["last_modified"]} if asked else {}))
+    except _Rejected as e:
+        failure = Failure(now, str(e), True, e.advice)
+    except ResponseTooLarge as e:
+        failure = Failure(now, str(e), True, _WAIT)
+    except (OSError, http.client.HTTPException) as e:
+        failure = Failure(now, describe(e), False, unreachable_advice(ENISA_URL))
+    with lists_lock(paths):
+        if got is not None:
+            try:
+                status = _take(paths, now, asked, got)
+                note_refreshed(paths, ENISA_URL)
+                return status, None
+            except _Rejected as e:
+                failure = Failure(now, str(e), True, e.advice, e.cause)
+        assert failure is not None
+        note_failure(paths, ENISA_URL, failure)
+    return "failed", failure
 
 
 def refresh_enisa(paths: BoxPaths, config: KevConfig, now: datetime) -> SourceResult:
@@ -200,17 +247,14 @@ def refresh_enisa(paths: BoxPaths, config: KevConfig, now: datetime) -> SourceRe
     if not config.enisa_enabled:
         return SourceResult(ENISA_URL, "disabled")
     try:
-        status = _fetch(paths, now)
-    except (_Rejected, ResponseTooLarge) as e:
-        error = f"rejected: {e}"
-        failure = Failure(now, str(e), True, e.advice if isinstance(e, _Rejected) else _WAIT)
-    except (OSError, http.client.HTTPException) as e:
-        error = describe(e)
-        failure = Failure(now, error, False, unreachable_advice(ENISA_URL))
-    else:
-        note_refreshed(paths, ENISA_URL)
-        return SourceResult(ENISA_URL, status)
-    note_failure(paths, ENISA_URL, failure)
+        status, failure = _refresh(paths, now)
+        if failure is None:
+            return SourceResult(ENISA_URL, status)
+        error = f"rejected: {failure.why}" if failure.refused else failure.why
+        if failure.cause:
+            error += f". Meanwhile {failure.advice}"
+    except KevLockError as e:
+        error = str(e)
     _LOGGER.warning("ENISA KEV list not refreshed (%s)", error,
                     extra={"component": "cve-scan", "project": None,
                            "detail": {"source": ENISA_URL, "error": error}})

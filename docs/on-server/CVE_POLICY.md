@@ -493,7 +493,8 @@ to finish, at most an hour (the watch service's time limit).
 `boxmunge health` has a `kev-watch` check. It warns when the watch has not
 run for 75 minutes, when its timer is installed but it has never run, or
 when an optional known-exploited source that is turned on (the EU list or
-VulnCheck) is stale. A stale CISA catalog has its own nightly alert.
+VulnCheck) is stale. A stale CISA catalog has its own nightly alert; the row
+mentions CISA only while the box waits to take its catalog ("Refresh checks").
 
 ## Strict's fix deadline
 
@@ -1325,7 +1326,7 @@ staleness reason says `the KEV cache is unreadable (…)`.
 
 ### Refresh checks
 
-CISA's catalog only grows, and it very rarely withdraws an entry. Each
+CISA's catalog mostly grows, and it rarely withdraws an entry. Each
 source's catalog is checked on its own, and rejected if any of these hold:
 - the response is larger than `KEV_MAX_BYTES` (16 MiB; the catalog was
   about 1.8 MB in November 2026), is not JSON, or is malformed (no
@@ -1348,12 +1349,12 @@ off without ever going stale. If no source's catalog was accepted and at
 least one was rejected (or `kev.sources` in `boxmunge.yml` could not be
 read), the run fires the priority-1 KEV alert (title `CISA KEV refresh
 rejected — previous catalog kept`), even while the kept cache is still
-fresh. The alert names each source's error. For too many missing CVEs,
-that includes the missing IDs.
+fresh. The alert names each source's error. A catalog that was rejected only
+for missing CVEs is told differently (below).
 
 The box takes a genuine correction by itself, so there is nothing to run
-when the alert names missing CVEs. The error says what the box is waiting
-for. Until then the kept cache stays in use.
+when cached CVEs are missing. The notice says what the box is waiting for.
+Until then the kept cache stays in use.
 
 **Missing CVEs: a correction, or a partial or older answer.** This rule is
 the same for CISA's catalog and the EU list:
@@ -1365,16 +1366,27 @@ the same for CISA's catalog and the EU list:
   list is newer when it holds an entry the cached copy lacks, dated on or
   after the cached copy's newest one.
 - A newer list that fails the size or the 1 % test is accepted once the same
-  CVEs have been missing on `KEV_STEADY_DAYS` (5) separate days, with no
-  answer listing them in between. That is longer than a source left broken
+  CVEs have been missing on `KEV_STEADY_DAYS` (5) separate days. Any answer
+  from the same source that lists one of them again, "unchanged" and older
+  answers included, starts that CVE's count over. So does an answer from
+  another source in `kev.sources` that is newer than the cached catalog; an
+  older one does not, so a mirror that stopped syncing cannot hold a
+  correction back. That is longer than a source left broken
   over a weekend, and shorter than the 8 days after which the cached copy
   goes stale. Up to 3 CVEs that went missing later may come with them.
 - A list that is not newer is never accepted this way, however long it is
-  served: it may be an older copy.
+  served: it may be an older copy. If the source never moves on, the cached
+  copy goes stale after 8 days, and the `kev-watch` row of `health` then
+  warns and names the source to check.
 
 The 1 % is a daily allowance per list, and every accepted removal counts
-towards it. A list that lacks 3 CVEs or fewer after the allowance is used up
-is accepted within a day.
+towards it. A list that only exceeds what is left of the allowance is
+accepted within a day.
+
+While the cached CISA catalog is fresh, a catalog the box waits for sends one
+normal-priority notice (`CISA KEV list not taken yet — previous catalog
+kept`), not the nightly priority-1 alert. You hear again when the reason
+changes or the catalog goes stale.
 
 Accepted removals are logged and recorded as withdrawn (below). For CISA's
 catalog the run also sends a normal-priority notice, `CISA KEV no longer
@@ -1404,7 +1416,8 @@ images no longer contain the withdrawn CVEs is a fix, and lifts the
 quarantine as usual. When an accepted catalog lists the CVE again, its
 withdrawal record is dropped. If `withdrawn.json` cannot be read, scans
 keep every cleared quarantine, and refreshes are rejected (priority 1),
-until root repairs or removes the file.
+until root repairs or removes the file. If it cannot be written, free space
+and keep the file: it holds the records that keep quarantines in place.
 
 Two outcomes are logged but do not alert while the cached catalog is
 fresh:
@@ -2220,6 +2233,7 @@ several findings are involved the title names the worst and adds
 | `[<hostname>] CVE policy enforcement begins in <N>h` (one-time) | priority-1 |
 | `[<hostname>] CISA KEV feed stale — exploitation defense degraded` | priority-1 |
 | `[<hostname>] CISA KEV refresh rejected — previous catalog kept` | priority-1 |
+| `[<hostname>] CISA KEV list not taken yet — previous catalog kept` (cached CVEs are missing from it; once per reason) | normal |
 | `[<hostname>] CISA KEV no longer lists <N> CVEs` (a correction, accepted) | normal |
 | `[boxmunge:<project>] Quarantine kept — CISA KEV withdrew <CVE>` (once; `security resume` accepts it) | priority-1 |
 | `[<hostname>] CVE scan incomplete — <N> projects not fully scanned` | priority-1 |

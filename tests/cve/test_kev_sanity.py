@@ -116,12 +116,12 @@ def test_a_same_size_list_dropping_more_than_a_correction_is_rejected(tmp_path, 
     swapped = _ids(1400)[15:] + _ids(15, start=5000)  # 1 % is 14
     _serve(monkeypatch, _feed(swapped))
     result = refresh_kev(paths)
-    assert not result.updated and result.needs_alert
-    error = result.failures[0].error
+    assert not result.updated and result.waiting
+    error = result.failures[0].line()
     assert result.failures[0].kind == REJECTED
     assert "15 cached CVEs are missing" in error
     assert "CVE-2020-00000, CVE-2020-00001, CVE-2020-00002, CVE-2020-00003" in error
-    assert "Nothing to do" in error and "root" not in error
+    assert "accepts the list by itself" in error and "root" not in error
     assert "CVE-2020-00000" in load_kev(paths).cve_ids
 
 

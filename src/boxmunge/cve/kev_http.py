@@ -101,6 +101,9 @@ def download(url: str, *, etag: str | None = None, last_modified: str | None = N
     return Downloaded(body, got.get("ETag"), got.get("Last-Modified"))
 
 
+CACHE_ADVICE = "Free space on the box's disk; the next refresh tries again"
+
+
 def unreachable_advice(url: str) -> str:
     """What the operator can do about a source that gave no list."""
     return (f"The box asks again at every refresh; if this lasts, check that it can reach "

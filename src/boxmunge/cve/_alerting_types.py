@@ -21,6 +21,7 @@ AlertKind = Literal[
     "suppression_expiring",
     "suppression_record",
     "kev_stale",
+    "kev_waiting",
     "kev_withdrawn",
     "kev_sources_disagree",
     "kev_withdrawal_held",

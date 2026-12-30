@@ -12,7 +12,8 @@ copy. The rule (``refusal``), for CISA's catalog and ENISA's list alike:
   - it is no smaller than the cached copy and drops at most
     KEV_REMOVAL_SHARE_PERCENT of it a day, or
   - the same CVEs were missing from its answers on KEV_STEADY_DAYS separate
-    days, none of which listed them (up to KEV_MAX_REMOVALS more recent ones
+    days, and it did not answer with them in between, nor did another source
+    of the same list with a newer copy than the cached one (up to KEV_MAX_REMOVALS more recent ones
     may come with them, so a second correction does not start the wait over).
 
 The share is a day's: it counts what was already accepted from the source,
@@ -22,8 +23,10 @@ accepted is recorded as withdrawn by the caller (cve.kev_withdrawals), so no
 removal lifts a quarantine without the operator.
 
 File: state/kev/refresh.json, {"sources": {URL: {"missing": {CVE: [day, ...]},
-"failed": {"at", "why", "refused", "advice"} | null}}}. A source has an entry
-only while its list is not being refreshed. It is a convenience: one that
+"failed": {"at", "why", "refused", "advice", "cause"} | null, "told": cause |
+null}}}. A source has an entry only while its list is not being refreshed;
+``told`` is the wait its owner was last told about. Whoever writes it holds
+kev_lock.lists_lock. It is a convenience: one that
 cannot be read is started afresh (the wait begins again), and an earlier
 boxmunge ignores it.
 """
@@ -63,7 +66,32 @@ class Failure:
     at: datetime
     why: str
     refused: bool   # it answered, but the answer was not taken
-    advice: str     # what the operator can do; "" when ``why`` says it
+    advice: str     # what the operator can do, or for a wait, what ends it
+    cause: str = ""  # Refusal.cause when the box is waiting; else ""
+
+
+# Refusal.cause: what the box waits for before it takes a list.
+OLDER = "older"          # a list newer than the cached copy; may never come
+STEADY = "steady"        # the same CVEs missing on enough days
+ALLOWANCE = "allowance"  # the day's allowance to be free again
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Why a list that lacks cached CVEs is not taken yet."""
+    why: str
+    cause: str
+    settles: str  # "the box ...": what ends the wait without the operator
+
+
+def waiting_text(why: str, cause: str, settles: str, source: str, *, stale: bool) -> str:
+    """A wait as the operator reads it. While the cached copy counts there is
+    nothing to do; once it is stale, a source that may never move on has to
+    be looked at."""
+    if stale and cause == OLDER:
+        return (f"{why}. {settles[0].upper()}{settles[1:]}. If this lasts, check what "
+                f"{source} serves")
+    return f"{why}. Nothing to do: {settles}"
 
 
 def listed_ids(ids: Collection[str]) -> str:
@@ -85,8 +113,10 @@ def _sources(paths: BoxPaths) -> dict[str, dict[str, Any]]:
                     date.fromisoformat(day)
             if entry["failed"] is not None:
                 _failure(entry["failed"])
+            if not isinstance(entry["told"], (str, type(None))):
+                raise ValueError("told is not text")
         return sources
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         raise StateError(f"cannot read the KEV refresh record {path}: {e!r}; the next "
                          f"refresh starts it afresh") from e
 
@@ -96,9 +126,9 @@ def _failure(raw: dict[str, Any]) -> Failure:
     if at.tzinfo is None:
         raise ValueError(f"time {raw['at']!r} has no timezone")
     if not (isinstance(raw["why"], str) and isinstance(raw["advice"], str)
-            and isinstance(raw["refused"], bool)):
+            and isinstance(raw["refused"], bool) and isinstance(raw["cause"], str)):
         raise ValueError("a failure is not text")
-    return Failure(at, raw["why"], raw["refused"], raw["advice"])
+    return Failure(at, raw["why"], raw["refused"], raw["advice"], raw["cause"])
 
 
 def _warn(message: str) -> None:
@@ -136,9 +166,10 @@ def _plain(text: str) -> str:
 
 def note_failure(paths: BoxPaths, source: str, failure: Failure) -> None:
     sources = _sources_or_afresh(paths)
-    entry = sources.setdefault(source, {"missing": {}, "failed": None})
+    entry = sources.setdefault(source, {"missing": {}, "failed": None, "told": None})
     entry["failed"] = {"at": failure.at.isoformat(), "why": _plain(failure.why),
-                       "refused": failure.refused, "advice": failure.advice}
+                       "refused": failure.refused, "advice": failure.advice,
+                       "cause": failure.cause}
     _write(paths, sources)
 
 
@@ -149,12 +180,42 @@ def note_refreshed(paths: BoxPaths, source: str) -> None:
         _write(paths, sources)
 
 
+def told(paths: BoxPaths, source: str) -> str | None:
+    """The cause of the wait the owner was last told about, or None."""
+    return _sources_or_afresh(paths).get(source, {}).get("told")
+
+
+def note_told(paths: BoxPaths, source: str, cause: str) -> None:
+    """The owner was told ``source``'s list waits for ``cause``."""
+    sources = _sources_or_afresh(paths)
+    if source in sources:
+        sources[source]["told"] = cause
+        _write(paths, sources)
+
+
+def note_listed(paths: BoxPaths, answered: Collection[str], listed: Set[str]) -> None:
+    """An answer listed ``listed``: those CVEs are not steadily missing from
+    ``answered`` (the source that gave it, and any other it speaks for)."""
+    sources = _sources_or_afresh(paths)
+    changed = False
+    for source in set(answered) & sources.keys():
+        entry = sources[source]
+        kept = {cve: days for cve, days in entry["missing"].items() if cve not in listed}
+        if kept != entry["missing"]:
+            changed = True
+            entry["missing"] = kept
+            if not kept:
+                entry["told"] = None  # what is missing next is another refusal
+    if changed:
+        _write(paths, sources)
+
+
 def _count_day(paths: BoxPaths, source: str, dropped: Set[str], today: date,
                ) -> dict[str, list[str]]:
-    """Record that ``dropped`` are missing today; {CVE: the days it was}. A
-    CVE the source listed again since is forgotten."""
+    """Record that ``dropped``, all the cached CVEs the answer lacks, are
+    missing today; {CVE: the days it was}."""
     sources = _sources_or_afresh(paths)
-    entry = sources.setdefault(source, {"missing": {}, "failed": None})
+    entry = sources.setdefault(source, {"missing": {}, "failed": None, "told": None})
     missing = {}
     for cve in sorted(dropped):
         before = {d for d in entry["missing"].get(cve, ())
@@ -166,50 +227,59 @@ def _count_day(paths: BoxPaths, source: str, dropped: Set[str], today: date,
     return missing
 
 
-def _accepted_lately(paths: BoxPaths, family: Collection[str], now: datetime) -> int:
-    """How many withdrawals from ``family`` were accepted in the last day."""
+def _accepted_lately(paths: BoxPaths, family: Collection[str], cached: Set[str],
+                     now: datetime) -> int:
+    """How many withdrawals from ``family`` were accepted in the last day. One
+    recorded for a CVE still in the cache was not: writing the cache failed."""
     try:
-        return sum(w.source in family and now - datetime.fromisoformat(w.at) < _BUDGET_PERIOD
-                   for w in load_withdrawals(paths).values())
+        return sum(w.source in family and cve not in cached
+                   and now - datetime.fromisoformat(w.at) < _BUDGET_PERIOD
+                   for cve, w in load_withdrawals(paths).items())
     except (ValueError, TypeError) as e:
         raise KevWithdrawalsError(
             f"cannot read a time in the KEV withdrawals {paths.kev_withdrawn}: {e}") from e
 
 
 def refusal(paths: BoxPaths, source: str, cached: Set[str], listed: Set[str], *,
-            newer: bool, now: datetime, family: Collection[str] = ()) -> str | None:
-    """Why ``listed``, answered by ``source``, may not replace ``cached``, or
-    None when it may (the module docstring has the rule). ``family`` is every
-    source of the same list, ``source`` included: they share the day's
-    budget. Raises KevWithdrawalsError."""
+            newer: bool, now: datetime, family: Collection[str] = ()) -> Refusal | None:
+    """Why ``listed``, answered by ``source``, may not replace ``cached`` yet,
+    or None when it may (the module docstring has the rule). ``family`` is
+    every source of the same list, ``source`` included: they share the day's
+    allowance. Raises KevWithdrawalsError."""
     dropped = cached - listed
     if not dropped:
         return None
     share = max(KEV_MAX_REMOVALS, len(cached) * KEV_REMOVAL_SHARE_PERCENT // 100)
-    left = max(0, share - _accepted_lately(paths, {source, *family}, now))
+    left = max(0, share - _accepted_lately(paths, {source, *family}, cached, now))
     few = min(KEV_MAX_REMOVALS, left)
     if len(dropped) <= few:
         return None
     missing = f"{len(dropped)} cached CVEs are missing from it ({listed_ids(dropped)})"
+    over = (f"{missing}, and with them the box would take more than {share} removals from "
+            f"this list in one day")
+    within = "the box asks again at every refresh and accepts the list by itself within a day"
     if len(dropped) <= KEV_MAX_REMOVALS:
-        return (f"{missing}, and with them the box would take more than {share} removals from "
-                f"this list in one day. Nothing to do: it accepts them by itself within a day")
-    small = len(listed) >= len(cached) and len(dropped) <= left
-    if newer and small:
+        return Refusal(over, ALLOWANCE, within)
+    no_smaller = len(listed) >= len(cached)
+    if newer and no_smaller and len(dropped) <= left:
         return None
     today = now.date()
     days = _count_day(paths, source, dropped, today)
-    recent = [seen for seen in days.values() if len(seen) < KEV_STEADY_DAYS]
-    steady = len(recent) <= few
-    if newer and steady:
+    if newer and sum(len(seen) < KEV_STEADY_DAYS for seen in days.values()) <= few:
         return None
-    waits = []
-    if not newer:
-        waits.append("it is newer than the cached copy (this one may be an older copy)")
-    if not (small or steady):
-        seen = min(map(len, recent))
+    # The days still to come before the rule holds with a whole day's
+    # allowance: the few most recent ones may come along.
+    to_come = sorted((KEV_STEADY_DAYS - len(seen) for seen in days.values()),
+                     reverse=True)[KEV_MAX_REMOVALS]
+    fits = to_come == 0 or (no_smaller and len(dropped) <= share)
+    if newer and fits:
+        return Refusal(over, ALLOWANCE, within)
+    waits = [] if newer else [
+        "it is newer than the cached copy (this one may be an older copy)"]
+    if not fits:
         waits.append(f"the same CVEs have been missing on {KEV_STEADY_DAYS} separate days "
-                     f"(this is day {seen}, so on "
-                     f"{today + timedelta(days=KEV_STEADY_DAYS - seen)} if it stays so)")
-    return (f"{missing}, so it may be incomplete. Nothing to do: the box asks again at "
-            f"every refresh and accepts the list by itself once {' and '.join(waits)}")
+                     f"(this is day {KEV_STEADY_DAYS - to_come}, so on "
+                     f"{today + timedelta(days=to_come)} if it stays so)")
+    return Refusal(f"{missing}, so it may be incomplete", STEADY if newer else OLDER,
+                   f"the box asks again at every refresh and accepts the list by itself once "
+                   f"{' and '.join(waits)}")
