@@ -84,7 +84,8 @@ def _realm_outage(paths, name: str, state: str | None, unfinished: Callable) -> 
     if restoring:
         fix = f"if the restore is still running, let it finish; otherwise {fix}"
     # A restore's finalise can take a quarter of an hour: slow, like a start-up.
-    return Outage(sentence, fix, starting=state == STARTING or (state == "awaiting_finalise" and restoring is not False))
+    return Outage(sentence, fix, starting=state == STARTING or (state == "awaiting_finalise" and restoring is not False),
+                  partial=state == STARTING)
 
 
 def _look(paths, live: dict, systemctl: Callable, statuses: Callable, client: AdminClient,
@@ -108,9 +109,9 @@ def _look(paths, live: dict, systemctl: Callable, statuses: Callable, client: Ad
                                 f"({safe_text.line(reason, 200).rstrip('.')}).",
                                 f"{identity_box.RESTART}; if that does not help, {logs(host_paths.UNIT)}")}
     if service_starting(health):
-        return {SERVICE: Outage("The identity service is still at its start-up work.",
+        return {SERVICE: Outage(f"The identity service is still at its start-up work. {identity_box.START_UP_WAITS}",
                                 "nothing to run: it finishes by itself; if it stays so, boxmunge health says why",
-                                starting=True)}
+                                starting=True, partial=True)}
     states = {row["realm"]: row["state"] for row in health["realms"]}
     return {f"realm:{name}": _realm_outage(paths, name, states.get(name), unfinished)
             for name in sorted(live) if states.get(name) != "ready"}
@@ -131,12 +132,13 @@ def _since(entry: dict) -> str:
 
 def _paragraph(key: str, outage: Outage, entry: dict, live: dict) -> str:
     fix = outage.fix[0].upper() + outage.fix[1:]
-    return (f"{outage.what} Sign-in is down at {_where(key, live)} since {_since(entry)}. "
+    return (f"{outage.what} Sign-in {'may be' if outage.partial else 'is'} down at {_where(key, live)} since {_since(entry)}. "
             f"{fix}{'' if fix.endswith('.') else '.'}")
 
 
-def _title(due: list[str], entries: dict) -> str:
-    base = "Sign-in is still down" if all(rec.told(entries[k]) for k in due) else "Sign-in is down"
+def _title(due: list[str], entries: dict, outages: dict[str, Outage]) -> str:
+    still = " still" if all(rec.told(entries[k]) for k in due) else ""
+    base = f"Sign-in may{still} be down" if all(outages[k].partial for k in due) else f"Sign-in is{still} down"
     if SERVICE in due:
         return base
     return f"{base} for realm {due[0].removeprefix('realm:')}" if len(due) == 1 else f"{base} for {len(due)} realms"
@@ -166,7 +168,7 @@ def tick(paths, *, now: datetime | None = None, systemctl: Callable = idp_heal._
     new, due, ended = rec.count(doc.get("outages", {}), outages, live, now)
     if due:
         body = "\n".join([*(_paragraph(k, outages[k], new[k], live) for k in due), MORE])
-        if notify(paths, _title(due, new), body, component=COMPONENT, priority=1):
+        if notify(paths, _title(due, new, outages), body, component=COMPONENT, priority=1):
             for key in due:
                 new[key]["alerted_at"] = rec.iso(now)
                 new[key].pop("ended_at", None)

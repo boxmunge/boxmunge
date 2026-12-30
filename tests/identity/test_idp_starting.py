@@ -147,6 +147,7 @@ def test_status_and_realms_show_the_state_without_waiting(box, monkeypatch, caps
 def test_the_owner_is_told_what_starting_means():
     from boxmunge.commands.identity_render import state_note
     note = state_note("shop", "starting")
+    assert "goes on if its data is already up to date" in note
     assert "finishing its start-up" in note and "Nothing to do" in note and "restore" not in note
 
 

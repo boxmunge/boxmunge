@@ -9,13 +9,14 @@ from __future__ import annotations
 from typing import Any
 
 from boxmunge.cmd_hint import cmd_hint
+from boxmunge.identity.idp_starting import STARTING_SIGN_IN
 from boxmunge.redeploy_hint import redeploy_command
 
 ROOT_FIX = "sudo boxmunge-server identity restore {realm} --pre-upgrade"
 
 
 def state_note(realm: str, state: str) -> str | None:
-    """Why a realm that is not ready serves no sign-in, and what to do; None when ready."""
+    """What a realm that is not ready means for sign-in, and what to do; None when ready."""
     check = cmd_hint("identity realms")
     notes = {
         "awaiting_finalise": f"Sign-in for realm {realm} is paused: its data was restored and the restore is "
@@ -28,8 +29,8 @@ def state_note(realm: str, state: str) -> str | None:
                               f"(migration_failed). The identity service retries at every start. Check "
                               f"`{check}`; if it persists, roll the realm back with: "
                               f"{ROOT_FIX.format(realm=realm)}, or upgrade again.",
-        "starting": f"Realm {realm} is starting: the identity service is finishing its start-up work or checking the realm's data, normally in "
-                    f"seconds. Nothing to do; if `{check}` still says so after 10 minutes, boxmunge health says why.",
+        "starting": f"Realm {realm} is starting: the identity service is finishing its start-up work or checking "
+                    f"the realm's data, normally in seconds. {STARTING_SIGN_IN} Nothing to do; if `{check}` still says so after 10 minutes, boxmunge health says why.",
         "start_up_failed": f"Sign-in for realm {realm} is paused: the identity service stopped twice while it was "
                            f"starting this realm, so it set the realm aside. Its data is kept. Try it again with: "
                            f"sudo boxmunge-server identity retry-start-up. If it is set aside again, restore it with: "

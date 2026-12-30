@@ -32,6 +32,9 @@ ADMIN_STARTING = "admin_starting"   # the error code, and health's warning
 # (switch_finish).
 START_UP_WAIT = 180
 REALM_WAIT = 15         # for one realm that is `starting` by itself
+# Visitors are answered while a realm is `starting`, unless its store still has an older schema.
+STARTING_SIGN_IN = ("Sign-in to it goes on if its data is already up to date; if its data still has to be updated, "
+                    "it is unavailable until then.")
 LOOK = "boxmunge health shows when it is done; docker logs boxmunge-idp-admin (needs root) shows what it is doing."
 
 sleep = time.sleep          # tests replace these two

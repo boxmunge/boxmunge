@@ -22,7 +22,7 @@ from boxmunge.health_checks import identity_box, identity_journal, identity_star
 from boxmunge.health_checks.identity_findings import Findings as _Findings, as_root, utc as _utc
 from boxmunge.identity import gate_probe, host_paths, realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal
-from boxmunge.identity.idp_starting import ADMIN_STARTING, STARTING, service_starting
+from boxmunge.identity.idp_starting import ADMIN_STARTING, STARTING, STARTING_SIGN_IN, service_starting
 from boxmunge.identity.image_check import ImageRefused
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.identity.service import ServiceError
@@ -156,9 +156,10 @@ def _instance_warning(w: dict, found: _Findings) -> None:
                   "list its data directory and move aside, after a backup, the store files that belong to no realm")
     elif code == "journal_space_low":
         # warn, not error: a new error in probation rolls the upgrade back, which frees no disk.
-        found.add("warn", f"The disk holding the identity journals is low on space, so {_GRANTS_REFUSED} in every "
-                          f"realm ({w['message']})",
-                  "free space on that disk or grow it; the identity service then resumes by itself")
+        # One code for both causes; only the service's message says which, with the numbers it has.
+        found.add("warn", f"The disk holding the identity journals is low on space, or its free space could not be "
+                          f"measured, so {_GRANTS_REFUSED} in every realm ({w['message']})",
+                  "do what the message in brackets says; the identity service then resumes by itself")
     elif code == "signer_audit_counts_only":
         found.add("warn", "The identity service's signing log is full, so it records totals instead of each "
                           f"signature. Sign-in keeps working ({w['message']})",
@@ -190,7 +191,7 @@ def not_serving(realm: str, state: str | None, restoring: bool | None = None) ->
     if state == identity_start_up.START_UP_FAILED:
         return identity_start_up.set_aside_text(realm), identity_start_up.set_aside_fix(_restore(realm))
     if state == "starting":
-        return (f"Realm {realm} is still starting, so sign-in to it is paused until it is done.",
+        return (f"Realm {realm} is still starting. {STARTING_SIGN_IN}",
                 "nothing to run: it finishes by itself; if it stays so, boxmunge health says why")
     if state != "awaiting_finalise":   # a state a later contract adds: said plainly, never a crash
         return f"Realm {realm} is {state.replace('_', ' ')} and is not serving sign-ins.", _restore(realm)

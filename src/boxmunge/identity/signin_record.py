@@ -33,6 +33,7 @@ class Outage:
     what: str
     fix: str
     starting: bool = False   # the slower kind: it counts to LOOKS_STARTING
+    partial: bool = False    # sign-in goes on where the data is already up to date
 
 
 def _damaged(paths, why: str) -> StateError:

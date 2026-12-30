@@ -214,7 +214,8 @@ def test_the_service_at_its_start_up_work_is_a_starting_outage_and_realms_are_no
         tick(one, minutes, idp)
     assert sent.mail == []
     tick(one, 15, idp)
-    assert sent.mail[0]["title"] == "Sign-in is down" and "Realm shop" not in sent.mail[0]["body"]
+    assert "Sign-in goes on for realms whose data is already up to date" in sent.mail[0]["body"]
+    assert sent.mail[0]["title"] == "Sign-in may be down" and "Realm shop" not in sent.mail[0]["body"]
     assert set(record(one)) == {"service"}
 
 
@@ -445,7 +446,8 @@ STATES = [
     ("journal_too_new", "Realm shop's journal is newer than the identity service, so it is not being served."),
     ("start_up_failed", "Realm shop is set aside: the identity service stopped twice while it was starting this "
                         "realm. Its data is kept, visitors see a maintenance page, and the other realms go on."),
-    ("starting", "Realm shop is still starting, so sign-in to it is paused until it is done."),
+    ("starting", "Realm shop is still starting. Sign-in to it goes on if its data is already up to date; if its "
+                 "data still has to be updated, it is unavailable until then."),
 ]
 
 
@@ -455,9 +457,11 @@ def test_the_alert_says_each_not_serving_state_in_plain_words(one, sent, state, 
     for minutes in range(0, 20, 5):
         tick(one, minutes, idp)
     (mail,) = sent.mail
-    assert mail["body"].startswith(sentence + " Sign-in is down at auth.shop.test")
+    down = "may be" if state == "starting" else "is"
+    assert mail["body"].startswith(f"{sentence} Sign-in {down} down at auth.shop.test")
+    assert mail["title"] == f"Sign-in {down} down for realm shop"
     assert state not in mail["body"] or state == "starting"
-    assert "Fix:" not in mail["body"] and mail["body"].count("Sign-in is down at") == 1
+    assert "Fix:" not in mail["body"] and mail["body"].count(f"Sign-in {down} down at") == 1
 
 
 # ---- the review round ---------------------------------------------------------------------------
