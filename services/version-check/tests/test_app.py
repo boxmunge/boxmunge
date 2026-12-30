@@ -106,10 +106,12 @@ class TestCheckEndpoint:
             "url": "https://github.com/boxmunge/boxmunge/releases/tag/v0.2.1",
             "reason": {"breaking_release": "0.2.0"},
         }
+        assert data["latest_track"] == {"breaking_release": "0.2.0"}
 
     def test_blocked_is_null_when_nothing_is_blocked(self, client) -> None:
         data = client.get("/v1/check?v=0.2.0").get_json()
         assert data["blocked"] is None
+        assert "latest_track" in data
 
 
 def _check_counts(db_path) -> dict:

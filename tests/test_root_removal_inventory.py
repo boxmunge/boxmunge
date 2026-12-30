@@ -88,7 +88,7 @@ ALLOWED: dict[str, tuple[int, str]] = {
     "aide_rebaseline.py:rebaseline": (5, "the first build's mark in upgrade-root/, root's alone (0700); and AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package): its own new database file and private aide.conf copy beside database_in, which comes from root's aide.conf"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
-    "manual_update.py:record_manual": (1, _DIRECT_CHILD),
+    "manual_update.py:record_manual": (3, _DIRECT_CHILD),
     "upgrade_state.py:clear_probation": (1, _DIRECT_CHILD),
     "commands/auto_update_cmd.py:run_auto_update": (1, "upgrade-root/, root's alone (0700)"),
     "userns/images.py:remove_tars": (1, _USERNS),

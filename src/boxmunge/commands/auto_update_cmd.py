@@ -6,8 +6,9 @@ Security releases are always applied. Non-breaking releases (wire class
 applied unless boxmunge.yml sets ``auto_update.breakfix: false``. A
 breaking release is never applied here (nor a historical ``feature`` one),
 and neither is any release across a breaking release or into a new major
-version. When such a security or non-breaking release is all there is, the
-operator is alerted instead (boxmunge.blocked_update). With
+version. A security release out of reach alerts the operator instead
+(boxmunge.blocked_update); an ordinary one gets a quiet notice
+(boxmunge.manual_update). With
 ``version_check.enabled: false`` it discovers nothing and says so. Every run also checks
 that OS security updates are arriving and alerts when they are not
 (boxmunge.os_update_alert).
@@ -128,6 +129,12 @@ def run_auto_update(paths: BoxPaths) -> int:
               "discovered via GitHub releases instead.", file=sys.stderr)
         log_warning("auto-update", "Version-check endpoint not used; fell back to GitHub",
                     paths, detail={"endpoint_error": result["endpoint_error"]})
+
+    if result.get("track_error"):
+        print(f"WARNING: version-check answer: {result['track_error']}; not naming the "
+              "release track.", file=sys.stderr)
+        log_warning("auto-update", f"Version-check answer: {result['track_error']}; not naming "
+                    "the release track", paths)
 
     if result.get("held"):
         held = ", ".join(result["held"])

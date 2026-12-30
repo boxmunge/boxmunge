@@ -795,8 +795,10 @@ are never applied automatically.
 Automatic updates may move a box to a newer minor line, but only when no
 release between the box's version and the candidate (the candidate
 included) is breaking, and never into a new major version. A box that
-cannot reach a security or non-breaking release for that reason alerts its
-operator and reports a `platform-updates` health warning instead. The
+cannot reach a security release for that reason alerts its operator daily and
+reports a `platform-updates` health warning instead. Ordinary releases it
+cannot reach bring one low-priority notice when the newer track opens and a
+reminder at most every 30 days. The
 version-check circuit breaker can hold a broken release fleet-wide. Only
 the maintainer trips it: the failure reports boxes send are unauthenticated,
 so they never hold a release, and only alert the maintainer. A box

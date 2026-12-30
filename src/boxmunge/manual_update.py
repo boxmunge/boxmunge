@@ -2,11 +2,12 @@
 """A release that needs a manual upgrade: say so once, at low priority.
 
 Discovery reports ``manual`` when the newest release is one auto-update will
-not install (a breaking release, a historical feature release, or any release
-on a box with ``auto_update.breakfix: false``) and that is not already a
-blocked security or non-breaking release, which has its own alert
-(boxmunge.blocked_update). Auto-update calls ``record_manual`` after every
-discovery:
+not install and that is not a blocked security release, which has its own
+alert (boxmunge.blocked_update). Auto-update calls ``record_manual`` after
+every discovery. When the release is on a newer track, the notice is about
+the track (boxmunge.release_track). Otherwise (a box with
+``auto_update.breakfix: false``, a historical feature release, or an answer
+that names no track):
 
 - one priority -1 alert goes out per version, never a P1;
 - an alert counts as sent only when Pushover accepted it, so an undelivered
@@ -14,8 +15,10 @@ discovery:
 - the state is cleared when nothing needs a manual upgrade.
 
 State lives in ``state/platform-manual-update.json`` (deploy-owned, written
-atomically), apart from ``platform-updates.json`` so that a rollback to an
-older release, which reads that file with a strict key set, still can. The
+atomically): the newest release covered by a notice, about its track or
+itself. 0.14.0 and earlier read this file, and ``platform-updates.json``, with
+strict key sets, so their shape stays as it is and the track has a file of
+its own: a release rolled back to finds nothing to report or repeat. The
 ``platform-updates`` health check reads it.
 """
 from __future__ import annotations
@@ -31,6 +34,7 @@ from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.release_selection import VERSION_RE
+from boxmunge.release_track import record_track
 
 COMPONENT = "auto-update"
 _STATE_KEYS = {"version", "alerted_at"}
@@ -76,13 +80,28 @@ def _previous(paths: BoxPaths) -> dict[str, Any] | None:
         return None
 
 
+def _write(paths: BoxPaths, version: str, alerted_at: str) -> None:
+    atomic_write_text(paths.platform_manual_update, json.dumps(
+        {"version": version, "alerted_at": alerted_at}, indent=2) + "\n")
+
+
 def record_manual(paths: BoxPaths, result: dict[str, Any],
                   *, now: datetime | None = None) -> None:
-    """Announce ``result["manual"]`` once, or clear the state if it is None.
+    """Announce ``result["track"]`` or, without one, ``result["manual"]``
+    once; clear what no longer applies.
 
     ``result`` is any non-error discover_update result.
     """
-    manual = result["manual"]
+    now = now or datetime.now(timezone.utc)
+    manual, track = result["manual"], result["track"]
+    if track is not None:
+        announced_at = record_track(paths, track, manual, now)
+        if manual is not None and announced_at is not None:
+            _write(paths, manual["version"], announced_at)
+        else:
+            paths.platform_manual_update.unlink(missing_ok=True)
+        return
+    paths.platform_update_track.unlink(missing_ok=True)
     if manual is None:
         paths.platform_manual_update.unlink(missing_ok=True)
         return
@@ -94,9 +113,7 @@ def record_manual(paths: BoxPaths, result: dict[str, Any],
     print(f"NOTE: {message}")
     if notify(paths, f"{version} needs a manual upgrade", f"{message}\n{manual['url']}",
               component=COMPONENT, priority=-1):
-        now = now or datetime.now(timezone.utc)
-        atomic_write_text(paths.platform_manual_update, json.dumps(
-            {"version": version, "alerted_at": now.isoformat()}, indent=2) + "\n")
+        _write(paths, version, now.isoformat())
         log_operation(COMPONENT, f"Alert sent: {message}", paths, detail={"version": version})
     else:
         log_warning(COMPONENT, f"Alert not delivered ({message}); retrying on the next run",

@@ -315,6 +315,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `blocked_update.py` | `read_blocked_state` | `platform-updates.json` | `state/` |
 | `os_update_alert.py` | `read_os_update_state` | `os-updates.json` | `state/` |
 | `manual_update.py` | `read_manual` | `platform-manual-update.json` | `state/` |
+| `release_track.py` | `read_track` | `platform-update-track.json` | `state/` |
 | `discovery_freshness.py` | `_read` | `update-discovery.json` | `state/` |
 | `prerelease_notice.py` | `_alerted` | `prerelease-alert.json` | `state/` |
 | `notify.py` | `_unconfigured_logged_recently` | `alerts-unconfigured.json` | `state/` |
@@ -782,8 +783,9 @@ historical (releases up to 0.13.4, never applied automatically) and still parses
 Set `"breaking": true` on any release that changes an operator workflow, or could make an existing
 project, manifest, compose file, command line or upload method fail. A breaking release bumps the
 minor version (`X.Y.0`). Automatic security and non-breaking updates cross minor lines, but never a
-breaking release and never a major version: a box behind a breaking release is told to upgrade by
-hand instead. So mark honestly. A breaking release marked `false` would be installed on boxes
+breaking release and never a major version: a box behind a breaking release is told, quietly, that
+the newer track needs a manual upgrade, and daily at priority 1 while a security release is on
+it. So mark honestly. A breaking release marked `false` would be installed on boxes
 unattended, and a fix marked `breaking` stops reaching older lines automatically.
 The full trust chain is in `docs/on-server/TRUST_MODEL.md`.
 

@@ -11,7 +11,7 @@ import json
 import pytest
 
 from boxmunge import release_selection, upgrade_notes
-from boxmunge.blocked_update import CLASS_WORD, alert_text
+from boxmunge.blocked_update import CLASS_WORD
 from tests.release_lint_helpers import REPO, lint, write_tree
 
 WIRE_CLASSES = ("feature", "breakfix", "security")
@@ -43,8 +43,9 @@ class TestWireUnchanged:
         catalog = _catalog()
         offer = {"version": "0.13.7", "url": "u", "class": "breakfix"}
         body = catalog.check_response(
-            {"security": None, "breakfix": offer, "latest": offer}, [], None)
-        assert set(body) == {"status", "security", "breakfix", "latest", "blocked"}
+            {"security": None, "breakfix": offer, "latest": offer}, [], None, None)
+        assert set(body) == {
+            "status", "security", "breakfix", "latest", "blocked", "latest_track"}
         assert body["status"] == "breakfix_update_available"
         assert body["breakfix"] == offer
 
@@ -142,9 +143,3 @@ class TestOwnerWording:
 
     def test_box_class_words(self):
         assert CLASS_WORD == {"security": "Security", "breakfix": "Non-breaking"}
-
-    def test_blocked_breaking_release_word(self):
-        blocked = {"version": "0.14.0", "url": "u", "class": "breakfix",
-                   "reason": {"breaking_release": "0.14.0"}}
-        title, _ = alert_text(blocked, "0.13.5")
-        assert title.startswith("Breaking release 0.14.0")

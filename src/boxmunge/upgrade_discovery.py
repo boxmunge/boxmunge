@@ -11,10 +11,13 @@ says which release classes qualify:
 A release is reachable when it has the box's major version and no release
 between the box and it (it included) is breaking; it may be on a newer
 minor line (see boxmunge.release_selection). Every result also carries
-``blocked``: the newest security or non-breaking release auto-update may not
-install, and why, or None; and ``manual``: the offered newest release when
-auto-update will not install it and it is not ``blocked`` (a breaking or
-historical feature release that needs a manual upgrade), or None.
+``blocked``: the newest security release auto-update may not install, and
+why, or None; ``manual``: the offered newest release when auto-update will
+not install it and it is not ``blocked`` (an ordinary release that needs a
+manual upgrade), or None; and ``track``: when the newest release is on a newer
+track (a breaking release or a major version is in the way), the block
+``reason`` that names the track, and ``exhausted``, true when the answer
+holds no newer release this box can reach; else None.
 
 The version-check endpoint is asked first. Its answer also carries the
 releases its circuit breaker holds (``held``): a held release is never
@@ -58,7 +61,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.version_check_url import version_check_base
 from boxmunge.release_selection import (
     AUTO_CLASSES, GITHUB_REPO, MODE_CLASSES, MODES, RELEASE_PAGE_PREFIX, VERSION_RE,
-    github_check_response, newer, parse_github_releases,
+    github_check_response, newer, parse_github_releases, reason_problem,
 )
 from boxmunge.safe_text import line
 from boxmunge.upgrade_state import UpgradeStateError, is_blocklisted
@@ -212,18 +215,29 @@ def _endpoint_blocked(blocked: Any) -> dict[str, Any] | None:
     if cls not in AUTO_CLASSES:
         raise EndpointContractError(
             f"'blocked' names a release whose class is not one of {sorted(AUTO_CLASSES)}")
-    if not isinstance(reason, dict) or len(reason) != 1:
-        raise EndpointContractError("'blocked' reason must name exactly one cause")
-    if "breaking_release" in reason:
-        cause = reason["breaking_release"]
-        if not isinstance(cause, str) or not VERSION_RE.fullmatch(cause):
-            raise EndpointContractError("'blocked' breaking_release is not X.Y.Z")
-    elif "major" in reason:
-        if type(reason["major"]) is not int:
-            raise EndpointContractError("'blocked' major is not an integer")
-    else:
-        raise EndpointContractError("'blocked' has a reason this box does not know")
+    problem = reason_problem(reason)
+    if problem is not None:
+        raise EndpointContractError(f"'blocked' reason {problem}")
+    if cls != "security":
+        # A service older than 0.14.1 names an ordinary release here too. That
+        # one only needs a manual upgrade, which `manual` says.
+        return None
     return {"version": version, "url": url, "class": cls, "reason": dict(reason)}
+
+
+def _endpoint_track(result: dict[str, Any], held: list[str]) -> dict[str, Any]:
+    """{"track": ...} from the optional ``latest_track`` field. One this box
+    cannot read adds ``track_error``, which auto-update warns about: like
+    ``latest``, it only words a notice, so it must never stop an install."""
+    reason = result.get("latest_track")
+    if reason is None:
+        return {"track": None}
+    problem = reason_problem(reason)
+    if problem is not None:
+        return {"track": None, "track_error": f"'latest_track' {problem}"}
+    # A held release besides `latest` is a reachable one, withdrawn for now.
+    reachable = result["security"] is not None or result["breakfix"] is not None or bool(held)
+    return {"track": {"reason": dict(reason), "exhausted": not reachable}}
 
 
 def _endpoint_held(held: Any) -> list[str]:
@@ -261,8 +275,9 @@ def _manual_offer(result: dict[str, Any], candidate: dict[str, Any] | None,
 
 def _read_endpoint(
     result: Any, mode: str, current: str,
-) -> tuple[dict[str, Any] | None, dict | None, list[str], dict[str, Any] | None]:
-    """(candidate, blocked, held versions, manual) from a /v1/check response."""
+) -> tuple[dict[str, Any] | None, list[str], dict[str, Any]]:
+    """(candidate, held versions, {blocked, manual, track}) from a /v1/check
+    response; the last also has track_error when the track is unusable."""
     if not isinstance(result, dict):
         raise EndpointContractError("response is not a JSON object")
     for field in ("security", "breakfix", "latest", "blocked"):
@@ -272,7 +287,9 @@ def _read_endpoint(
     held = _endpoint_held(result.get("held", []))
     candidate = _endpoint_offer(result, mode, held)
     blocked = _endpoint_blocked(result["blocked"])
-    return candidate, blocked, held, _manual_offer(result, candidate, blocked, held, current)
+    return candidate, held, {
+        "blocked": blocked, "manual": _manual_offer(result, candidate, blocked, held, current),
+        **_endpoint_track(result, held)}
 
 
 def _endpoint_offer(result: dict[str, Any], mode: str, held: list[str]) -> dict[str, Any] | None:
@@ -352,8 +369,8 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
       - "error": {action, message}
     With ``version_check.enabled: false`` in boxmunge.yml (or a boxmunge.yml
     that cannot be read) it asks nobody and returns an error saying so.
-    Every action but "error" also carries ``current_version``, ``blocked``
-    and ``manual`` (see the module docstring) and ``source`` ("endpoint" or "github"), and
+    Every action but "error" also carries ``current_version``, ``blocked``,
+    ``manual`` and ``track`` (see the module docstring) and ``source`` ("endpoint" or "github"), and
     ``held`` (the versions held: by the service's circuit breaker, or by
     ``[held]`` in a GitHub release title) when it is not empty. A github
     result, and an error the service caused, also carry ``endpoint_error``
@@ -375,7 +392,7 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
     meta: dict[str, Any] = {"source": "endpoint"}
     held: list[str] = []
     try:
-        candidate, blocked, held, manual = _read_endpoint(_check_endpoint(current), mode, current)
+        candidate, held, reading = _read_endpoint(_check_endpoint(current), mode, current)
     except EndpointContractError as e:
         return {"action": "error", "message": _unusable_answer(e),
                 "endpoint_error": line(str(e), _DETAIL_LIMIT)}
@@ -383,12 +400,12 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
         why = line(str(e), _DETAIL_LIMIT)
         meta = {"source": "github", "endpoint_error": why}
         try:
-            candidate, blocked, held, manual = _read_endpoint(_check_github(current), mode, current)
+            candidate, held, reading = _read_endpoint(_check_github(current), mode, current)
         except _SOURCE_ERRORS as gh:
             return {"action": "error", "endpoint_error": why,
                     "message": f"Cannot use boxmunge.dev ({why}) or GitHub "
                                f"({line(str(gh), _DETAIL_LIMIT)})"}
-    meta = {"current_version": current, "blocked": blocked, "manual": manual, **meta}
+    meta = {"current_version": current, **reading, **meta}
     if held:
         meta["held"] = held
 

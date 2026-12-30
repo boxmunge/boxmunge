@@ -22,9 +22,9 @@ def _manual(version="0.12.0"):
     return {"version": version, "url": f"{GH}{version}", "class": "feature"}
 
 
-def _result(manual):
+def _result(manual, track=None):
     return {"action": "up_to_date", "current_version": "0.11.8", "blocked": None,
-            "manual": manual, "source": "endpoint"}
+            "manual": manual, "track": track, "source": "endpoint"}
 
 
 @pytest.fixture

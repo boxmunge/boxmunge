@@ -13,6 +13,7 @@ from release_catalog import (  # noqa: E402
     apply_holds,
     check_response,
     find_blocked,
+    latest_track,
     load_releases,
     select_offers,
     validate_releases,
@@ -130,7 +131,8 @@ def _check(caller: str, held: frozenset[str] = frozenset(), catalog=None) -> dic
     catalog = catalog or CATALOG
     offers = select_offers(catalog, caller)
     offers, held_list = apply_holds(offers, lambda v: v in held)
-    return check_response(offers, held_list, find_blocked(catalog, caller))
+    return check_response(offers, held_list, find_blocked(catalog, caller),
+                          latest_track(catalog, caller))
 
 
 class TestSelection:
@@ -178,7 +180,8 @@ class TestSelection:
 
     def test_up_to_date(self) -> None:
         assert _check("0.4.0") == {"status": "up_to_date", "security": None,
-                                   "breakfix": None, "latest": None, "blocked": None}
+                                   "breakfix": None, "latest": None, "blocked": None,
+                                   "latest_track": None}
 
     def test_latest_carries_class(self) -> None:
         assert _check("0.3.0")["latest"]["class"] == "feature"
@@ -216,12 +219,13 @@ class TestCrossLine:
         assert data["blocked"]["reason"] == {"breaking_release": "0.10.4"}
 
     def test_names_the_first_breaking_release_on_the_path(self) -> None:
-        catalog = [_rel("0.13.1", "breakfix"), _rel("0.13.0", "feature", breaking=True),
+        catalog = [_rel("0.13.1", "security"), _rel("0.13.0", "feature", breaking=True),
                    _rel("0.12.0", "feature", breaking=True), _rel("0.11.0", "feature")]
         data = _check("0.11.0", catalog=catalog)
         assert data["blocked"]["version"] == "0.13.1"
-        assert data["blocked"]["class"] == "breakfix"
+        assert data["blocked"]["class"] == "security"
         assert data["blocked"]["reason"] == {"breaking_release": "0.12.0"}
+        assert data["latest_track"] == {"breaking_release": "0.12.0"}
 
     def test_breaking_release_at_or_below_caller_does_not_block(self) -> None:
         catalog = [_rel("0.11.3", "security"), _rel("0.11.0", "feature", breaking=True)]
@@ -251,6 +255,35 @@ class TestCrossLine:
     def test_feature_release_is_never_blocked(self) -> None:
         catalog = [_rel("0.12.0", "feature", breaking=True), _rel("0.11.0", "feature")]
         assert _check("0.11.0", catalog=catalog)["blocked"] is None
+
+    def test_an_ordinary_release_is_never_blocked(self) -> None:
+        """Out of reach, it is the newest release of a newer track."""
+        catalog = [_rel("0.14.0", "breakfix"), _rel("0.13.8", "breakfix"),
+                   _rel("0.13.0", "breakfix", breaking=True), _rel("0.12.11", "breakfix")]
+        data = _check("0.12.11", catalog=catalog)
+        assert data["blocked"] is None
+        assert data["latest"]["version"] == "0.14.0"
+        assert data["latest_track"] == {"breaking_release": "0.13.0"}
+        assert data["status"] == "update_available"
+        assert _check("0.13.8", catalog=catalog)["latest_track"] is None
+
+    def test_an_ordinary_release_does_not_mask_a_blocked_security_one(self) -> None:
+        catalog = [_rel("0.13.3", "breakfix"), _rel("0.13.2", "security"),
+                   _rel("0.13.1", "security"), _rel("0.13.0", "breakfix", breaking=True),
+                   _rel("0.12.11", "breakfix")]
+        data = _check("0.12.11", catalog=catalog)
+        assert data["blocked"]["version"] == "0.13.2"
+        assert data["blocked"]["reason"] == {"breaking_release": "0.13.0"}
+
+    def test_the_same_rule_holds_across_a_major_version(self) -> None:
+        catalog = [_rel("1.0.1", "breakfix"), _rel("1.0.0", "breakfix", breaking=True),
+                   _rel("0.11.0", "feature")]
+        data = _check("0.11.0", catalog=catalog)
+        assert data["blocked"] is None and data["latest_track"] == {"major": 1}
+        data = _check("0.11.0", catalog=[_rel("1.0.2", "breakfix"), _rel("1.0.1", "security"),
+                                         *catalog[1:]])
+        assert data["blocked"]["version"] == "1.0.1"
+        assert data["blocked"]["reason"] == {"major": 1}
 
     def test_blocked_ignores_circuit_breaker_holds(self) -> None:
         catalog = [_rel("0.11.2", "security"), _rel("0.11.0", "feature", breaking=True),

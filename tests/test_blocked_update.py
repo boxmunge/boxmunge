@@ -68,22 +68,6 @@ class TestAlertText:
         assert f"{GH}0.11.2" in body
         assert "0.11.2" in title
 
-    def test_breakfix_class_word(self):
-        _, body = alert_text(_blocked(cls="breakfix"), "0.10.3")
-        assert body.startswith("Non-breaking release 0.11.2 cannot be installed automatically")
-
-    def test_breakfix_release_itself_breaking_is_a_breaking_release(self):
-        blocked = _blocked("0.11.0", cls="breakfix", reason={"breaking_release": "0.11.0"})
-        title, body = alert_text(blocked, "0.10.3")
-        assert title == "Breaking release 0.11.0 needs a manual upgrade"
-        assert body.startswith("Breaking release 0.11.0 cannot be installed automatically: "
-                               "it is a breaking release")
-
-    def test_breakfix_across_a_major_names_no_class(self):
-        blocked = _blocked("1.0.1", cls="breakfix", reason={"major": 1})
-        title, _ = alert_text(blocked, "0.10.3")
-        assert title == "Release 1.0.1 needs a manual upgrade"
-
     def test_owner_words_are_non_breaking_and_security(self):
         """Owners never see the wire name or the retired feature/break-fix words."""
         from boxmunge.blocked_update import CLASS_WORD

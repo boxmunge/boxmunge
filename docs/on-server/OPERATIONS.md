@@ -3566,7 +3566,7 @@ without a new error clears it.
 | `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | nothing to run for a setting not applied yet: the daily log-retention run (04:30) applies it; for a source it cannot bound, fix what the detail names and that run applies it. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-holds` | a preservation hold is open (the detail names each id, box or project, and its age; never its reason), one has gone 90 days since it was started or last renewed (`NOT RENEWED IN 90 DAYS`; root's health timer also sends a Pushover alert, priority 0, at most once a day per hold), or the holds record cannot be read, so the log retention run prunes nothing (alerted the same way). Warning only; run as deploy, the check is skipped (the record is root's) | renew the hold if it is still needed (`sudo boxmunge-server hold renew <id>`) or end it (`sudo boxmunge-server hold end <id>`); for an unreadable record, the detail names the problem. See [Preservation holds](#preservation-holds) |
-| `platform-updates` | a security or non-breaking release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
+| `platform-updates` | a security release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A newer release track, or an ordinary release that needs a manual upgrade, is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
 | `platform-files` | something root runs is no longer root's alone: `/opt/boxmunge` itself, `bin/` or anything under it, or anything in the venv slots `env-a` and `env-b` (walked without following links) is owned by another user or writable by group or other; `env-active` is not root's link to `env-a` or `env-b`; or deploy's sudo rule, `/etc/sudoers.d/boxmunge-deploy`, is missing, a link, not root's mode 0440, or lacks its `Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path=...` line (warning, never an error, so it cannot roll an upgrade back; deploy's own `health` skips it, since only root can read the sudo rule) | boxmunge never makes these writable to anyone but root, so first find out what did. Then the supervisor user puts it back as the detail says: `sudo chown -R root:root <path>` and `sudo chmod -R go-w <path>` (for a single file, without `-R`), `sudo chmod 0440` for the sudo rule, or `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` to rewrite the rule |
@@ -4789,8 +4789,8 @@ lines, but never a breaking release: a 0.10.3 box takes security release
 0.11.2 automatically only if neither 0.11.0, 0.11.1 nor 0.11.2 is breaking.
 They never cross a major version.
 
-When a security or non-breaking release exists that auto-update cannot install
-for that reason, the box does not fall behind quietly:
+When a security release exists that auto-update cannot install for that reason,
+the box does not fall behind quietly:
 
 - auto-update logs it as a warning on every run (`log --component auto-update`)
   and sends a priority-1 Pushover alert, for example: "Security release 0.11.2
@@ -4811,14 +4811,31 @@ run `upgrade`. The state behind both lives in
 The blocked-update alert also says: "Ask your agent to run `upgrade-howto`, then
 `upgrade-check --version X`, for what each project needs."
 
-When the newest release is one auto-update will not install and it is not a
-blocked security or non-breaking release (a historical feature release such
-as 0.12.0, or a non-breaking release on a box with `auto_update.breakfix:
-false`), auto-update says so once per version with one low-priority alert
-(never a priority-1): "0.12.0 is available and needs a manual upgrade: ask your
-agent to run `upgrade-howto`". An alert Pushover did not accept is retried on
-the next run. `health` keeps `platform-updates` as it was and appends the same
-sentence to the detail until the release is installed. The state lives in
+An ordinary release out of reach is not a fault, and is said quietly. Every
+release after a breaking one (or in a new major version) is on a newer
+release track, which only a manual upgrade reaches:
+
+- auto-update sends one low-priority alert when such a track opens, then a
+  reminder at most every 30 days while the box stays behind it. New releases on
+  that track send nothing. Once the box's own track has no newer release left to
+  install, the alert says: "This box's release track has no newer release it can
+  install by itself. Fixes now go to the newer track, which starts with release
+  0.13.0 (newest release: 0.13.8). Moving to it is a manual upgrade: ask your
+  agent to run `upgrade-howto`".
+- `health` keeps `platform-updates` `OK` and adds the same sentence to its
+  detail until the box is on that track.
+
+A security release on the newer track still gets the daily priority-1 alert
+above, whatever ordinary releases follow it.
+
+When the newest release is not on a newer track but auto-update will not install
+it (a non-breaking release on a box with `auto_update.breakfix: false`),
+auto-update says so once per version, also at low priority: "0.13.8 is available
+and needs a manual upgrade: ask your agent to run `upgrade-howto`". `health` adds
+that sentence too, with its status unchanged.
+
+An alert that no channel accepted is retried on the next run. The state lives in
+`/opt/boxmunge/state/platform-update-track.json` and
 `/opt/boxmunge/state/platform-manual-update.json`.
 
 To take security releases only (no automatic non-breaking releases), set this in

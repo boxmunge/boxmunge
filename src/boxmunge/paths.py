@@ -281,13 +281,16 @@ class BoxPaths:
         self.suppression_notices = self.state / "cve" / "suppression-notices.json"
         # The urgent autofix queue, one entry per project (cve.autofix_queue).
         self.autofix_queue_dir = self.state / "autofix" / "queue"
-        # Last auto-update discovery that installed nothing: any security or
-        # break-fix release it could not install, and the alert sent for it.
+        # Last auto-update discovery that installed nothing: any security
+        # release it could not install, and the alert sent for it.
         self.platform_update_state = self.state / "platform-updates.json"
         self.blocklisted_update_state = self.state / "blocklisted-update.json"
         # The release needing a manual upgrade that auto-update last said so
         # about (boxmunge.manual_update).
         self.platform_manual_update = self.state / "platform-manual-update.json"
+        # The newer release track this box needs a manual upgrade to reach,
+        # and when it was last announced (boxmunge.release_track).
+        self.platform_update_track = self.state / "platform-update-track.json"
         # When auto-update's discovery last got a usable answer from the
         # version-check service, and since when it has been failing.
         self.update_discovery_state = self.state / "update-discovery.json"
