@@ -580,8 +580,8 @@ if command -v cscli >/dev/null 2>&1; then
     if [[ "${acquis_rc}" == 0 || "${acquis_rc}" == 3 ]]; then
         apply_crowdsec_policy
     else
-        note_incomplete "CrowdSec is not reading Caddy's access log, and the crowdsec block and" \
-            "401/403 tuning were not applied (see above); fix the cause and run install.sh again"
+        note_incomplete "CrowdSec is not reading Caddy's access log (see above);" \
+            "fix the cause and run install.sh again"
     fi
     if [[ "${acquis_rc}" == 3 ]]; then
         note_incomplete "CrowdSec does not see sshd's failed logins, so its SSH scenarios ban" \

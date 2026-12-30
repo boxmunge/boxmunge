@@ -9,12 +9,15 @@ from __future__ import annotations
 import ipaddress
 import stat
 import sys
+import time
 from typing import NoReturn
 
 from boxmunge import crowdsec_policy, fail2ban_trust
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.config import ConfigError, check_text, load_config
-from boxmunge.crowdsec_decisions import DecisionError, delete_decisions, range_decisions
+from boxmunge.crowdsec_decisions import (
+    PROBE_IP, DecisionError, banned, delete_decisions, range_decisions, wait_for_api,
+)
 from boxmunge.fs_walk import running_as_root
 from boxmunge.log import log_error, log_operation
 from boxmunge.offsite_config_edit import EditError, with_crowdsec_allowlist
@@ -23,6 +26,7 @@ from boxmunge.settings_files import Refused, held, stat_and_text, write
 
 COMMAND = "trust-ip"
 _APPLY = "sudo boxmunge-server trust-ip apply"
+SETTLE = 3.0   # seconds before looking at a lifted ban again
 
 
 def _fail(message: str) -> NoReturn:
@@ -84,13 +88,14 @@ def _save(paths: BoxPaths, entries: list[str]) -> None:
 
 
 def _apply(paths: BoxPaths) -> list[str]:
-    """Make both tools follow the list. What went wrong; one failing does not
+    """Make both tools follow the list (under the settings lock, so the last
+    change made is the one in effect). What went wrong; one failing does not
     stop the other."""
-    problems = []
     try:
         entries = tuple(_entries(paths))
     except (ConfigError, crowdsec_policy.CrowdsecPolicyError) as e:
         return [str(e)]
+    problems = []
     try:
         if fail2ban_trust.apply(entries):
             print("fail2ban: updated.")
@@ -99,10 +104,31 @@ def _apply(paths: BoxPaths) -> list[str]:
     if crowdsec_policy.CROWDSEC_DIR.is_dir():
         try:
             if crowdsec_policy.apply(paths):
-                print("CrowdSec: updated.")
-        except crowdsec_policy.CrowdsecPolicyError as e:
+                print("CrowdSec: updated; waiting for it to come back...", flush=True)
+                wait_for_api()
+            elif entries:
+                banned(PROBE_IP)   # a stopped CrowdSec follows nothing: say so
+        except (crowdsec_policy.CrowdsecPolicyError, DecisionError) as e:
             problems.append(str(e))
     return problems
+
+
+def _lift_crowdsec(ip: str) -> str | None:
+    """Lift CrowdSec's ban on ip. Why it is still blocked, or None. Looked at
+    again once: the engine a reload just replaced may have banned it last."""
+    for attempt in range(2):
+        ranges = range_decisions(ip)
+        if ranges:
+            return (f"{ip} is still blocked by {len(ranges)} range ban(s), which are not lifted "
+                    f"here (that would unban every address in the range). To lift one: "
+                    + "; ".join(f"sudo cscli decisions delete --range {r}" for r in ranges))
+        if delete_decisions(ip):
+            print(f"CrowdSec: lifted its ban on {ip}.")
+        if attempt == 0:
+            time.sleep(SETTLE)
+        if not banned(ip):
+            return None
+    return f"CrowdSec banned {ip} again as soon as its ban was lifted"
 
 
 def _lift(ip: str) -> list[str]:
@@ -115,25 +141,20 @@ def _lift(ip: str) -> list[str]:
         problems.append(f"fail2ban may still ban {ip}: {e}")
     if crowdsec_policy.CROWDSEC_DIR.is_dir():
         try:
-            ranges = range_decisions(ip)
-            if ranges:
-                problems.append(
-                    f"{ip} is still blocked by {len(ranges)} range ban(s), which are not lifted "
-                    f"here (that would unban every address in the range). To lift one: "
-                    + "; ".join(f"sudo cscli decisions delete --range {r}" for r in ranges))
-            elif delete_decisions(ip):
-                print(f"CrowdSec: lifted its ban on {ip}.")
+            blocked = _lift_crowdsec(ip)
         except DecisionError as e:
-            problems.append(f"CrowdSec may still ban {ip}: {e}")
+            blocked = f"CrowdSec may still ban {ip}: {e}"
+        problems += [blocked] if blocked else []
     return problems
 
 
-def _finish(paths: BoxPaths, problems: list[str]) -> None:
+def _finish(paths: BoxPaths, problems: list[str], again: str) -> None:
     if not problems:
         return
     for problem in problems:
         log_error(COMMAND, problem, paths)
         print(f"ERROR: {problem}", file=sys.stderr)
+    print(f"Once that is fixed, run: {again}", file=sys.stderr)
     sys.exit(1)
 
 
@@ -144,13 +165,12 @@ def _add(paths: BoxPaths, text: str) -> None:
         covering = _covering(ip, entries)
         if covering is None:
             _save(paths, [*entries, ip])
-    if covering is None:
-        message = f"Trusted {ip}: this box's own bans no longer apply to it."
-        log_operation(COMMAND, message, paths)
-        print(message)
-    else:
-        print(f"{ip} is already trusted" + ("." if covering == ip else f", by {covering}."))
-    _finish(paths, _apply(paths) + _lift(ip))
+            log_operation(COMMAND, f"{ip} added to the trusted addresses", paths)
+        else:
+            print(f"{ip} is already on the list" + ("." if covering == ip else f", in {covering}."))
+        problems = _apply(paths)
+    _finish(paths, problems + _lift(ip), f"sudo boxmunge-server trust-ip add {ip}")
+    print(f"Trusted {ip}: this box's own bans no longer apply to it.")
 
 
 def _remove(paths: BoxPaths, text: str) -> None:
@@ -160,12 +180,13 @@ def _remove(paths: BoxPaths, text: str) -> None:
         if entry not in entries:
             covering = None if "/" in entry else _covering(entry, entries)
             _fail(f"{entry} is not on the list" + (f"; {covering}, which contains it, is."
-                                                  if covering else "."))
+                                                  if covering else ".")
+                  + f" If an earlier remove did not finish, run: {_APPLY}")
         _save(paths, [e for e in entries if e != entry])
-    message = f"No longer trusted: {entry}."
-    log_operation(COMMAND, message, paths)
-    print(message)
-    _finish(paths, _apply(paths))
+        log_operation(COMMAND, f"{entry} removed from the trusted addresses", paths)
+        problems = _apply(paths)
+    _finish(paths, problems, _APPLY)
+    print(f"No longer trusted: {entry}.")
 
 
 def _list(paths: BoxPaths) -> None:
@@ -193,7 +214,9 @@ def cmd_trust_ip(args: list[str]) -> None:
         elif verb == "list":
             _list(paths)
         else:
-            _finish(paths, _apply(paths))
+            with held(paths, None, wait=True):
+                problems = _apply(paths)
+            _finish(paths, problems, _APPLY)
             print("The trusted addresses are applied.")
     except (Refused, ConfigError, crowdsec_policy.CrowdsecPolicyError) as e:
         _fail(str(e))

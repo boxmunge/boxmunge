@@ -132,15 +132,23 @@ def test_missing_http_generic_bf_raises(box) -> None:
     assert (box.cs / "profiles.yaml").read_text() == STOCK_PROFILES
 
 
-def test_failed_reload_raises_saying_files_are_written_not_live(box, monkeypatch) -> None:
+def test_failed_reload_puts_the_files_back_so_the_next_run_reloads(box, monkeypatch) -> None:
     _config(box, crowdsec={"allowlist": ALLOW})
+    working = cp.subprocess.run
 
     def fail(*a, **k):
         raise cp.subprocess.CalledProcessError(1, "systemctl")
     monkeypatch.setattr(cp.subprocess, "run", fail)
-    with pytest.raises(cp.CrowdsecPolicyError, match="written.*not live.*systemctl restart crowdsec.*needs root"):
-        cp.apply(box, crowdsec_dir=box.cs)
-    assert box.allowlist.exists() and box.scenario.read_text() == cp.scenario_file_text()
+    (box.cs / "profiles.yaml").chmod(0o640)
+    for _ in range(2):
+        with pytest.raises(cp.CrowdsecPolicyError, match="not applied.*put back.*systemctl restart crowdsec.*needs root"):
+            cp.apply(box, crowdsec_dir=box.cs)
+        assert not box.allowlist.exists() and not box.self_allowlist.exists()
+        assert box.scenario.is_symlink() and box.scenario.read_text() == HUB_TEXT
+        assert (box.cs / "profiles.yaml").read_text() == STOCK_PROFILES
+        assert (box.cs / "profiles.yaml").stat().st_mode & 0o777 == 0o640
+    monkeypatch.setattr(cp.subprocess, "run", working)
+    assert len(cp.apply(box, crowdsec_dir=box.cs)) == 4 and len(box.calls) == 1
 
 
 @pytest.mark.parametrize("stray", [cp.BEGIN, cp.END])

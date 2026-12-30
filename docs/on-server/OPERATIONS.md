@@ -420,8 +420,9 @@ sudo boxmunge-server trust-ip remove 203.0.113.7
 
 Add only an address that is yours: everyone behind it is exempt, so not a VPN, a jump host or a
 cafe. A home address can change; then remove the old one and add the new. fail2ban gets the list in
-`/etc/fail2ban/jail.d/zz-boxmunge-trusted.local`, together with any `ignoreip` your own files set
-(run `trust-ip apply` after changing one).
+`/etc/fail2ban/jail.d/zz-boxmunge-trusted.local`, for each enabled jail, together with the `ignoreip`
+it already had. Run `trust-ip apply` after changing an `ignoreip` or enabling a jail. If fail2ban
+would lose an address that way, nothing is changed and the error names the jail.
 
 `trust-ip` keeps the list in `boxmunge.yml`, where you can also edit it by hand, for a range say. It
 covers every CrowdSec scenario, SSH brute force included. For CrowdSec it is a parser whitelist: it
@@ -3607,6 +3608,7 @@ without a new error clears it.
 | `crowdsec-online` | the installer's hub step has steps pending because CrowdSec's servers refused or could not be reached (the detail names them, the last error and when the next attempt is allowed; needs root), or the box is not yet registered with CrowdSec's central API and no attempt is recorded (needs root), or `crowdsec.service` is failed or waiting to be restarted after a crash (warning; skipped on a box without CrowdSec) | for pending steps nothing: the next `install.sh` run after the time shown retries (an upgrade, or the supervisor user re-running the installer); see [CrowdSec and its servers](#crowdsec-and-its-servers). For the unit, `sudo journalctl -u crowdsec`, then `sudo systemctl restart crowdsec` |
 | `crowdsec-sshd` | `/etc/crowdsec/parsers/s01-boxmunge/sshd-session.yaml` is missing, so CrowdSec's SSH scenarios see no failed login (OpenSSH logs them as `sshd-session`) (warning) | the supervisor user re-runs the installer, which writes it and checks a failed login reaches `crowdsecurity/ssh-bf` |
 | `fail2ban` | fail2ban's sshd jail is not running, so nothing bans repeated SSH login failures (warning; needs root). A jail you turned off in `jail.local` stays off: the installer says so, and this warns | the supervisor user runs `sudo journalctl -u fail2ban`, then re-runs the installer, which puts the jail on the systemd journal and checks it runs |
+| `trusted-addresses` | fail2ban or CrowdSec does not follow the `crowdsec.allowlist` in `boxmunge.yml`, usually after a change that did not finish or an edit by hand (warning): `sudo boxmunge-server trust-ip apply`. With nothing on the list it is ok and says how to add your address |
 | `disk-space` | the filesystem holding `/opt/boxmunge`, the one holding Docker's data or (when it exists on a filesystem of its own) the one holding `/var/lib/containerd` has under 5 GB free (warning) or under 1 GB (error), or its free space could not be read (warning). Under 1 GB is a warning while an upgrade is on probation, because going back to the previous release frees nothing | see [Disk space](#disk-space) |
 | `swap` | no swap is on (warning; skipped with `swap: {managed: false}`) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
 | `build-userns` | the kernel refuses unprivileged user namespaces, which each project's rootless build worker needs, so every build would fail (warning; Debian 13 allows them by default) | set the named value back in `/etc/sysctl.d/` and run `sudo sysctl --system` |

@@ -171,3 +171,30 @@ def test_registered_and_listed():
     from boxmunge.commands.usage import USAGE
     assert COMMANDS["unban"] is cmd.cmd_unban
     assert "unban" in USAGE and "unban <ip>" in HELP_TEXT
+
+
+def _api(monkeypatch, *codes):
+    """cscli's exit codes, one per poll; the last repeats. The polls made."""
+    left, polls = list(codes), []
+
+    def fake(argv, **kw):
+        polls.append(argv)
+        code = left.pop(0) if len(left) > 1 else left[0]
+        return subprocess.CompletedProcess(argv, code, "null", "connection refused" if code else "")
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", fake)
+    return polls
+
+
+def test_wait_for_api_is_not_taken_in_by_the_old_engine(monkeypatch):
+    """It answers once or twice, goes away, and comes back: only steady answers count."""
+    polls = _api(monkeypatch, 0, 0, 1, 1, 0)
+    slept = []
+    crowdsec_decisions.wait_for_api(sleep=slept.append)
+    assert len(polls) == len(slept) == 4 + crowdsec_decisions.STEADY
+
+
+def test_wait_for_api_gives_up_saying_why(monkeypatch):
+    polls = _api(monkeypatch, 1)
+    with pytest.raises(crowdsec_decisions.DecisionError, match="did not come back.*refused"):
+        crowdsec_decisions.wait_for_api(sleep=lambda s: None)
+    assert len(polls) == crowdsec_decisions.TRIES

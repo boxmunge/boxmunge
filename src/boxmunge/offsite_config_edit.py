@@ -165,14 +165,16 @@ def with_alert_channels(text: str, channels: list[dict[str, Any]] | None) -> str
 
 
 def _block_comments(text: str, key: str) -> bool:
-    """Whether the indented lines under `key:` hold a comment (a `#` in a
+    """Whether the `key:` line or the indented lines under it hold a comment (a `#` in a
     quoted value counts: refusing is the safe side)."""
     inside = False
     for line in text.splitlines():
         match = _TOP.match(line)
         if match:
             inside = match[1] == key
-        elif inside and line[:1] in (" ", "\t") and "#" in line:
+        elif line[:1] not in (" ", "\t"):
+            continue
+        if inside and "#" in line:
             return True
     return False
 
@@ -180,7 +182,7 @@ def _block_comments(text: str, key: str) -> bool:
 def with_crowdsec_allowlist(text: str, entries: list[str] | None) -> str:
     """boxmunge.yml's text with its `crowdsec:` block replaced by
     `{allowlist: [...]}` (None: the block removed). Raises EditError, also for
-    a block with comments inside: they say whose address is whose, and a
+    a block with comments: they say whose address is whose, and a
     rewrite would drop them."""
     if _block_comments(text, "crowdsec"):
         raise EditError("its crowdsec block has comments, which a rewrite would lose")

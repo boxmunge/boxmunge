@@ -17,7 +17,8 @@ legitimate mistyped passwords or a busy app can trip: the ban is 10 minutes
 bucket holds 30 events (a boxmunge-owned regular file replacing the hub's
 http-generic-bf.yaml symlink). Every other scenario and the 4h default
 profile are untouched. CrowdSec is reloaded (or started, if stopped) once,
-only if something changed.
+only if something changed. When the reload fails the files go back to what
+they were, so the next run writes and reloads again.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.config import ConfigError, load_config
 from boxmunge.config_values import crowdsec_problem
-from boxmunge.crowdsec_files import sync_file
+from boxmunge.crowdsec_files import restorer, sync_file
 from boxmunge.crowdsec_self import self_allowlist_text
 
 if TYPE_CHECKING:
@@ -185,6 +186,7 @@ def apply(paths: BoxPaths, *, crowdsec_dir: Path = CROWDSEC_DIR) -> list[str]:
     except OSError as e:
         raise CrowdsecPolicyError(f"CrowdSec's policy was not applied under {crowdsec_dir}: {e}") from e
     try:
+        put_back = [restorer(p) for p in (allowlist, self_allowlist, profiles, scenario)]
         changed = []
         if sync_file(allowlist, allowlist_text(policy)):
             changed.append("CrowdSec's operator allowlist")
@@ -200,7 +202,17 @@ def apply(paths: BoxPaths, *, crowdsec_dir: Path = CROWDSEC_DIR) -> list[str]:
         try:
             subprocess.run(["systemctl", "try-reload-or-restart", "crowdsec"], check=True, timeout=60)
         except (OSError, subprocess.SubprocessError) as e:
+            try:
+                for restore in put_back:
+                    restore()
+            except OSError as again:
+                raise CrowdsecPolicyError(
+                    f"reloading CrowdSec failed ({e}), and its files under {crowdsec_dir} could "
+                    f"not be put back ({again}): they are written but not live. Restart CrowdSec "
+                    f"as root: systemctl restart crowdsec") from e
+            # Left in place, the files would match next time and never be loaded.
             raise CrowdsecPolicyError(
-                f"CrowdSec's files were written ({', '.join(changed)}) but are not live: "
-                f"reloading CrowdSec (systemctl try-reload-or-restart) failed ({e}). Restarting CrowdSec (systemctl restart crowdsec) needs root; if it will not start, see 'journalctl -u crowdsec'.") from e
+                f"CrowdSec's policy is not applied ({', '.join(changed)}): reloading CrowdSec "
+                f"(systemctl try-reload-or-restart) failed ({e}). Its files were put back, so the "
+                f"next run tries again. Restarting CrowdSec (systemctl restart crowdsec) needs root; if it will not start, see 'journalctl -u crowdsec'.") from e
     return changed

@@ -1,73 +1,43 @@
 # SPDX-License-Identifier: Apache-2.0
 """fail2ban never bans the addresses in boxmunge.yml's `crowdsec.allowlist`.
 
-They go in fail2ban's `ignoreip`, in a boxmunge-owned file read after every
+They go in each jail's `ignoreip`, in a boxmunge-owned file read after every
 other one (jail.d/*.local, by name). fail2ban keeps only the last `ignoreip` it
-reads, so the file repeats whatever the operator's own files set, for [DEFAULT]
-and for each jail with its own, and adds the trusted addresses. With nothing
-trusted there is no file, and fail2ban's configuration is as the operator left it.
+reads, so the file must repeat the ones already in effect. Those are never read
+from the files here: fail2ban's own dump (`fail2ban-client -d`, which needs no
+running server) says what each jail ends up with, includes, comments and
+references resolved. The new file is tried in a copy of the configuration first
+and goes live only if every jail there keeps what it had and gains the trusted
+addresses. With nothing trusted there is no file.
 """
 from __future__ import annotations
 
-import configparser
+import ast
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from boxmunge.crowdsec_files import sync_file
 
 FAIL2BAN_DIR = Path("/etc/fail2ban")
 NAME = "zz-boxmunge-trusted.local"
-_OPTION = "ignoreip"
+_LISTED = "# Trusted: "
 
 
 class Fail2banError(Exception):
     """fail2ban does not follow the trusted addresses; the message says why."""
 
 
-def _configured(directory: Path, own: Path) -> dict[str, str]:
-    """Each section's own `ignoreip` as the other files set it, [DEFAULT]
-    included, in the order fail2ban reads them (the last one wins)."""
-    files = [directory / "jail.conf", *sorted((directory / "jail.d").glob("*.conf")),
-             directory / "jail.local", *sorted((directory / "jail.d").glob("*.local"))]
-    found: dict[str, str] = {}
-    for path in files:
-        if path == own or not path.is_file():
-            continue
-        # No default section, so an inherited value is not taken for a jail's own.
-        # Values are copied as written: a %(name)s resolves the same in our file.
-        parser = configparser.ConfigParser(interpolation=None, strict=False,
-                                           default_section="", allow_no_value=True)
-        try:
-            parser.read_string(path.read_text(encoding="utf-8"), source=str(path))
-        except (OSError, UnicodeDecodeError, configparser.Error) as e:
-            raise Fail2banError(f"cannot read {path}: {e}") from e
-        for section in parser.sections():
-            if parser.has_option(section, _OPTION):
-                found[section] = " ".join((parser.get(section, _OPTION) or "").split())
-    return found
-
-
-def trusted_text(configured: dict[str, str], entries: tuple[str, ...]) -> str | None:
-    """The file's text, or None (no file) with nothing trusted."""
-    if not entries:
-        return None
-    out = ["# Managed by boxmunge (boxmunge.yml 'crowdsec.allowlist'); rewritten by",
-           "# `sudo boxmunge-server trust-ip apply`. Run that after changing an ignoreip",
-           "# in another file: this one repeats them, as fail2ban keeps only the last."]
-    for section in ["DEFAULT", *(s for s in configured if s != "DEFAULT")]:
-        items = dict.fromkeys([*configured.get(section, "").replace(",", " ").split(), *entries])
-        out += [f"[{section}]", f"{_OPTION} = {' '.join(items)}"]
-    return "\n".join(out) + "\n"
-
-
 def _client(*args: str) -> str:
+    said = f"fail2ban-client {' '.join(args)}"
     try:
         result = subprocess.run(["fail2ban-client", *args], capture_output=True, text=True,
                                 check=False, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise Fail2banError(f"fail2ban-client {args[0]} did not run: {e}") from e
+        raise Fail2banError(f"{said} did not run: {e}") from e
     if result.returncode != 0:
-        raise Fail2banError(f"fail2ban-client {args[0]} failed (exit {result.returncode}): "
+        raise Fail2banError(f"{said} failed (exit {result.returncode}): "
                             f"{(result.stderr or result.stdout).strip() or '(no output)'}")
     return result.stdout.strip()
 
@@ -80,6 +50,70 @@ def _running() -> bool:
         raise Fail2banError(f"cannot tell whether fail2ban is running: {e}") from e
 
 
+def effective(directory: Path) -> dict[str, list[str]]:
+    """Each enabled jail's exempt addresses, as fail2ban itself reads `directory`."""
+    jails: dict[str, list[str]] = {}
+    for line in _client("-c", str(directory), "-d").splitlines():
+        if not line.startswith("["):
+            continue
+        try:
+            words = [str(w) for w in ast.literal_eval(line)]
+        except (ValueError, SyntaxError) as e:
+            raise Fail2banError(f"unrecognised fail2ban-client -d output: {line[:200]}") from e
+        if words[:1] == ["add"] and len(words) > 1:
+            jails.setdefault(words[1], [])
+        elif words[:1] == ["set"] and words[2:3] == ["addignoreip"]:
+            jails.setdefault(words[1], []).extend(words[3:])
+    return jails
+
+
+def trusted_text(jails: dict[str, list[str]], entries: tuple[str, ...]) -> str:
+    out = ["# Managed by boxmunge (boxmunge.yml 'crowdsec.allowlist'); rewritten by",
+           "# `sudo boxmunge-server trust-ip apply`. fail2ban keeps only the last ignoreip it",
+           "# reads, so this file repeats each jail's: run that after changing an ignoreip in",
+           "# another file, or after enabling a jail.",
+           _LISTED + " ".join(entries)]
+    for jail, own in jails.items():
+        items = " ".join(dict.fromkeys([*own, *entries])).replace("%", "%%")
+        out += [f"[{jail}]", f"ignoreip = {items}"]
+    return "\n".join(out) + "\n"
+
+
+def listed(directory: Path = FAIL2BAN_DIR) -> list[str]:
+    """The trusted addresses the live file was written for; [] without one."""
+    own = directory / "jail.d" / NAME
+    if not own.is_file():
+        return []
+    for line in own.read_text(encoding="utf-8").splitlines():
+        if line.startswith(_LISTED):
+            return line.removeprefix(_LISTED).split()
+    return []
+
+
+def _proven_text(directory: Path, entries: tuple[str, ...]) -> str:
+    """The file's text, after fail2ban read it in a copy of `directory` and lost
+    nothing. The copy is beside the original, so a relative include still works."""
+    scratch = Path(tempfile.mkdtemp(prefix=".boxmunge-fail2ban-", dir=directory.parent))
+    try:
+        shutil.copytree(directory, scratch, dirs_exist_ok=True, ignore_dangling_symlinks=True)
+        trial = scratch / "jail.d" / NAME
+        trial.unlink(missing_ok=True)
+        before = effective(scratch)
+        text = trusted_text(before, entries)
+        trial.write_text(text, encoding="utf-8")
+        after = effective(scratch)
+        for jail, own in before.items():
+            lost = [i for i in [*own, *entries] if i not in after.get(jail, [])]
+            if lost:
+                raise Fail2banError(
+                    f"fail2ban's jail {jail} would not exempt {', '.join(lost)}, so nothing was "
+                    f"changed. Add the trusted addresses to that jail's ignoreip under "
+                    f"{directory} by hand")
+        return text
+    finally:
+        shutil.rmtree(scratch)
+
+
 def apply(entries: tuple[str, ...], *, directory: Path = FAIL2BAN_DIR) -> bool:
     """Make fail2ban follow `entries`; whether anything changed. A reload keeps
     the bans in force. When it fails the file goes back to what it was, so the
@@ -90,13 +124,12 @@ def apply(entries: tuple[str, ...], *, directory: Path = FAIL2BAN_DIR) -> bool:
             return False
         raise Fail2banError(f"fail2ban is not installed: {own.parent} does not exist")
     try:
+        text = _proven_text(directory, entries) if entries else None
         before = own.read_text(encoding="utf-8") if own.is_file() else None
-        changed = sync_file(own, trusted_text(_configured(directory, own), entries)
-                            if entries else None)
-    except (OSError, UnicodeDecodeError) as e:
+        if not sync_file(own, text):
+            return False
+    except (OSError, UnicodeDecodeError, shutil.Error) as e:
         raise Fail2banError(f"{own} was not written: {e}") from e
-    if not changed:
-        return False
     try:
         if _running():
             _client("reload")
