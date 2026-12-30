@@ -32,13 +32,19 @@ def shipping_findings(state: dict, rows: dict[str, dict], now: datetime, found: 
                            f"hours (the last was at {state['last_export_at']}), so revocations would be lost "
                            f"with this box.",
                   _LOGS)
+    unnamed = (state.get("unnamed") or {}).get("message")
     for failure in state["failures"]:
+        # Work the last run did not get to, because the service was starting, say. A rollback
+        # cures none of it, so it is an error only while the last try is known to have failed.
+        # `unnamed` is looked at only by an export: it stays an error on the runs between.
+        waits = failure.get("not_retried", False) and failure["message"] != unnamed
+        status, later = ("warn", " It was not retried yet: the last run did not get to it.") if waits else ("error", "")
         # A refusal carries its own fix ("... Fix: ..."): one Fix per finding, the specific one.
         message, sep, fix = failure["message"].rpartition(" Fix: ")
         if sep:
-            found.add("error", message, fix)
+            found.add(status, message + later, fix)
         else:
-            found.add("error", failure["message"], _LOGS)
+            found.add(status, failure["message"] + later, _LOGS)
     for error in state["errors"]:
         if error["seq"] is None:        # about no one copy: the message names the realm and its own fix
             message, _, fix = error["message"].rpartition(" Fix: ")

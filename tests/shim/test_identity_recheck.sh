@@ -123,6 +123,33 @@ grep -q "report stage=health_immediate detail=new_health_errors: identity (ident
     "$BOXMUNGE_ROOT/calls" && pass "the reason names what the probe found, within its 300 characters" || fail "calls: $CALLS"
 drop_root
 
+# A journal failure on record, and then a start-up that outlasts the apply and several
+# health runs in probation: nothing retried it, so it is a warning. Once a run retries
+# it and fails, on two health runs, it does roll the release back.
+journal_run() { "$BOXMUNGE_ROOT/env-active/bin/python" -I -m boxmunge.identity.journal_ship || true; }
+hop journal-too no-probe starts-slowly
+expect 0 "probation started" "a failure that could not be retried during a long start-up does not roll the upgrade back"
+[[ "$(grep -c '^journal' "$BOXMUNGE_ROOT/calls")" == 2 ]] && grep -q not_retried "$BOXMUNGE_ROOT/identity/backups/state.json" \
+    && pass "it is on record as not retried" || fail "calls: $CALLS"
+for n in 1 2 3; do
+    journal_run
+    run_shim check-probation
+    expect 0 "" "health run $n in probation, still starting"
+    [[ "$OUT" != *"new health errors"* && "$OUT" != *"in a row"* && ! -e "$BOXMUNGE_ROOT/upgrade-root/health-failed" ]] \
+        && pass "it is judged, and not counted against the release" || fail "out: $OUT"
+done
+rm "$BOXMUNGE_ROOT/starting"
+touch "$BOXMUNGE_ROOT/realm-down"
+journal_run
+run_shim check-probation
+expect 0 "new health errors since the upgrade: identity" "a retry that fails is an error"
+journal_run
+run_shim check-probation
+expect 1 "New health errors since the upgrade: identity, on two runs in a row" "a failure that lasts rolls the release back"
+[[ "$(basename "$(readlink "$BOXMUNGE_ROOT/env-active")")" == env-a ]] && grep -q "blocklisted 0.14.1" "$BOXMUNGE_ROOT/calls" \
+    && pass "0.14.0 is live again" || fail "calls: $(cat "$BOXMUNGE_ROOT/calls")"
+drop_root
+
 hop no-probe
 expect 0 "probation started" "a probe that never ran is a warning, not a failure"
 [[ "$CALLS" != *"probe on"* && ! -e "$BOXMUNGE_ROOT/config/gate-probe.json" ]] \

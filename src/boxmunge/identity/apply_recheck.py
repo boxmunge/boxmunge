@@ -8,9 +8,11 @@ probe), and the upgrade shim's health check, right after the apply, would roll t
 release back for it. So the apply, which already runs on the new slot, runs each
 job that has a recorded failure once more, as its own unit.
 
-It only refreshes the records and decides nothing: a job that fails again, or that could
-not get to the failed work, leaves its failure for health to judge, and one that has no record is not run (health says that
-the probe has not run yet, which is a warning).
+It only refreshes the records and decides nothing. A job that fails again leaves its failure
+for health to judge: an error. Work that a journal run did not get to, because the service is
+still starting, stays on record too, but health only warns of it until a run has retried it.
+A job that has no record is not run (health says that the probe has not run yet, which is a
+warning).
 """
 from __future__ import annotations
 

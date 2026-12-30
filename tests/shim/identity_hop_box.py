@@ -4,9 +4,12 @@ box under $BOXMUNGE_ROOT, with Docker, Caddy and the services left out.
 
   probe    the gate probe's outcome, recorded by gate_probe.record: a failure while
            $BOXMUNGE_ROOT/realm-down exists
-  journal  the same for a journal run, in the state record journal_ship keeps
+  journal  the real journal run (journal_ship.tick): its export is refused while
+           $BOXMUNGE_ROOT/realm-down exists, and it leaves the export to a later
+           run while $BOXMUNGE_ROOT/starting exists. A good export is only recorded
   apply    `upgrade --apply` (upgrade_cmd.run_upgrade). Refreshing the services
-           brings the realm back unless $BOXMUNGE_ROOT/stays-down exists
+           brings the realm back unless $BOXMUNGE_ROOT/stays-down exists; with
+           $BOXMUNGE_ROOT/starts-slowly the service is `starting` from then on
   health   `health --json` with the identity check's judgement of both records
 """
 from __future__ import annotations
@@ -23,9 +26,12 @@ from boxmunge.commands.upgrade_steps import ManifestMigration, Regeneration, Res
 from boxmunge.health_checks import identity, identity_journal
 from boxmunge.health_checks.identity_findings import Findings
 from boxmunge.identity import gate_probe, journal_ship
+from boxmunge.identity.admin_client import IdentityRefusal
+from boxmunge.identity.backup import Backups
 from boxmunge.identity.backup_state import STATE, empty_state, rfc3339
 from boxmunge.identity.backup_store import AgeCipher, Store
 from boxmunge.identity.gate_probe_checks import Problem
+from boxmunge.identity.offbox import NoOffbox
 from boxmunge.paths import BoxPaths
 from boxmunge.upgrade_exclusions import Exclusions
 
@@ -48,17 +54,31 @@ def probe() -> int:
     return 1 if problems else 0
 
 
+class Service:
+    """The identity service's admin socket, with no realm of its own."""
+
+    def call(self, op, args):
+        if op == "health":
+            starting = (ROOT / "starting").exists()
+            return {"realms": [], "warnings": [{"code": "admin_starting", "message": "x"}] if starting else []}
+        raise IdentityRefusal(op, "internal", None, "The service did not answer.", "Check it.")
+
+
 def journal() -> int:
-    failures = [{"realm": None, "message": "journal.export failed: the service did not answer"}] if DOWN.exists() else []
+    if DOWN.exists() or (ROOT / "starting").exists():
+        state, _ = journal_ship.tick(Backups(PATHS, Service(), STORE, NoOffbox(), None))
+        return 1 if any(not f.get("not_retried") for f in state["failures"]) else 0
     with STORE.lock(0, "the journal run"):
-        STORE.write_json(STATE, {**empty_state(), "last_export_at": rfc3339(NOW), "failures": failures})
-    return 1 if failures else 0
+        STORE.write_json(STATE, {**empty_state(), "last_export_at": rfc3339(NOW)})
+    return 0
 
 
 def refresh(paths, **kwargs) -> None:
     called("apply: services refreshed")
     if not (ROOT / "stays-down").exists():
         DOWN.unlink(missing_ok=True)
+    if (ROOT / "starts-slowly").exists():
+        (ROOT / "starting").touch()
 
 
 class Timers:

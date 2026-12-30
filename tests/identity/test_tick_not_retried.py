@@ -3,14 +3,18 @@
 later run stays on record, and `upgrade --apply` says so. The real tick, on the fake service."""
 from __future__ import annotations
 
+import os
+import sys
 from types import SimpleNamespace
 
 import pytest
 
+from boxmunge.health_checks.identity_findings import Findings
+from boxmunge.health_checks.identity_journal import shipping_findings
 from boxmunge.identity import apply_recheck, journal_ship
 from boxmunge.identity.backup_state import STATE, CollectError, empty_state
 from boxmunge.identity.idp_starting import StillStarting
-from boxmunge.identity.journal_ship import read_state, record_failure, tick
+from boxmunge.identity.journal_ship import EXPORT_EVERY, read_state, record_failure, tick
 from boxmunge.identity.service import JOURNAL_UNIT
 from tests.identity.backup_box import IdentityBox
 from tests.identity.test_reconcile import manifest
@@ -173,3 +177,72 @@ def test_the_apply_says_a_run_that_was_skipped_retried_nothing(box, monkeypatch,
     monkeypatch.setattr(apply_recheck, "wait_until_started", lambda *a, **kw: None)
     apply_recheck.repeat_failed(box.paths)
     assert "journal run was not retried" in capsys.readouterr().out
+
+
+# ---- health ------------------------------------------------------------------------------------------
+
+def health(box) -> list[tuple[str, str]]:
+    found = Findings()
+    shipping_findings(read_state(box.store), {}, box.fake.clock, found)
+    return found.items
+
+
+@pytest.mark.parametrize("fail", [failed_export, lambda box: failed_snapshot(box, "shop")])
+def test_health_warns_of_a_failure_until_a_retry_fails_too(box, monkeypatch, fail):
+    monkeypatch.setattr("boxmunge.health_checks.identity_journal.DEAD_AFTER", EXPORT_EVERY * 9)
+    fail(box)
+    [(status, text)] = health(box)
+    assert status == "error" and "not retried" not in text
+    box.fake.starting = 60
+    for _ in range(3):
+        run(box)
+        [(status, text)] = health(box)
+        assert status == "warn" and "disk I/O error" in text and "It was not retried yet" in text
+        assert text.count("Fix: ") == 1
+    box.fake.starting = 0
+    fail(box)
+    assert [s for s, _ in health(box)] == ["error"]
+    run(box)
+    assert health(box) == []
+
+
+def test_unnamed_journals_stay_an_error_on_a_run_that_did_not_export(box):
+    message = "The journals of 1 realm can't be named. Fix: do this."
+    with box.store.lock(0, "the test"):
+        box.store.write_json(STATE, {**box.store.read_json(STATE, empty_state()),
+                                     "unnamed": {"realm_ids": ["rlm_x"], "message": message}})
+    state, _ = tick(box.backups())
+    assert state["failures"] == [{"realm": None, "message": message, "not_retried": True}]
+    assert [s for s, _ in health(box)] == ["error"]
+    box.later(hours=25)
+    assert tick(box.backups())[0]["failures"] == []
+
+
+# ---- the job's exit code ------------------------------------------------------------------------------
+
+@pytest.fixture
+def job(box, monkeypatch):
+    """main() on this box, as root (its own check only: the files are the test user's)."""
+    real = os.geteuid
+    monkeypatch.setattr("os.geteuid", lambda: 0 if sys._getframe(1).f_code is journal_ship.main.__code__ else real())
+    monkeypatch.setattr("boxmunge.paths.BoxPaths", lambda: box.paths)
+    monkeypatch.setattr("boxmunge.identity.offbox.from_config", lambda paths: box.offbox)
+    monkeypatch.setattr("boxmunge.commands.identity_ensure.admin_client", lambda actor: None)
+    monkeypatch.setattr("boxmunge.identity.backup_store.AgeCipher", lambda paths: None)
+    monkeypatch.setattr(journal_ship, "Backups", lambda *a, **kw: box.backups())
+    monkeypatch.setattr(journal_ship, "_finish_switch", lambda backups: [])
+    return journal_ship.main
+
+
+def test_the_job_fails_only_for_what_it_tried(box, job, capsys):
+    box.later(hours=25)
+    box.fake.refuse_next["journal.export"] = DISK
+    assert job() == 1 and "ERROR: journal.export failed" in capsys.readouterr().err
+    box.fake.starting = 60
+    assert job() == 0
+    err = capsys.readouterr().err
+    assert "WARNING: Not retried in this run, so still on record: journal.export failed" in err and "ERROR" not in err
+    box.fake.refuse_next["health"] = DISK
+    assert job() == 1       # a real failure beside one that was not retried
+    box.fake.starting = 0
+    assert job() == 0 and read_state(box.store)["failures"] == []
