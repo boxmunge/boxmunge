@@ -53,6 +53,7 @@ class ServerSetupArgs:
     release: str | None = None
     local_bundle: str | None = None
     host_key_fingerprint: str | None = None
+    trust_ip: str | None = None
 
 
 def _port(value: str) -> int:
@@ -104,6 +105,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-version-check", action="store_true",
                    help="Record version_check: {enabled: false}: the box never contacts "
                         "the version-check service and installs no release automatically")
+    p.add_argument("--trust-ip", type=_checked(validate.trusted_ip), metavar="IP",
+                   help="Exempt this address of yours from the server's automatic bans "
+                        "(default: ask about the address you connect from; with --yes, none)")
     p.add_argument("--self-signed-tls", action="store_true",
                    help="Use self-signed TLS instead of Let's Encrypt (testing)")
     p.add_argument("--host-key-fingerprint", type=_fingerprint, metavar="SHA256:...",
@@ -140,7 +144,7 @@ def from_namespace(ns: argparse.Namespace) -> ServerSetupArgs:
         no_auto_updates=ns.no_auto_updates,
         no_version_check=ns.no_version_check, self_signed_tls=ns.self_signed_tls,
         yes=ns.yes, release=ns.release, local_bundle=ns.local_bundle,
-        host_key_fingerprint=ns.host_key_fingerprint,
+        host_key_fingerprint=ns.host_key_fingerprint, trust_ip=ns.trust_ip,
     )
 
 

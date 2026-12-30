@@ -61,3 +61,18 @@ def ssh_host(value: str) -> str:
     if _RFC1123_NAME.fullmatch(value.lower()) and len(value) <= 253:
         return value
     raise ValueError(f"invalid host {value!r}: expected a hostname or IP address")
+
+
+def trusted_ip(value: str) -> str:
+    """One address someone can connect from, in its usual spelling (an
+    IPv4-mapped IPv6 address as its IPv4 form). Never a range."""
+    try:
+        addr = ipaddress.ip_address(value)
+    except ValueError:
+        raise ValueError(f"expected one IPv4 or IPv6 address, not a range or a name: {value!r}")
+    if addr.version == 6 and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    if (addr.is_unspecified or addr.is_multicast or addr.is_loopback or addr.is_link_local
+            or getattr(addr, "scope_id", None)):
+        raise ValueError(f"not an address you can connect from: {value!r}")
+    return str(addr)
