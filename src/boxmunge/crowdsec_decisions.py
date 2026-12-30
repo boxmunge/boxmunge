@@ -15,25 +15,26 @@ from typing import Callable
 # cscli exits 0 whether or not it deleted anything and reports on stderr.
 _DELETED = re.compile(r"(\d+) decision\(s\) deleted")
 PROBE_IP = "192.0.2.1"   # a documentation address: only whether the API answers matters
-POLL, STEADY, TRIES = 2.0, 3, 20
+POLL, STEADY = 2.0, 3
+WAIT = 75.0   # seconds a reload may take in all
 
 
 class DecisionError(Exception):
     """cscli could not list or delete decisions; the message says why."""
 
 
-def _cscli(argv: list[str]) -> subprocess.CompletedProcess:
+def _cscli(argv: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=30)
+        return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=timeout)
     except FileNotFoundError as e:
         raise DecisionError("cscli not found; is CrowdSec installed?") from e
     except subprocess.TimeoutExpired as e:
-        raise DecisionError("cscli timed out after 30 seconds.") from e
+        raise DecisionError(f"cscli timed out after {timeout:.0f} seconds.") from e
 
 
-def _active(ip: str) -> list[dict]:
+def _active(ip: str, timeout: float = 30) -> list[dict]:
     """The active decisions on ip, those on a range containing it too."""
-    result = _cscli(["cscli", "decisions", "list", "--ip", ip, "--all", "-o", "json"])
+    result = _cscli(["cscli", "decisions", "list", "--ip", ip, "--all", "-o", "json"], timeout)
     if result.returncode != 0:
         raise DecisionError(f"cscli failed (exit {result.returncode}): "
                             f"{(result.stderr or result.stdout).strip() or '(no output)'}")
@@ -58,22 +59,36 @@ def banned(ip: str) -> bool:
     return bool(_active(ip))
 
 
-def wait_for_api(*, sleep: Callable[[float], None] = time.sleep) -> None:
+def stopped() -> bool:
+    """Whether crowdsec.service is stopped, as an operator leaves it. A failed
+    one, or one waiting to be started again after a crash, is not."""
+    try:
+        result = subprocess.run(["systemctl", "is-active", "crowdsec"], capture_output=True,
+                                text=True, check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise DecisionError(f"cannot tell whether CrowdSec is running: {e}") from e
+    return result.stdout.strip() == "inactive"
+
+
+def wait_for_api(*, sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic) -> None:
     """Wait until CrowdSec answers again after a reload. `systemctl reload` only
     sends a signal: the old engine answers for a moment, then the API is gone for
     some seconds while the new one starts. So one answer proves nothing; STEADY
-    answers in a row, POLL seconds apart, are taken as the new engine's."""
-    steady, last = 0, ""
-    for _ in range(TRIES):
+    answers in a row, POLL seconds apart, are taken as the new engine's. Gives up
+    WAIT seconds after it began, however slow each answer is."""
+    steady, last, deadline = 0, "too slow to tell", clock() + WAIT
+    while (left := deadline - clock() - POLL) > 0:
         sleep(POLL)
         try:
-            _active(PROBE_IP)
+            _active(PROBE_IP, min(10, left))
             steady += 1
         except DecisionError as e:
             steady, last = 0, str(e)
         if steady == STEADY:
             return
-    raise DecisionError(f"CrowdSec did not come back after a reload ({last}); "
+    raise DecisionError(f"CrowdSec did not come back within {WAIT:.0f} seconds of a reload "
+                        f"({last}); "
                         f"'sudo journalctl -u crowdsec' says why")
 
 

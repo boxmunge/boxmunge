@@ -75,6 +75,7 @@ NOT_DOCKER = {
     ("fail2ban_trust.py", "_client", "fail2ban-client"): "reloads fail2ban and lifts its bans on one address; never talks to Docker",
     ("fail2ban_trust.py", "_running", "systemctl"): "whether fail2ban is active; never talks to Docker",
     ("crowdsec_policy.py", "apply", "systemctl"): "reloads CrowdSec after its policy changes; never talks to Docker",
+    ("crowdsec_decisions.py", "stopped", "systemctl"): "reads whether crowdsec.service is stopped; never talks to Docker",
     ("crowdsec_decisions.py", "_cscli", "?"): "runs cscli (CrowdSec's CLI) as root; never talks to Docker",
     ("crowdsec_online_run.py", "cscli", "cscli"): "cscli's hub and central API steps, with PATH and LC_ALL only; never talks to Docker",
     ("retention/journal.py", "_merged_conf", "systemd-analyze"): "reads journald's merged configuration; never talks to Docker",

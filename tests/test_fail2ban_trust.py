@@ -20,6 +20,7 @@ class Fake:
     def __init__(self, etc):
         self.etc, self.calls, self.fail, self.up = etc, [], set(), True
         self.jails = {"sshd": ["127.0.0.1/8"], "web": []}
+        self.default = ["192.0.2.9"]
         self.reads_ours = True
 
     def __call__(self, argv, **kw):
@@ -37,9 +38,14 @@ class Fake:
         ours = configparser.ConfigParser()
         if self.reads_ours:
             ours.read(directory / "jail.d" / f2b.NAME)
+        own_default = ours.defaults().get("ignoreip", "").split()
         out = ["WARNING noise", "['set', 'syslogsocket', 'auto']"]
-        for jail, own in self.jails.items():
-            items = ours[jail]["ignoreip"].split() if jail in ours else own
+        assert (directory / "jail.d" / f"zy-{f2b._PROBE}.local").exists()
+        for jail, own in {**self.jails, f2b._PROBE: self.default}.items():
+            if jail in ours:
+                items = ours[jail]["ignoreip"].split()
+            else:   # the probe sets none of its own: it shows [DEFAULT]'s, the last one read
+                items = own_default if jail == f2b._PROBE and own_default else own
             out.append(str(["add", jail, "systemd"]))
             out += [str(["set", jail, "addignoreip", *items])] if items else []
         return "\n".join(out)
@@ -110,6 +116,20 @@ def test_no_copy_is_left_behind(etc, fake):
     with pytest.raises(f2b.Fail2banError):
         f2b.apply((), directory=etc) and f2b.apply((IP,), directory=etc)
     assert [p.name for p in etc.parent.iterdir()] == ["fail2ban"]
+
+
+def test_a_copy_an_interrupted_run_left_is_removed(etc, fake):
+    left = etc.parent / f"{f2b._SCRATCH}abc"
+    (left / "jail.d").mkdir(parents=True)
+    f2b.apply((), directory=etc)
+    assert not left.exists()
+
+
+def test_default_covers_a_jail_enabled_later_and_the_probe_stays_out(etc, fake):
+    f2b.apply((IP,), directory=etc)
+    text = own(etc).read_text()
+    assert f"[DEFAULT]\nignoreip = 192.0.2.9 {IP}\n" in text and "probe" not in text
+    assert [p.name for p in (etc / "jail.d").iterdir()] == [f2b.NAME]
 
 
 def test_our_file_is_read_after_boxmunges_and_the_operators():

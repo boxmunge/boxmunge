@@ -16,8 +16,8 @@ legitimate mistyped passwords or a busy app can trip: the ban is 10 minutes
 (a profile at the top of profiles.yaml, between marker comments) and the
 bucket holds 30 events (a boxmunge-owned regular file replacing the hub's
 http-generic-bf.yaml symlink). Every other scenario and the 4h default
-profile are untouched. CrowdSec is reloaded (or started, if stopped) once,
-only if something changed. When the reload fails the files go back to what
+profile are untouched. CrowdSec is reloaded once, only if
+something changed; a stopped one stays stopped and reads the files when it starts. When the reload fails the files go back to what
 they were, so the next run writes and reloads again.
 """
 from __future__ import annotations

@@ -13,6 +13,7 @@ from boxmunge.crowdsec_decisions import DecisionError
 from boxmunge.crowdsec_policy import CrowdsecPolicyError
 from boxmunge.fail2ban_trust import Fail2banError
 from boxmunge.health_checks.trusted_addresses import check_trusted_addresses
+from boxmunge.settings_files import Busy
 
 IP = "203.0.113.7"
 
@@ -26,7 +27,8 @@ def box(paths, monkeypatch, tmp_path):
     did_locked: list[bool] = []
 
     @contextmanager
-    def locked(*a, **k):
+    def locked(*a, wait, **k):
+        assert wait is False   # bounded: backup-remote set holds the lock at a prompt
         did_locked.append(True)
         yield
         did_locked.pop()
@@ -46,6 +48,7 @@ def box(paths, monkeypatch, tmp_path):
     monkeypatch.setattr(cmd.fail2ban_trust, "lift", lambda ip: did.append(("f2b-lift", ip)) or 1)
     monkeypatch.setattr(cmd, "range_decisions", lambda ip: [])
     monkeypatch.setattr(cmd, "banned", lambda ip: False)
+    monkeypatch.setattr(cmd, "stopped", lambda: False)
     monkeypatch.setattr(cmd, "wait_for_api", lambda: did.append(("cs-back",)))
     monkeypatch.setattr(cmd.time, "sleep", lambda s: None)
     monkeypatch.setattr(fail2ban_trust, "FAIL2BAN_DIR", tmp_path / "no-fail2ban")
@@ -221,6 +224,26 @@ def test_a_crowdsec_that_does_not_come_back_exits_1(box, monkeypatch, capsys):
         raise DecisionError("did not come back")
     monkeypatch.setattr(cmd, "wait_for_api", gone)
     assert "did not come back" in fails(["add", IP], capsys)
+
+
+def test_a_stopped_crowdsec_is_not_a_failure_but_is_said(box, monkeypatch, capsys):
+    _, did = box
+    monkeypatch.setattr(cmd, "stopped", lambda: True)
+    cmd.cmd_trust_ip(["add", IP])
+    out = capsys.readouterr().out
+    assert "reads the list when it starts" in out and f"trust-ip add {IP}" in out
+    assert ("cs-apply",) in did and ("cs-back",) not in did and ("cs-lift", IP) not in did
+
+
+@pytest.mark.parametrize("args", [["add", IP], ["remove", IP], ["apply"]])
+def test_a_held_settings_lock_ends_with_a_message(box, monkeypatch, capsys, args):
+    _, did = box
+
+    def busy(*a, **k):
+        raise Busy("another change to the box settings is in progress")
+    monkeypatch.setattr(cmd, "held", busy)
+    assert "in progress" in fails(args, capsys)
+    assert did == []
 
 
 def test_apply_with_nothing_to_change_still_asks_crowdsec(box, monkeypatch, capsys):

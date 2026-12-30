@@ -420,8 +420,9 @@ sudo boxmunge-server trust-ip remove 203.0.113.7
 
 Add only an address that is yours: everyone behind it is exempt, so not a VPN, a jump host or a
 cafe. A home address can change; then remove the old one and add the new. fail2ban gets the list in
-`/etc/fail2ban/jail.d/zz-boxmunge-trusted.local`, for each enabled jail, together with the `ignoreip`
-it already had. Run `trust-ip apply` after changing an `ignoreip` or enabling a jail. If fail2ban
+`/etc/fail2ban/jail.d/zz-boxmunge-trusted.local`, for `[DEFAULT]` and each enabled jail, together
+with the `ignoreip` each already had. Run `trust-ip apply` after changing an `ignoreip`, or enabling
+a jail that sets its own. If fail2ban
 would lose an address that way, nothing is changed and the error names the jail.
 
 `trust-ip` keeps the list in `boxmunge.yml`, where you can also edit it by hand, for a range say. It
@@ -446,7 +447,7 @@ failures and drains one every 10 seconds, so a burst of more than 30 trips it (C
 capacity is 5), and the ban is 10 minutes instead of 4 hours. It does this with a boxmunge-owned
 file in place of the hub's `http-generic-bf.yaml` symlink and a marked block at the top of
 `/etc/crowdsec/profiles.yaml`. CrowdSec is reloaded (`systemctl try-reload-or-restart`, so a stopped
-daemon is started) only if something changed. `profiles.yaml` is a dpkg conffile: a Debian CrowdSec
+daemon stays stopped and reads the files when it starts) only if something changed. `profiles.yaml` is a dpkg conffile: a Debian CrowdSec
 update that ships a changed one is held by unattended-upgrades at the conffile prompt. When you
 resolve it by accepting the packaged version, boxmunge's block is gone: run
 `sudo boxmunge-server _crowdsec-apply` again. As a result `cscli collections list` shows

@@ -8,7 +8,8 @@ from the files here: fail2ban's own dump (`fail2ban-client -d`, which needs no
 running server) says what each jail ends up with, includes, comments and
 references resolved. The new file is tried in a copy of the configuration first
 and goes live only if every jail there keeps what it had and gains the trusted
-addresses. With nothing trusted there is no file.
+addresses. [DEFAULT] is treated the same, for a jail enabled later. With nothing
+trusted there is no file.
 """
 from __future__ import annotations
 
@@ -23,6 +24,12 @@ from boxmunge.crowdsec_files import sync_file
 FAIL2BAN_DIR = Path("/etc/fail2ban")
 NAME = "zz-boxmunge-trusted.local"
 _LISTED = "# Trusted: "
+_SCRATCH = ".boxmunge-fail2ban-"
+# A jail that sets no ignoreip shows what [DEFAULT] gives one, resolved. It
+# exists only in the copy, never in the live configuration.
+_PROBE = "boxmunge-probe"
+_PROBE_TEXT = (f"[{_PROBE}]\nenabled = true\nbackend = polling\nfilter = sshd\naction =\n"
+               "logpath = /dev/null\n")
 
 
 class Fail2banError(Exception):
@@ -71,11 +78,11 @@ def trusted_text(jails: dict[str, list[str]], entries: tuple[str, ...]) -> str:
     out = ["# Managed by boxmunge (boxmunge.yml 'crowdsec.allowlist'); rewritten by",
            "# `sudo boxmunge-server trust-ip apply`. fail2ban keeps only the last ignoreip it",
            "# reads, so this file repeats each jail's: run that after changing an ignoreip in",
-           "# another file, or after enabling a jail.",
+           "# another file, or after enabling a jail that sets its own.",
            _LISTED + " ".join(entries)]
     for jail, own in jails.items():
         items = " ".join(dict.fromkeys([*own, *entries])).replace("%", "%%")
-        out += [f"[{jail}]", f"ignoreip = {items}"]
+        out += [f"[{'DEFAULT' if jail == _PROBE else jail}]", f"ignoreip = {items}"]
     return "\n".join(out) + "\n"
 
 
@@ -93,9 +100,10 @@ def listed(directory: Path = FAIL2BAN_DIR) -> list[str]:
 def _proven_text(directory: Path, entries: tuple[str, ...]) -> str:
     """The file's text, after fail2ban read it in a copy of `directory` and lost
     nothing. The copy is beside the original, so a relative include still works."""
-    scratch = Path(tempfile.mkdtemp(prefix=".boxmunge-fail2ban-", dir=directory.parent))
+    scratch = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=directory.parent))
     try:
         shutil.copytree(directory, scratch, dirs_exist_ok=True, ignore_dangling_symlinks=True)
+        (scratch / "jail.d" / f"zy-{_PROBE}.local").write_text(_PROBE_TEXT, encoding="utf-8")
         trial = scratch / "jail.d" / NAME
         trial.unlink(missing_ok=True)
         before = effective(scratch)
@@ -106,12 +114,20 @@ def _proven_text(directory: Path, entries: tuple[str, ...]) -> str:
             lost = [i for i in [*own, *entries] if i not in after.get(jail, [])]
             if lost:
                 raise Fail2banError(
-                    f"fail2ban's jail {jail} would not exempt {', '.join(lost)}, so nothing was "
-                    f"changed. Add the trusted addresses to that jail's ignoreip under "
+                    f"fail2ban's {'[DEFAULT]' if jail == _PROBE else f'jail {jail}'} would not exempt "
+                    f"{', '.join(lost)}, so nothing was changed. Add the trusted addresses to its "
+                    f"ignoreip under "
                     f"{directory} by hand")
         return text
     finally:
         shutil.rmtree(scratch)
+
+
+def _clear_scratch(directory: Path) -> None:
+    """Remove copies an interrupted run left (the caller holds the settings lock)."""
+    for left in directory.parent.glob(_SCRATCH + "*"):
+        if left.is_dir() and not left.is_symlink():
+            shutil.rmtree(left)
 
 
 def apply(entries: tuple[str, ...], *, directory: Path = FAIL2BAN_DIR) -> bool:
@@ -124,6 +140,7 @@ def apply(entries: tuple[str, ...], *, directory: Path = FAIL2BAN_DIR) -> bool:
             return False
         raise Fail2banError(f"fail2ban is not installed: {own.parent} does not exist")
     try:
+        _clear_scratch(directory)
         text = _proven_text(directory, entries) if entries else None
         before = own.read_text(encoding="utf-8") if own.is_file() else None
         if not sync_file(own, text):

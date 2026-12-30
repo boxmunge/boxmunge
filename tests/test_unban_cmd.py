@@ -189,12 +189,35 @@ def test_wait_for_api_is_not_taken_in_by_the_old_engine(monkeypatch):
     """It answers once or twice, goes away, and comes back: only steady answers count."""
     polls = _api(monkeypatch, 0, 0, 1, 1, 0)
     slept = []
-    crowdsec_decisions.wait_for_api(sleep=slept.append)
+    crowdsec_decisions.wait_for_api(sleep=slept.append, clock=lambda: 0.0)
     assert len(polls) == len(slept) == 4 + crowdsec_decisions.STEADY
 
 
 def test_wait_for_api_gives_up_saying_why(monkeypatch):
-    polls = _api(monkeypatch, 1)
+    now = [0.0]
+    _api(monkeypatch, 1)
     with pytest.raises(crowdsec_decisions.DecisionError, match="did not come back.*refused"):
-        crowdsec_decisions.wait_for_api(sleep=lambda s: None)
-    assert len(polls) == crowdsec_decisions.TRIES
+        crowdsec_decisions.wait_for_api(sleep=lambda s: now.__setitem__(0, now[0] + s),
+                                        clock=lambda: now[0])
+    assert now[0] <= crowdsec_decisions.WAIT
+
+
+def test_wait_for_api_ends_on_time_when_every_answer_hangs(monkeypatch):
+    now = [0.0]
+
+    def hang(argv, *, timeout, **kw):
+        now[0] += timeout
+        raise subprocess.TimeoutExpired(argv, timeout)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", hang)
+    with pytest.raises(crowdsec_decisions.DecisionError, match="timed out"):
+        crowdsec_decisions.wait_for_api(sleep=lambda s: now.__setitem__(0, now[0] + s),
+                                        clock=lambda: now[0])
+    assert now[0] <= crowdsec_decisions.WAIT
+
+
+@pytest.mark.parametrize(("state", "is_stopped"), [
+    ("inactive", True), ("active", False), ("failed", False), ("activating", False)])
+def test_only_a_unit_left_stopped_is_stopped(monkeypatch, state, is_stopped):
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, 3, state + "\n", ""))
+    assert crowdsec_decisions.stopped() is is_stopped

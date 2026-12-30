@@ -29,6 +29,7 @@ cat > /usr/local/bin/systemctl <<'SH'
 echo "$@" >> /tmp/systemctl.calls
 case "$1 $2" in
 "is-active --quiet") test -e /tmp/f2b-up ;;
+"is-active crowdsec") echo active ;;
 "try-reload-or-restart crowdsec") kill -HUP "$(cat /run/cs.pid)" ;;
 esac
 SH
@@ -50,7 +51,10 @@ for name, files in json.load(sys.stdin).items():
     reset(files); before = t.effective(etc); error = None
     try: t.apply(("IP",), directory=etc)
     except t.Fail2banError as e: error = str(e)
-    out[name] = [before, t.effective(etc), error]
+    now = t.effective(etc)
+    (etc / "jail.d" / "later.local").write_text("[later]\nenabled = true\nbackend = polling\nfilter = sshd\nlogpath = /dev/null\n")
+    later = t.effective(etc)["later"]; (etc / "jail.d" / "later.local").unlink()
+    out[name] = [before, now, error, later]
     t.apply((), directory=etc); assert t.effective(etc) == before, name
 print(json.dumps(out))
 '''.replace("IP\"", IP + '"')
@@ -93,11 +97,14 @@ def box():
 def test_fail2bans_own_parser_keeps_every_exemption_and_gains_the_trusted(box) -> None:
     _sh(box, "cat > /tmp/cases.py", _CASES)
     result = json.loads(_sh(box, "python3 /tmp/cases.py", json.dumps(CASES)).stdout)
-    for name, (before, after, error) in result.items():
+    for name, (before, after, error, later) in result.items():
         assert error is None, (name, error)
         assert set(before) == {"sshd", "recidive"}
         for jail, own in before.items():
             assert after[jail] == [*own, IP], (name, jail)
+        assert IP in later, name   # a jail enabled after the list was applied
+    assert "127.0.0.1/8" in result["inline comment"][3]   # with [DEFAULT]'s own
+    assert "198.51.100.4" in result["paths-overrides"][3]
     assert result["inline comment"][0]["sshd"] == ["127.0.0.1/8"]
     assert "198.51.100.4" in result["include after"][0]["sshd"]
 

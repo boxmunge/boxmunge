@@ -16,7 +16,8 @@ from boxmunge import crowdsec_policy, fail2ban_trust
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.config import ConfigError, check_text, load_config
 from boxmunge.crowdsec_decisions import (
-    PROBE_IP, DecisionError, banned, delete_decisions, range_decisions, wait_for_api,
+    PROBE_IP, DecisionError, banned, delete_decisions, range_decisions, stopped,
+    wait_for_api,
 )
 from boxmunge.fs_walk import running_as_root
 from boxmunge.log import log_error, log_operation
@@ -26,6 +27,8 @@ from boxmunge.settings_files import Refused, held, stat_and_text, write
 
 COMMAND = "trust-ip"
 _APPLY = "sudo boxmunge-server trust-ip apply"
+# The settings lock is taken with a bounded wait (held's LOCK_WAIT): `backup-remote
+# set` holds it while it waits for an answer, and install.sh runs `apply` unattended.
 SETTLE = 3.0   # seconds before looking at a lifted ban again
 
 
@@ -103,11 +106,15 @@ def _apply(paths: BoxPaths) -> list[str]:
         problems.append(str(e))
     if crowdsec_policy.CROWDSEC_DIR.is_dir():
         try:
-            if crowdsec_policy.apply(paths):
+            changed = crowdsec_policy.apply(paths)
+            if stopped():
+                if changed:
+                    print("CrowdSec: updated. It is stopped, and reads the list when it starts.")
+            elif changed:
                 print("CrowdSec: updated; waiting for it to come back...", flush=True)
                 wait_for_api()
             elif entries:
-                banned(PROBE_IP)   # a stopped CrowdSec follows nothing: say so
+                banned(PROBE_IP)   # one that is meant to run and does not follows nothing: say so
         except (crowdsec_policy.CrowdsecPolicyError, DecisionError) as e:
             problems.append(str(e))
     return problems
@@ -141,6 +148,10 @@ def _lift(ip: str) -> list[str]:
         problems.append(f"fail2ban may still ban {ip}: {e}")
     if crowdsec_policy.CROWDSEC_DIR.is_dir():
         try:
+            if stopped():
+                print(f"CrowdSec is stopped, so a ban it already made on {ip} could not be looked "
+                      f"for. Once it runs again: sudo boxmunge-server trust-ip add {ip}")
+                return problems
             blocked = _lift_crowdsec(ip)
         except DecisionError as e:
             blocked = f"CrowdSec may still ban {ip}: {e}"
@@ -160,7 +171,7 @@ def _finish(paths: BoxPaths, problems: list[str], again: str) -> None:
 
 def _add(paths: BoxPaths, text: str) -> None:
     ip = _address(text)
-    with held(paths, None, wait=True):
+    with held(paths, None, wait=False):
         entries = _entries(paths)
         covering = _covering(ip, entries)
         if covering is None:
@@ -175,7 +186,7 @@ def _add(paths: BoxPaths, text: str) -> None:
 
 def _remove(paths: BoxPaths, text: str) -> None:
     entry = _entry(text)
-    with held(paths, None, wait=True):
+    with held(paths, None, wait=False):
         entries = _entries(paths)
         if entry not in entries:
             covering = None if "/" in entry else _covering(entry, entries)
@@ -214,7 +225,7 @@ def cmd_trust_ip(args: list[str]) -> None:
         elif verb == "list":
             _list(paths)
         else:
-            with held(paths, None, wait=True):
+            with held(paths, None, wait=False):
                 problems = _apply(paths)
             _finish(paths, problems, _APPLY)
             print("The trusted addresses are applied.")
