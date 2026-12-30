@@ -202,6 +202,7 @@ RAW_READS: dict[str, int] = {
     # /etc/docker/daemon.json: root:root 644
     "retention/docker_logs.py": 2,
     "crowdsec_files.py": 1, "crowdsec_policy.py": 1,  # /etc/crowdsec is root's: deploy cannot write it
+    "fail2ban_trust.py": 2,  # /etc/fail2ban is root's: deploy cannot write it
     "lock_holder.py": 2,  # /proc/locks and /proc/<pid>/cmdline are kernel files, not deploy-writable
     "health_checks/sshd.py": 2, "health_checks/userns.py": 1,
     "health_checks/host_defences.py": 1,  # /proc/swaps is kernel-owned: deploy cannot write it

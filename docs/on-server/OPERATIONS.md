@@ -408,20 +408,36 @@ client takes longer than that to send its request headers.
 
 ### CrowdSec settings: allowlist and 401/403 tuning
 
-Addresses never banned for what CrowdSec detects on this box (your office, a monitor) go in
-`boxmunge.yml` (default: none). The allowlist covers every scenario, SSH brute force included, so
-keep it to your own addresses. It is a parser whitelist: it does not stop decisions CrowdSec pulls
-from its central API (community blocklist, once this box is registered with it: see "CrowdSec and its servers") or that someone adds with
-`cscli decisions add`, and it does not lift a ban already in place (see "Locked out"):
+Addresses this box never bans by itself (your office, a monitor) are one list, followed by both
+CrowdSec and fail2ban (default: none). `server-setup` offers to put the address you connect from on
+it (`--trust-ip <ip>` without a terminal). On a box already running, as supervisor:
+
+```
+sudo boxmunge-server trust-ip add 203.0.113.7      # also lifts a ban already on it
+sudo boxmunge-server trust-ip list
+sudo boxmunge-server trust-ip remove 203.0.113.7
+```
+
+Add only an address that is yours: everyone behind it is exempt, so not a VPN, a jump host or a
+cafe. A home address can change; then remove the old one and add the new. fail2ban gets the list in
+`/etc/fail2ban/jail.d/zz-boxmunge-trusted.local`, together with any `ignoreip` your own files set
+(run `trust-ip apply` after changing one).
+
+`trust-ip` keeps the list in `boxmunge.yml`, where you can also edit it by hand, for a range say. It
+covers every CrowdSec scenario, SSH brute force included. For CrowdSec it is a parser whitelist: it
+does not stop decisions CrowdSec pulls from its central API (community blocklist, once this box is
+registered with it: see "CrowdSec and its servers") or that someone adds with `cscli decisions add`.
+An edit by hand does not lift a ban already in place (`trust-ip add` does; see "Locked out"):
 
 ```yaml
 crowdsec:
   allowlist: ["203.0.113.7", "2001:db8::/48"]
 ```
 
-Single addresses or ranges, nothing shorter than /16 (IPv4) or /32 (IPv6). Run
-`sudo boxmunge-server _crowdsec-apply` (install and upgrade run it too, when CrowdSec is
-installed). Entries with host bits set (`203.0.113.7/16`) are refused. It writes
+Single addresses or ranges, nothing shorter than /16 (IPv4) or /32 (IPv6). After an edit by hand,
+run `sudo boxmunge-server trust-ip apply` (install and upgrade run it too). If the block has comments
+inside, `trust-ip add` and `remove` leave it alone and ask you to edit it by hand. Entries with host
+bits set (`203.0.113.7/16`) are refused. For CrowdSec, `apply` writes
 `/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml` (removed when you remove the
 `crowdsec` block; an empty `allowlist: []` is refused) and, whatever the list, tunes the generic
 brute-force rule for `POST` requests answered 401 or 403 from one address: the bucket holds 30
@@ -3322,8 +3338,8 @@ client or script that retries instantly on a 401 instead of backing off.
    `sudo cscli decisions delete --range <range>` command to run if you mean to lift the whole
    range. If boxmunge cannot run, first aid: `sudo cscli decisions delete --ip <ip>` (this
    lifts range bans too).
-4. Stop it recurring for an address you control: add it to `crowdsec.allowlist` in `boxmunge.yml`
-   (see "CrowdSec settings") and run `sudo boxmunge-server _crowdsec-apply`. If boxmunge cannot
+4. Stop it recurring for an address you control: `sudo boxmunge-server trust-ip add <ip>`. It lifts
+   the ban too, so it can replace step 3, and it covers fail2ban as well (see "CrowdSec settings"). If boxmunge cannot
    run, first aid: create `/etc/crowdsec/parsers/s02-enrich/my-allowlist.yaml` (not
    `boxmunge-operator-allowlist.yaml`, which `_crowdsec-apply` overwrites) containing
 

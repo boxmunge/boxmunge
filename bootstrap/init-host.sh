@@ -31,6 +31,7 @@ INSTALL_AUTO_UPDATES=true
 SELF_SIGNED_TLS=false
 VERSION_CHECK=true
 MANAGE_SWAP=true
+TRUST_IP=""
 
 # ---------------------------------------------------------------------------
 # Argument parsing
@@ -47,6 +48,7 @@ while [[ $# -gt 0 ]]; do
             shift 2 ;;
         --ssh-key)   SSH_KEY="$2";      shift 2 ;;
         --ssh-port)  SSH_PORT="$2";     shift 2 ;;
+        --trust-ip)  TRUST_IP="$2";     shift 2 ;;
         --no-aide)        INSTALL_AIDE=false;        shift ;;
         --no-crowdsec)    INSTALL_CROWDSEC=false;    shift ;;
         --no-auto-updates) INSTALL_AUTO_UPDATES=false; shift ;;
@@ -106,6 +108,12 @@ if grep -vE '^[[:space:]]*(#|$)' <<<"${SSH_KEY}" \
     | grep -qvE '^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) '; then
     echo "ERROR: --ssh-key takes plain public keys, one per line: '<type> <key> [comment]', as in a .pub file," \
          "without options in front." >&2
+    exit 1
+fi
+
+source "$(dirname "$0")/trust-ip.sh"
+if [[ -n "${TRUST_IP}" ]] && ! trust_ip_valid "${TRUST_IP}"; then
+    echo "ERROR: --trust-ip takes one IPv4 or IPv6 address you connect from, not a range: '${TRUST_IP}'." >&2
     exit 1
 fi
 
@@ -488,6 +496,7 @@ swap:
 EOF
 echo "  Version checks: ${VERSION_CHECK} (recorded in boxmunge.yml; install.sh --no-version-check turns them off)"
 echo "  Swap managed: ${MANAGE_SWAP} (recorded in boxmunge.yml as swap.managed; install.sh --no-swap turns it off)"
+trust_ip_record "${TRUST_IP}" "${BOXMUNGE_ROOT}/config/boxmunge.yml"
 userns_record "${USERNS_OFFSET}"
 chmod 640 "${BOXMUNGE_ROOT}/config/boxmunge.yml"
 chown root:"${DEPLOY_USER}" "${BOXMUNGE_ROOT}/config/boxmunge.yml"

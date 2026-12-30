@@ -31,7 +31,7 @@ GENERIC_CHECK = 'Platform check'
 CHECK_LABELS = {label: tuple(names.split()) for label, names in {
     'Firewall': 'ufw crowdsec-firewall crowdsec-bouncer',
     'Intrusion blocking': 'crowdsec crowdsec-online crowdsec-sshd',
-    'Login protection': 'fail2ban',
+    'Login protection': 'fail2ban trusted-addresses',
     'File integrity': 'aide',
     'SSH settings': 'sshd-hardening sshd-deploy-env deploy-keys',
     'Audit log': 'audit-log auditd operational-log recent-errors',

@@ -122,13 +122,15 @@ version_check:
 #   trusted_proxies: ["198.51.100.0/24", "2001:db8::/32"]
 #   client_ip_header: X-Client-IP
 #
-# Optional: addresses never banned for what CrowdSec detects on this box, every
-# scenario included (SSH brute force too: list only your own addresses). It does
+# Optional: addresses this box never bans by itself, through CrowdSec or
+# fail2ban. `sudo boxmunge-server trust-ip add <ip>` adds one here, applies it
+# and lifts a ban already on it; after an edit by hand run
+# `sudo boxmunge-server trust-ip apply` (install and upgrade run it too). Every
+# scenario is included (SSH brute force too: list only your own addresses). It does
 # not stop bans pulled from CrowdSec's central blocklist. Quote each one; plain
 # IPs or CIDR ranges, IPv4 or IPv6. Floor rules: IPv4 no shorter than /16,
 # IPv6 no shorter than /32, no IPv6 zone (%name), and no IPv6 range covering
-# IPv4-mapped addresses. Then run
-# `sudo boxmunge-server _crowdsec-apply` (install and upgrade run it too).
+# IPv4-mapped addresses.
 # crowdsec:
 #   allowlist: ["203.0.113.7"]
 #

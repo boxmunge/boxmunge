@@ -7,6 +7,7 @@ import subprocess
 
 import pytest
 
+from boxmunge import crowdsec_decisions
 from boxmunge.commands import unban_cmd as cmd
 
 IP = "203.0.113.7"
@@ -37,7 +38,7 @@ def _run_returning(monkeypatch, stderr="", returncode=0, calls=None, listing="nu
         if argv[2] == "list":
             return subprocess.CompletedProcess(argv, 0, listing, "")
         return subprocess.CompletedProcess(argv, returncode, "", stderr)
-    monkeypatch.setattr(cmd.subprocess, "run", fake)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", fake)
 
 
 def _fails(args, capsys, code=1):
@@ -83,7 +84,7 @@ def test_unparseable_shows_stdout_too(root, monkeypatch, capsys):
         if argv[2] == "list":
             return subprocess.CompletedProcess(argv, 0, "null", "")
         return subprocess.CompletedProcess(argv, 0, "out-text", "err-text")
-    monkeypatch.setattr(cmd.subprocess, "run", fake)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", fake)
     err = _fails([IP], capsys)
     assert "out-text" in err and "err-text" in err
 
@@ -153,14 +154,14 @@ def test_list_failure_and_garbage_are_errors_and_nothing_is_deleted(root, monkey
 def test_cscli_missing(root, monkeypatch, capsys):
     def boom(argv, **kw):
         raise FileNotFoundError("cscli")
-    monkeypatch.setattr(cmd.subprocess, "run", boom)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", boom)
     assert "not found" in _fails([IP], capsys)
 
 
 def test_cscli_timeout(root, monkeypatch, capsys):
     def boom(argv, **kw):
         raise subprocess.TimeoutExpired(argv, 30)
-    monkeypatch.setattr(cmd.subprocess, "run", boom)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", boom)
     assert "timed out" in _fails([IP], capsys)
 
 

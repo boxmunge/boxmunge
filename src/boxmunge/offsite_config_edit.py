@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Set the off-site keys (and the pushover and alerts blocks) of
+"""Set the off-site keys (and the pushover, alerts and crowdsec blocks) of
 boxmunge.yml, keeping the rest as written.
 
 boxmunge.yml is the operator's file, with comments, so it is edited line
@@ -68,8 +68,12 @@ def _block(key: str, value: Any, pad: str) -> list[str]:
             return [f"{pad}{key}: []\n"]
         out = [f"{pad}{key}:\n"]
         for item in value:
+            if isinstance(item, str):
+                out.append(f"{pad}  - {_scalar(item)}\n")
+                continue
             if not isinstance(item, dict) or not item:
-                raise EditError("a list item that is not a mapping cannot be written here")
+                raise EditError("a list item that is neither text nor a mapping cannot be "
+                                "written here")
             lines = [line for k, v in item.items() for line in _block(k, v, pad + "    ")]
             lines[0] = f"{pad}  - {lines[0][len(pad) + 4:]}"
             out += lines
@@ -158,6 +162,29 @@ def with_alert_channels(text: str, channels: list[dict[str, Any]] | None) -> str
                                  or not all(isinstance(c, dict) for c in channels)):
         raise EditError("the alert channels must be a list of mappings")
     return _edit(text, {"alerts": None if channels is None else {"channels": channels}})
+
+
+def _block_comments(text: str, key: str) -> bool:
+    """Whether the indented lines under `key:` hold a comment (a `#` in a
+    quoted value counts: refusing is the safe side)."""
+    inside = False
+    for line in text.splitlines():
+        match = _TOP.match(line)
+        if match:
+            inside = match[1] == key
+        elif inside and line[:1] in (" ", "\t") and "#" in line:
+            return True
+    return False
+
+
+def with_crowdsec_allowlist(text: str, entries: list[str] | None) -> str:
+    """boxmunge.yml's text with its `crowdsec:` block replaced by
+    `{allowlist: [...]}` (None: the block removed). Raises EditError, also for
+    a block with comments inside: they say whose address is whose, and a
+    rewrite would drop them."""
+    if _block_comments(text, "crowdsec"):
+        raise EditError("its crowdsec block has comments, which a rewrite would lose")
+    return _edit(text, {"crowdsec": None if entries is None else {"allowlist": entries}})
 
 
 def _edit(text: str, values: dict) -> str:

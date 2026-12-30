@@ -598,12 +598,12 @@ if command -v cscli >/dev/null 2>&1; then
             "so its bans were not checked either; fix the cause and run install.sh again"
     fi
 else
-    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log, and the crowdsec block and generic 401/403 tuning are not applied"
-    if grep -q '^crowdsec:' "${BOXMUNGE_ROOT}/config/boxmunge.yml" 2>/dev/null; then
-        note_incomplete "boxmunge.yml has a crowdsec block but CrowdSec is not installed, so it is" \
-            "not applied"
-    fi
+    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log, and the generic 401/403 tuning is not applied"
 fi
+# The addresses in the crowdsec block, for fail2ban too, with or without CrowdSec.
+"$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" trust-ip apply \
+    || note_incomplete "the trusted addresses in boxmunge.yml are not in effect (see above); once fixed," \
+        "run: sudo boxmunge-server trust-ip apply"
 
 # ---------------------------------------------------------------------------
 # CLI wrappers (use env-active, not a fixed venv path)

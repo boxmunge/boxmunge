@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: Apache-2.0
+"""trust-ip: one list for both ban tools, and a ban in force is lifted."""
+from __future__ import annotations
+
+from contextlib import nullcontext
+
+import pytest
+import yaml
+
+from boxmunge.commands import trust_ip_cmd as cmd
+from boxmunge.crowdsec_decisions import DecisionError
+from boxmunge.crowdsec_policy import CrowdsecPolicyError
+from boxmunge.fail2ban_trust import Fail2banError
+from boxmunge.health_checks.trusted_addresses import check_trusted_addresses
+
+IP = "203.0.113.7"
+
+
+@pytest.fixture
+def box(paths, monkeypatch, tmp_path):
+    """Root on a box where both tools are installed and only record what they are asked."""
+    paths.config_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.config_file.write_text("# mine\nhostname: box.example.com\nssh_port: 922\n")
+    did: list[tuple] = []
+    monkeypatch.setattr(cmd, "running_as_root", lambda: True)
+    monkeypatch.setattr(cmd, "BoxPaths", lambda: paths)
+    monkeypatch.setattr(cmd, "held", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(cmd, "log_operation", lambda *a, **k: None)
+    monkeypatch.setattr(cmd, "log_error", lambda *a, **k: None)
+    monkeypatch.setattr(cmd.crowdsec_policy, "CROWDSEC_DIR", tmp_path)
+    monkeypatch.setattr(cmd.crowdsec_policy, "apply", lambda p: did.append(("cs-apply",)) or ["x"])
+    monkeypatch.setattr(cmd.fail2ban_trust, "apply", lambda e: did.append(("f2b-apply", e)) or True)
+    monkeypatch.setattr(cmd.fail2ban_trust, "lift", lambda ip: did.append(("f2b-lift", ip)) or 1)
+    monkeypatch.setattr(cmd, "range_decisions", lambda ip: [])
+    monkeypatch.setattr(cmd, "delete_decisions", lambda ip: did.append(("cs-lift", ip)) or 1)
+    return paths, did
+
+
+def allowlist(paths):
+    return (yaml.safe_load(paths.config_file.read_text()).get("crowdsec") or {}).get("allowlist")
+
+
+def fails(args, capsys, code=1):
+    with pytest.raises(SystemExit) as e:
+        cmd.cmd_trust_ip(args)
+    assert e.value.code == code
+    return capsys.readouterr().err
+
+
+def test_add_records_applies_then_lifts(box, capsys):
+    paths, did = box
+    cmd.cmd_trust_ip(["add", IP])
+    assert allowlist(paths) == [IP]
+    assert did == [("f2b-apply", (IP,)), ("cs-apply",), ("f2b-lift", IP), ("cs-lift", IP)]
+    assert paths.config_file.read_text().startswith("# mine\nhostname: box.example.com\n")
+    assert "Trusted 203.0.113.7" in capsys.readouterr().out
+
+
+def test_adding_again_keeps_one_entry_and_still_lifts(box, capsys):
+    paths, did = box
+    cmd.cmd_trust_ip(["add", IP])
+    did.clear()
+    cmd.cmd_trust_ip(["add", IP])
+    assert allowlist(paths) == [IP] and ("cs-lift", IP) in did
+    assert "already trusted" in capsys.readouterr().out
+
+
+def test_an_address_in_a_listed_range_is_not_added(box, capsys):
+    paths, _ = box
+    with paths.config_file.open("a") as f:
+        f.write('crowdsec: {allowlist: ["203.0.113.0/24"]}\n')
+    cmd.cmd_trust_ip(["add", IP])
+    assert allowlist(paths) == ["203.0.113.0/24"]
+    assert "by 203.0.113.0/24" in capsys.readouterr().out
+
+
+def test_removing_the_last_removes_the_block(box):
+    paths, did = box
+    cmd.cmd_trust_ip(["add", IP])
+    cmd.cmd_trust_ip(["add", "2001:DB8::1"])
+    assert allowlist(paths) == [IP, "2001:db8::1"]
+    cmd.cmd_trust_ip(["remove", IP])
+    did.clear()
+    cmd.cmd_trust_ip(["remove", "2001:db8::1"])
+    assert "crowdsec" not in yaml.safe_load(paths.config_file.read_text())
+    assert did == [("f2b-apply", ()), ("cs-apply",)]
+
+
+def test_removing_what_is_not_listed_changes_nothing(box, capsys):
+    paths, did = box
+    before = paths.config_file.read_text()
+    assert "not on the list" in fails(["remove", IP], capsys)
+    assert paths.config_file.read_text() == before and did == []
+
+
+@pytest.mark.parametrize("bad", ["nope", "203.0.113.0/24", "fe80::1%eth0", "::ffff:203.0.113.7",
+                                 "0.0.0.0", "127.0.0.1", "::1", "224.0.0.1", "fe80::1"])
+def test_only_one_usable_address(box, capsys, bad):
+    paths, did = box
+    before = paths.config_file.read_text()
+    fails(["add", bad], capsys)
+    assert paths.config_file.read_text() == before and did == []
+
+
+def test_comments_in_the_block_are_never_lost(box, capsys):
+    paths, did = box
+    with paths.config_file.open("a") as f:
+        f.write('crowdsec:\n  allowlist:\n    - "198.51.100.4"  # the office\n')
+    before = paths.config_file.read_text()
+    err = fails(["add", IP], capsys)
+    assert "comments" in err and "trust-ip apply" in err
+    assert paths.config_file.read_text() == before and did == []
+
+
+def test_one_tool_failing_does_not_stop_the_other_and_exits_1(box, monkeypatch, capsys):
+    _, did = box
+
+    def boom(entries):
+        raise Fail2banError("f2b broke")
+    monkeypatch.setattr(cmd.fail2ban_trust, "apply", boom)
+    assert "f2b broke" in fails(["add", IP], capsys)
+    assert ("cs-apply",) in did and ("cs-lift", IP) in did
+
+
+def test_crowdsec_failures_exit_1(box, monkeypatch, capsys):
+    def policy(paths):
+        raise CrowdsecPolicyError("cs broke")
+
+    def decisions(ip):
+        raise DecisionError("lapi down")
+    monkeypatch.setattr(cmd.crowdsec_policy, "apply", policy)
+    monkeypatch.setattr(cmd, "range_decisions", decisions)
+    err = fails(["add", IP], capsys)
+    assert "cs broke" in err and "may still ban" in err and "lapi down" in err
+
+
+def test_a_range_ban_is_named_not_lifted(box, monkeypatch, capsys):
+    _, did = box
+    monkeypatch.setattr(cmd, "range_decisions", lambda ip: ["203.0.113.0/24"])
+    err = fails(["add", IP], capsys)
+    assert "still blocked" in err and "sudo cscli decisions delete --range 203.0.113.0/24" in err
+    assert ("cs-lift", IP) not in did
+
+
+def test_without_crowdsec_fail2ban_still_follows(box, monkeypatch, tmp_path):
+    _, did = box
+    monkeypatch.setattr(cmd.crowdsec_policy, "CROWDSEC_DIR", tmp_path / "absent")
+    cmd.cmd_trust_ip(["add", IP])
+    assert did == [("f2b-apply", (IP,)), ("f2b-lift", IP)]
+
+
+def test_changes_need_root(box, monkeypatch, capsys):
+    monkeypatch.setattr(cmd, "running_as_root", lambda: False)
+    for args in (["add", IP], ["remove", IP], ["apply"]):
+        assert f"sudo boxmunge-server trust-ip {' '.join(args)}" in fails(args, capsys)
+
+
+@pytest.mark.parametrize("args", [[], ["bogus"], ["add"], ["list", IP], ["add", IP, IP]])
+def test_usage_errors(box, capsys, args):
+    fails(args, capsys, code=2)
+
+
+def test_list_and_health(box, capsys):
+    paths, _ = box
+    cmd.cmd_trust_ip(["list"])
+    assert "No address is trusted" in capsys.readouterr().out
+    check = check_trusted_addresses(paths)
+    assert check.status == "ok" and "trust-ip add" in check.detail
+    cmd.cmd_trust_ip(["add", IP])
+    capsys.readouterr()
+    cmd.cmd_trust_ip(["list"])
+    assert capsys.readouterr().out == IP + "\n"
+    assert check_trusted_addresses(paths).detail.startswith("1 address")
+
+
+def test_registered_and_not_for_the_deploy_shell():
+    from boxmunge.cli import COMMANDS
+    from boxmunge.commands.usage import USAGE
+    from boxmunge.shell import ALLOWED_COMMANDS, OPERATOR_ONLY_COMMANDS
+    assert COMMANDS["trust-ip"] is cmd.cmd_trust_ip and "trust-ip" in USAGE
+    assert "trust-ip" in OPERATOR_ONLY_COMMANDS and "trust-ip" not in ALLOWED_COMMANDS
