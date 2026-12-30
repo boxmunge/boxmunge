@@ -9,10 +9,13 @@ from boxmunge.cve.alerting import (
     Alert,
     format_kev_sources_disagree_alert,
     format_kev_stale_alert,
+    format_kev_waiting_alert,
     format_kev_withdrawn_alert,
     send_alerts,
 )
 from boxmunge.cve.kev import KevCatalog, load_kev
+from boxmunge.cve.kev_corrections import note_told, told, waiting_text
+from boxmunge.cve.kev_lock import KevLockError, lists_lock
 from boxmunge.cve.kev_refresh import DISAGREES, LAGGING, KevRefresh, refresh_kev
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
@@ -24,7 +27,9 @@ def refresh_kev_and_alert(paths: BoxPaths, now: datetime, *, nightly: bool = Tru
     The one catalog is threaded into every project scan so the exploitation
     signal is consistent fleet-wide. Fail-safe: a stale catalog never
     quarantines, and a rejected refresh keeps the previous cache (B-06), but
-    either fires ONE priority-1 alert per run naming each source's error.
+    either fires ONE priority-1 alert per run naming each source's error. A
+    catalog the box may take by itself later (cve.kev_corrections) is told at
+    normal priority, once per cause, while the cached one is fresh.
     Entries CISA withdrew (a few, accepted) get a normal-priority notice;
     the refresh recorded them (cve.kev_withdrawals), so a quarantine held
     for one is kept, not lifted (kev_withdrawal). An earlier source passed
@@ -55,6 +60,7 @@ def refresh_kev_and_alert(paths: BoxPaths, now: datetime, *, nightly: bool = Tru
         return kev
     stale_reason = kev.stale_reason(now.date())
     if stale_reason is None and not refresh.needs_alert:
+        _tell_waiting(paths, kev, refresh)
         return kev
     if stale_reason is not None and _all_lagging(refresh):
         stale_reason += ("; every source answered this run, but with a catalog "
@@ -69,8 +75,35 @@ def refresh_kev_and_alert(paths: BoxPaths, now: datetime, *, nightly: bool = Tru
         paths, project=None,
         detail={"kev_source": kev.source, "stale_reason": stale_reason, "tried": tried},
     )
-    _send(paths, format_kev_stale_alert(kev, stale_reason=stale_reason, tried=tried))
+    alert = format_kev_stale_alert(kev, stale_reason=stale_reason, tried=tried)
+    if refresh.waiting and len(refresh.waiting) == len(refresh.failures):
+        # Every source answered: egress works.
+        alert = format_kev_stale_alert(
+            kev, stale_reason=stale_reason, tried=tried,
+            advice="The sources answer, so the way to them works. If this lasts, check what "
+                   "they serve (kev.sources in boxmunge.yml sets them).")
+    _send(paths, alert)
     return kev
+
+
+def _tell_waiting(paths: BoxPaths, kev: KevCatalog, refresh: KevRefresh) -> None:
+    """Tell the owner about each wait not told yet, or told with another
+    cause; recorded once delivered."""
+    new = [(f.source, f.waiting) for f in refresh.waiting
+           if f.waiting and told(paths, f.source) != f.waiting.cause]
+    if not new:
+        return
+    lines = [f"{source}: {waiting_text(w.why, w.cause, w.settles, source, stale=False)}."
+             for source, w in new]
+    if not _send(paths, format_kev_waiting_alert(kev, lines)):
+        return
+    try:
+        with lists_lock(paths):
+            for source, w in new:
+                note_told(paths, source, w.cause)
+    except KevLockError as e:
+        log_warning("cve-scan", f"KEV wait told but not noted, so it is told again: {e}",
+                    paths, project=None)
 
 
 def _all_lagging(refresh: KevRefresh) -> bool:
@@ -85,8 +118,10 @@ def _tried(refresh: KevRefresh) -> list[str]:
     return tried
 
 
-def _send(paths: BoxPaths, alert: Alert) -> None:
+def _send(paths: BoxPaths, alert: Alert) -> bool:
+    """Whether the alert was delivered."""
     try:
-        send_alerts((alert,), paths)
+        return send_alerts((alert,), paths) > 0
     except Exception as e:  # noqa: BLE001 — alerting must never block scan
         log_warning("cve-scan", f"KEV alert emission failed: {e}", paths, project=None)
+        return False

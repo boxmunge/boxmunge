@@ -15,17 +15,21 @@ from boxmunge.cve._alerting_types import Alert
 from boxmunge.cve.kev import KEV_DEFAULT_SOURCES, KevCatalog
 
 _MAX_LINES = 20
+_CHECK_EGRESS = ("Check egress to the sources above (kev.sources in boxmunge.yml sets them) "
+                 "and the cve-scan log.")
 
 
 def format_kev_stale_alert(
     kev: KevCatalog, *, stale_reason: str | None, tried: Sequence[str],
+    advice: str = _CHECK_EGRESS,
 ) -> Alert:
     """The CISA KEV catalog is stale/missing, or this run's refresh failed
     in a way that needs the operator (a rejected catalog, a bad config).
 
     ``stale_reason`` says which freshness condition fired (None if the
     cached catalog is still fresh); ``tried`` is one line per source this
-    run tried, with its error or that it answered.
+    run tried, with its error or that it answered; ``advice`` is what the
+    operator can do.
 
     Priority 1 because a degraded KEV feed silently disables the only
     quarantine trigger of relaxed and balanced (the default) — the operator
@@ -52,17 +56,36 @@ def format_kev_stale_alert(
         "exploited CVEs will NOT be auto-quarantined once the catalog is "
         "stale. Under posture relaxed and balanced (the default) KEV is the "
         "only quarantine trigger: until the catalog is fresh again, nothing "
-        "can quarantine those projects. Check egress to the sources above "
-        "(kev.sources in boxmunge.yml sets them) and the cve-scan log.",
+        "can quarantine those projects. " + advice,
     ]
     return Alert(kind="kev_stale", title=title, body="\n".join(lines), priority=1)
 
 
+def format_kev_waiting_alert(kev: KevCatalog, waits: Sequence[str]) -> Alert:
+    """No source's catalog was taken, and those in ``waits`` may be a
+    correction the box takes by itself later (cve.kev_corrections). Normal
+    priority, once per wait: the cached catalog still counts, and the stale
+    alert follows if it stops doing so."""
+    return Alert(
+        kind="kev_waiting",
+        title="CISA KEV list not taken yet — previous catalog kept",
+        body="\n".join([
+            *(f"- {line}" for line in waits),
+            "",
+            f"The previous catalog ({len(kev.cve_ids)} CVEs, last fetched "
+            f"{_iso(kev.fetched_at, 'never fetched')}) stays in use, so nothing is at risk "
+            f"now. This is said once; you hear again if the reason changes or the "
+            f"catalog goes stale.",
+        ]),
+        priority=0,
+    )
+
+
 def format_kev_withdrawn_alert(source: str | None, withdrawn: Sequence[str]) -> Alert:
     """The refreshed KEV catalog no longer lists a few CVEs the cached one
-    did. Accepted (CISA does withdraw the odd entry). Normal priority: a
-    quarantine held for one of them is kept with its own P1, and more
-    withdrawals than that are rejected with a P1 instead."""
+    did. Accepted as a correction (cve.kev_corrections). Normal priority: a
+    quarantine held for one of them is kept with its own P1, and a catalog
+    that looks partial or older is rejected with a P1 instead."""
     n = len(withdrawn)
     return Alert(
         kind="kev_withdrawn",

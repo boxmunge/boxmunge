@@ -30,7 +30,9 @@ To rule out deadlock, a process only ever acquires them in this order
    ``state/secrets-locks/*.lock`` (one per
    secrets file, around every write of it), and ``state/jobs/<id>.lock``
    (one per job, around each write or read of its record), and
-   ``state/.self-test-record.lock`` (each write of the last result). None of them is held while
+   ``state/.self-test-record.lock`` (each write of the last result), and
+   ``state/.kev-lists.lock`` (each change of the known-exploited lists and
+   their withdrawals; waits at most 30 s). None of them is held while
    acquiring any other lock, and none is held across slow work.
 5. The user-namespace migration (``boxmunge-server userns migrate|rollback``,
    root, run by the upgrade shim under ``upgrade.lock``) holds every project
