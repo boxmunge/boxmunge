@@ -206,6 +206,8 @@ def test_health_notes_the_start_up_work_and_warns_when_it_takes_long(tmp_path, m
     assert (got.status, got.detail.count("its start-up work")) == (status, 1)
     assert words in got.detail and "starting" in got.detail
     assert ("It says: The start-up work isn't finished." in got.detail) == (status == "warn")   # its own reason
+    assert "Sign-in goes on for realms that were ready" in got.detail and "paused" not in got.detail
+    assert ("may still have access until then" in got.detail) == (status == "warn")
 
 
 def test_the_services_reason_is_one_clean_short_line():

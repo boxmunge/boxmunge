@@ -76,18 +76,23 @@ def container_started(docker, name: str) -> datetime:
     return datetime.fromisoformat(result.stdout.strip())
 
 
+# The service answers visitors on its own during that work: only what changes a realm waits.
+START_UP_WAITS = ("Sign-in goes on for realms that were ready; deploys, restores and changes to members wait "
+                  "until it is done.")
+
+
 def starting_findings(started_at: datetime, now: datetime, warnings: list[dict], found: Findings) -> None:
     """The start-up work after a start: normally seconds, so a note, and a warning once it
     has taken START_UP_SLOW_AFTER, with what the service says about it (why its last try
     failed, say: it tries again by itself). Never an error: a rollback in probation would
     only start it over."""
     if now - started_at < START_UP_SLOW_AFTER:
-        found.notes.append("The identity service is finishing its start-up work; sign-in resumes when it is done.")
+        found.notes.append(f"The identity service is finishing its start-up work. {START_UP_WAITS}")
         return
     said = "".join(f" It says: {safe_text.line(w['message'])}" for w in warnings if w["code"] == ADMIN_STARTING)
     found.add("warn", f"The identity service has been at its start-up work for "
-                      f"{int((now - started_at).total_seconds() // 60)} minutes, normally seconds; sign-in is paused "
-                      f"until it is done.{said}",
+                      f"{int((now - started_at).total_seconds() // 60)} minutes, normally seconds. {START_UP_WAITS} "
+                      f"A member or realm removed just before it started may still have access until then.{said}",
               f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')} shows what it is doing; if it makes no "
               f"progress, {RESTART}")
 
