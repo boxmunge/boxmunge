@@ -63,12 +63,12 @@ def _lock_skipped(paths: BoxPaths) -> None:
               "Find the holder as supervisor: sudo lslocks | grep upgrade.lock", paths)
 
 
-def _tell(paths: BoxPaths, what: str, record: Callable[[BoxPaths, dict], None], result: dict) -> None:
-    """One of the alerts about what is not installed. A failure in it is
-    printed and logged; it never stops the run, which may be about to install
-    a release, nor the alerts after it."""
+def _tell(paths: BoxPaths, what: str, record: Callable[..., object], *result: dict) -> None:
+    """One of the run's alerts and records. A failure in it is printed and
+    logged; it never stops the run, which may be about to install a release,
+    nor the alerts after it. So nothing the run decides on comes from here."""
     try:
-        record(paths, result)
+        record(paths, *result)
     except Exception as e:  # noqa: BLE001 -- reported here; the install goes on whatever it is
         message = f"Cannot record {what}: {str(e) or type(e).__name__}"
         print(f"ERROR: {message}", file=sys.stderr)
@@ -92,11 +92,14 @@ def run_auto_update(paths: BoxPaths) -> int:
     # `health` is not scheduled, so this timer is where a box notices that
     # its OS updates stopped arriving. Checked first: an upgrade below execs
     # the shim and never returns.
-    record_os_updates(paths, inspect_os_updates())
+    _tell(paths, "whether OS updates arrive", lambda p: record_os_updates(p, inspect_os_updates()))
     # Nothing installs automatically on a pre-release. That is by design, so the
     # run succeeds; the owner is told by one alert, and health keeps warning.
-    from boxmunge.prerelease_notice import alert_prerelease_once
-    on_prerelease = alert_prerelease_once(paths)
+    # Read apart from the alert: without an answer the run ends here.
+    from boxmunge.prerelease_notice import alert_prerelease_once, running_prerelease
+    on_prerelease = running_prerelease(paths) is not None
+    if on_prerelease:
+        _tell(paths, "the alert about a pre-release", alert_prerelease_once)
     try:
         # auto_update and version_check are all this reads, and load_config
         # always checks those: no other setting stops a box upgrading.
@@ -132,7 +135,7 @@ def run_auto_update(paths: BoxPaths) -> int:
         log_error("auto-update", str(e), paths)
         return 1
     action = result.get("action")
-    record_discovery(paths, result)
+    _tell(paths, "the version-check service's answer", record_discovery, result)
     if action in ("upgrade", "up_to_date", "blocklisted"):
         _tell(paths, "the release this box's blocklist holds back", record_blocklisted, result)
 

@@ -226,6 +226,20 @@ class TestBlocked:
         assert "Cannot record the security release out of reach" in capsys.readouterr().err
         assert any(e["level"] == "error" and "out of reach" in e["msg"] for e in _log_entries(box))
 
+    @pytest.mark.parametrize("record, says", [
+        ("boxmunge.os_update_alert.record_os_updates", "whether OS updates arrive"),
+        ("boxmunge.discovery_freshness.record_discovery", "the version-check service's answer"),
+        ("boxmunge.blocklisted_update.record_blocklisted", "the release this box's blocklist holds back")])
+    @patch("os.execvp")
+    @patch("boxmunge.upgrade_discovery.discover_update")
+    def test_a_record_that_cannot_be_written_never_stops_an_install(self, mock_discover, mock_exec, box, sent,
+                                                                    capsys, record, says) -> None:
+        mock_discover.return_value = _upgrade("security", blocked=BLOCKED)
+        with patch(record, side_effect=OSError("disk full")):
+            run_auto_update(box)
+        mock_exec.assert_called_once()
+        assert f"Cannot record {says}: disk full" in capsys.readouterr().err and len(sent) == 1
+
     @patch("boxmunge.upgrade_discovery.discover_update")
     def test_an_error_after_a_usable_answer_still_alerts(self, mock_discover, box, sent) -> None:
         mock_discover.return_value = {"action": "error", "message": "0.3.6 is held", "blocked": BLOCKED,
