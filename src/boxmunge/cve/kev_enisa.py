@@ -27,8 +27,8 @@ from boxmunge.cve.kev_corrections import (
     OLDER, Failure, Refusal, listed_ids, note_failure, note_listed, note_refreshed, refusal,
 )
 from boxmunge.cve.kev_http import (
-    CACHE_ADVICE, Downloaded, NotModified, ResponseTooLarge, SourceResult, describe, download,
-    unreachable_advice,
+    CACHE_ADVICE, RETRY_ADVICE, Downloaded, NotModified, ResponseTooLarge, SourceResult,
+    describe, download, unreachable_advice,
 )
 from boxmunge.cve.kev_lock import KevLockError, lists_lock
 from boxmunge.cve.kev_withdrawals import KevWithdrawalsError, record_withdrawals
@@ -132,11 +132,11 @@ def _newest_dated(cached: dict[str, Any]) -> date:
 
 
 def _newest_cached(cached: dict[str, Any], now: datetime) -> date | None:
-    """That date to hold a new list to, or None for one still to come: the
+    """That date to hold a new list to, or None for one more than a day ahead: the
     clock was ahead when it was stored, and it would hold back every list
     until then (as for CISA's, kev_refresh._baseline)."""
     newest = _newest_dated(cached)
-    return newest if newest <= now.date() else None
+    return newest if newest <= now.date() + timedelta(days=1) else None
 
 
 def _added(raw: str, now: datetime) -> date | None:
@@ -254,7 +254,9 @@ def refresh_enisa(paths: BoxPaths, config: KevConfig, now: datetime) -> SourceRe
         if failure.cause:
             error += f". Meanwhile {failure.advice}"
     except KevLockError as e:
-        error = str(e)
+        error = f"not cached: {e}"
+        # Without the lock: health says so, at worst losing a day's count.
+        note_failure(paths, ENISA_URL, Failure(now, error, True, RETRY_ADVICE))
     _LOGGER.warning("ENISA KEV list not refreshed (%s)", error,
                     extra={"component": "cve-scan", "project": None,
                            "detail": {"source": ENISA_URL, "error": error}})

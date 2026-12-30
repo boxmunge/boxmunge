@@ -62,20 +62,20 @@ def format_kev_stale_alert(
 
 
 def format_kev_waiting_alert(kev: KevCatalog, waits: Sequence[str]) -> Alert:
-    """No source's catalog was taken, and those in ``waits`` may be a
-    correction the box takes by itself later (cve.kev_corrections). Normal
-    priority, once per wait: the cached catalog still counts, and the stale
-    alert follows if it stops doing so."""
+    """The catalogs in ``waits`` were not taken but may be a correction the
+    box takes by itself later (cve.kev_corrections). Normal priority, once
+    per cause: the cached catalog still counts, and the stale alert follows
+    if it stops doing so."""
     return Alert(
         kind="kev_waiting",
-        title="CISA KEV list not taken yet — previous catalog kept",
+        title="CISA KEV list not taken yet",
         body="\n".join([
             *(f"- {line}" for line in waits),
             "",
-            f"The previous catalog ({len(kev.cve_ids)} CVEs, last fetched "
-            f"{_iso(kev.fetched_at, 'never fetched')}) stays in use, so nothing is at risk "
-            f"now. This is said once; you hear again if the reason changes or the "
-            f"catalog goes stale.",
+            f"The catalog in use holds {len(kev.cve_ids)} CVEs, last fetched "
+            f"{_iso(kev.fetched_at, 'never fetched')} from {kev.source or 'no source'}. CVEs "
+            f"that only the list not taken adds are not counted until the box takes it. This "
+            f"is said once; you hear again if the reason changes or the catalog goes stale.",
         ]),
         priority=0,
     )

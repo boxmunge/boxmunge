@@ -64,7 +64,8 @@ from boxmunge.cve.kev_corrections import (
 )
 from boxmunge.cve.kev_enisa import refresh_enisa
 from boxmunge.cve.kev_http import (
-    CACHE_ADVICE, Downloaded, NotModified, ResponseTooLarge, SourceResult, describe, download,
+    CACHE_ADVICE, RETRY_ADVICE, Downloaded, NotModified, ResponseTooLarge, SourceResult,
+    describe, download,
 )
 from boxmunge.cve.kev_lock import KevLockError, lists_lock
 from boxmunge.cve.kev_vulncheck import refresh_vulncheck
@@ -156,9 +157,9 @@ class KevRefresh:
 
     @property
     def waiting(self) -> tuple[SourceFailure, ...]:
-        """When nothing was cached: the sources whose catalog may be a
-        correction, which the box waits to take."""
-        return () if self.updated else tuple(f for f in self.failures if f.waiting)
+        """The sources whose catalog may be a correction, which the box waits
+        to take, whether or not a later source answered."""
+        return tuple(f for f in self.failures if f.waiting)
 
 
 class _Failed(Exception):
@@ -404,7 +405,10 @@ def _try_source(
                            contradicting, record_history=record_history)
             return _take(paths, url, got, cached, now, ctx)
     except KevLockError as e:
-        return SourceFailure(url, REJECTED, f"fetched, but not cached: {e}"), [], frozenset()
+        why = f"fetched, but not cached: {e}"
+        # Without the lock: health says so, at worst losing a day's count.
+        note_failure(paths, url, Failure(now, why, True, RETRY_ADVICE))
+        return SourceFailure(url, REJECTED, why), [], frozenset()
 
 
 def _take(
@@ -437,7 +441,7 @@ def _take(
         return (SourceFailure(url, REJECTED, f"fetched, but the cache write failed: {failed}. "
                                              f"{CACHE_ADVICE}"),
                 [], frozenset())
-    note_refreshed(paths, url)
+    note_refreshed(paths, url, corrected=bool(withdrawn))
     try:
         # After the cache: the history never names a date the cache did not reach.
         if ctx.record_history:

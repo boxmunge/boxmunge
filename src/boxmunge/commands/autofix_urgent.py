@@ -58,6 +58,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from boxmunge.commands.autofix_urgent_scan import stuck, with_note
+from boxmunge.commands.kev_withdrawal import withdrawal_hold
 from boxmunge.commands.quarantine_lift import Restored, restore_from_quarantine
 from boxmunge.commands.security_enforce import quarantine_listing
 from boxmunge.commands.security_scan_inputs import (
@@ -382,6 +383,11 @@ def _succeeded(paths: BoxPaths, project: str, job: _Job) -> tuple[str, bool, boo
         return "The site stayed up while it was patched.", True, False
     if record.get("cve_id") in job.entry.cves:
         try:
+            held = withdrawal_hold(paths, project, _unpatched(job))
+            if held is not None:
+                reassert_quarantine(project, paths,
+                                    **_quarantine_kwargs(paths, project, job.meta))
+                return f"The patch is in, but the project stays down: {held}.", True, True
             site, urgent = _lifted(restore_from_quarantine(paths, project,
                                                            component=_COMPONENT))
         except QuarantineError as e:
@@ -400,6 +406,13 @@ def _succeeded(paths: BoxPaths, project: str, job: _Job) -> tuple[str, bool, boo
     except QuarantineError as e:
         return f"{site} Re-asserting it failed: {e}.", False, True
     return site, True, False
+
+
+def _unpatched(job: _Job) -> list[ProjectDecision]:
+    """What the scan found, without the CVEs the patch was for."""
+    return [replace(d, findings=tuple(f for f in d.findings
+                                      if f.finding.cve_id not in job.entry.cves))
+            for d in job.decisions]
 
 
 def _lifted(restored: Restored) -> tuple[str, bool]:

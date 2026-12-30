@@ -104,3 +104,33 @@ def test_an_unusable_catalog_still_alerts_every_night(nights):
     for n in (1, 2):
         [alert] = nights(n, IDS[:50], -DAY + HOUR)
         assert (alert.kind, alert.priority) == ("kev_stale", 1) and "Check egress" in alert.body
+
+
+def test_a_source_that_alternates_is_told_once(nights):
+    """A full list between two short ones is not a new reason."""
+    nights(0, IDS, -DAY)
+    assert [a.kind for a in nights(1, IDS[200:], -DAY + HOUR)] == ["kev_waiting"]
+    for n in range(2, 20, 2):
+        assert nights(n, IDS, -DAY + n * HOUR) == []
+        assert nights(n + 1, IDS[200:], -DAY + (n + 1) * HOUR) == []
+    # Long gone and back again, it is news.
+    nights(30, IDS, 29 * DAY)
+    assert [a.kind for a in nights(31, IDS[200:], 30 * DAY)] == ["kev_waiting"]
+
+
+def test_a_wait_is_told_although_a_later_source_answered(nights, monkeypatch):
+    mirror = "https://mirror.example/kev.json"
+    nights(0, IDS, -DAY)
+    monkeypatch.setattr(security_kev, "refresh_kev",
+                        lambda p, *, nightly: refresh_from(p, (SOURCE, mirror), nightly=nightly))
+    short, full = (json.dumps({"dateReleased": (datetime.now(timezone.utc) - age).isoformat(),
+                               "vulnerabilities": [{"cveID": c} for c in ids]}).encode()
+                   for ids, age in ((IDS[200:], HOUR), ([*IDS, "CVE-2026-1"], 2 * HOUR)))
+    # ``night`` sets one answer for every source: give the mirror its own.
+    monkeypatch.setattr(kev_refresh, "download", lambda url, **k: kev_http.Downloaded(
+        full if url == mirror else short, None, None))
+    [alert] = nights(1, IDS, -DAY)
+    assert alert.kind == "kev_waiting" and SOURCE in alert.body
+    assert f"from {mirror}" in alert.body
+    assert "at risk" not in alert.body and "not counted until the box takes it" in alert.body
+    assert nights(2, IDS, -DAY) == []

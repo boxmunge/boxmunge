@@ -126,6 +126,13 @@ def _advice(e: Exception) -> str:
     return unreachable_advice(VULNCHECK_URL)
 
 
+def _note(paths: BoxPaths, failure: Failure | None) -> None:
+    if failure is None:
+        note_refreshed(paths, VULNCHECK_URL)
+    else:
+        note_failure(paths, VULNCHECK_URL, failure)
+
+
 def refresh_vulncheck(paths: BoxPaths, config: KevConfig, now: datetime) -> SourceResult | None:
     """Refresh VulnCheck's list; None when the operator has not set a token."""
     if config.vulncheck_token is None:
@@ -142,13 +149,11 @@ def refresh_vulncheck(paths: BoxPaths, config: KevConfig, now: datetime) -> Sour
         failure = Failure(now, error, False, _advice(e))
     try:
         with lists_lock(paths):
-            if failure is None:
-                note_refreshed(paths, VULNCHECK_URL)
-            else:
-                note_failure(paths, VULNCHECK_URL, failure)
-    except KevLockError as e:  # only the note is missing; the list is cached or not
-        _LOGGER.warning("VulnCheck KEV refresh not noted for health: %s", e,
+            _note(paths, failure)
+    except KevLockError as e:
+        _LOGGER.warning("VulnCheck KEV refresh noted without its lock: %s", e,
                         extra={"component": "cve-scan", "project": None, "detail": None})
+        _note(paths, failure)  # at worst this loses a day's count for another list
     if failure is None:
         return SourceResult(VULNCHECK_URL, "updated")
     _LOGGER.warning("VulnCheck KEV list not refreshed (%s)", error,

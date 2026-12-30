@@ -19,6 +19,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime, timezone
 
+from boxmunge.commands.kev_withdrawal import ListsUnreadable, listed_since, since_text
 from boxmunge.commands.quarantine_lift import restore_from_quarantine
 from boxmunge.commands.security_scan_core import ProjectScan, scan_one_project_locked
 from boxmunge.cve.exploited import load_exploited
@@ -174,6 +175,16 @@ def security_resume_locked(paths: BoxPaths, project: str, *,
              f"{check.refusal}. The quarantine stays in place.")
         for line in resume_exits(project, check):
             _err(f"  {line}")
+        return 1
+    try:
+        listed = listed_since(paths, scan.decisions, accept_unreadable=kev.unreadable is not None)
+    except ListsUnreadable as e:
+        _err(f"ERROR: Cannot resume '{project}' — what is known-exploited now cannot be read: "
+             f"{e}. The quarantine stays in place; retry once the cause is fixed.")
+        return 1
+    if listed:
+        _err(f"ERROR: Cannot resume '{project}' — found in its images and {since_text(listed)}. The quarantine stays "
+             f"in place; run the command again to judge it.")
         return 1
     if accept_stale_kev and check.refusal is not None:
         print(f"  {ACCEPT_FLAG}: lifting although {check.refusal}. A CVE that is actively "
