@@ -85,7 +85,9 @@ def _previous_alert(paths: BoxPaths) -> dict[str, Any] | None:
 def _alert_due(alerted: dict[str, Any] | None, keys: list[str], now: datetime) -> bool:
     if alerted is None or alerted["problems"] != keys:
         return True
-    return now - datetime.fromisoformat(alerted["at"]) >= REMIND_AFTER
+    at = datetime.fromisoformat(alerted["at"])
+    # Later than now: the clock was wrong when it was stored.
+    return at > now or now - at >= REMIND_AFTER
 
 
 def record_os_updates(paths: BoxPaths, status: OsUpdateStatus,

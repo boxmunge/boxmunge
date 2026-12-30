@@ -65,8 +65,9 @@ def _read(paths: BoxPaths) -> dict[str, Any] | None:
 
 def record_discovery(paths: BoxPaths, result: dict[str, Any],
                      *, now: datetime | None = None) -> None:
-    """Record one discover_update ``result``. A result the service did not
-    shape (e.g. an unreadable blocklist after a good answer) changes nothing.
+    """Record one discover_update ``result``. One with ``source: endpoint`` is a
+    usable answer, also when discovery then ended in an error (the offer is held,
+    or the blocklist cannot be read); one that asked nobody changes nothing.
     A previous state file that cannot be read is replaced."""
     now = now or datetime.now(timezone.utc)
     if result.get("source") == "endpoint":

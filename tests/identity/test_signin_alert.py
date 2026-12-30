@@ -523,6 +523,17 @@ def test_two_runs_seconds_apart_count_as_one_look(one, sent):
     assert record(one)["realm:shop"]["looks"] == 2 and len(sent.mail) == 1
 
 
+def test_an_alert_time_in_the_future_is_due(one, sent):
+    idp = Idp(shop="store_too_new")
+    tick(one, 0, idp)
+    tick(one, 5, idp)
+    entry = record(one)["realm:shop"] | {"alerted_at": "2028-01-01T00:00:00Z"}
+    (one.upgrade_root / signin_record.RECORD).write_text(json.dumps({"outages": {"realm:shop": entry}}))
+    tick(one, 10, idp)
+    tick(one, 15, idp)
+    assert len(sent.mail) == 2
+
+
 def test_a_look_time_in_the_future_counts(one, sent):
     idp = Idp(shop="store_too_new")
     tick(one, 0, idp)

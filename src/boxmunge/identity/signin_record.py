@@ -114,7 +114,8 @@ def count(old: dict, outages: dict[str, Outage], live: dict, now: datetime) -> t
             entry |= {"looks": entry["looks"] + 1, "looked_at": stamp}
         new[key] = entry
         if entry["looks"] >= (LOOKS_STARTING if outage.starting else LOOKS) and (
-                not told(entry) or now - utc(entry["alerted_at"]) >= REPEAT):
+                not told(entry) or utc(entry["alerted_at"]) > now   # stored by a wrong clock
+                or now - utc(entry["alerted_at"]) >= REPEAT):
             due.append(key)
     for key, entry in old.items():
         if key in outages or (key != SERVICE and key.removeprefix("realm:") not in live):

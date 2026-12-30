@@ -22,6 +22,7 @@ and blocklisting identically for every class. Run by a systemd timer every
 
 import os
 import sys
+from collections.abc import Callable
 
 from boxmunge.config import ConfigError, version_check_enabled
 from boxmunge.host_config_alert import load_for_job
@@ -62,15 +63,14 @@ def _lock_skipped(paths: BoxPaths) -> None:
               "Find the holder as supervisor: sudo lslocks | grep upgrade.lock", paths)
 
 
-def _quiet_notice(paths: BoxPaths, result: dict) -> None:
-    """Say, quietly, which release needs a manual upgrade. Called last, and
-    only when nothing is installed: a failure here is reported and must not
-    stop an install or the security alert."""
-    from boxmunge.manual_update import record_manual
+def _tell(paths: BoxPaths, what: str, record: Callable[[BoxPaths, dict], None], result: dict) -> None:
+    """One of the alerts about what is not installed. A failure in it is
+    printed and logged; it never stops the run, which may be about to install
+    a release, nor the alerts after it."""
     try:
-        record_manual(paths, result)
-    except (OSError, ValueError) as e:
-        message = f"Cannot record the notice about a manual upgrade: {e}"
+        record(paths, result)
+    except Exception as e:  # noqa: BLE001 -- reported here; the install goes on whatever it is
+        message = f"Cannot record {what}: {str(e) or type(e).__name__}"
         print(f"ERROR: {message}", file=sys.stderr)
         log_error("auto-update", message, paths)
 
@@ -84,6 +84,7 @@ def run_auto_update(paths: BoxPaths) -> int:
     from boxmunge.blocked_update import record_blocked
     from boxmunge.blocklisted_update import record_blocklisted
     from boxmunge.discovery_freshness import record_discovery
+    from boxmunge.manual_update import record_manual
     from boxmunge.os_update_alert import record_os_updates
     from boxmunge.os_updates import inspect_os_updates
     from boxmunge.upgrade_discovery import auto_update_mode, discover_update
@@ -133,7 +134,7 @@ def run_auto_update(paths: BoxPaths) -> int:
     action = result.get("action")
     record_discovery(paths, result)
     if action in ("upgrade", "up_to_date", "blocklisted"):
-        record_blocklisted(paths, result)
+        _tell(paths, "the release this box's blocklist holds back", record_blocklisted, result)
 
     if result.get("endpoint_error"):
         print(f"WARNING: version-check endpoint not used ({result['endpoint_error']}); "
@@ -157,12 +158,13 @@ def run_auto_update(paths: BoxPaths) -> int:
 
     if action == "up_to_date":
         print(f"No {scope} updates available.")
-        record_blocked(paths, result)
-        _quiet_notice(paths, result)
-        return 0
-    if action == "blocklisted":  # said, logged and alerted by record_blocklisted
-        record_blocked(paths, result)
-        _quiet_notice(paths, result)
+    # On every run that knows: also before an install, which never returns and
+    # may be refused each time, and with an error that came after the answer.
+    if "blocked" in result:
+        _tell(paths, "the security release out of reach", record_blocked, result)
+    if action in ("up_to_date", "blocklisted"):  # a blocklisted one is said by record_blocklisted
+        # Last, and only when nothing is installed: it is the quiet one.
+        _tell(paths, "the notice about a manual upgrade", record_manual, result)
         return 0
     if action == "error":
         msg = result.get("message", "unknown")

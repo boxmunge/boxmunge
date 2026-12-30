@@ -85,7 +85,9 @@ def record_blocklisted(paths: BoxPaths, result: dict[str, Any],
 
 def _alert(paths: BoxPaths, title: str, version: str, message: str, now: datetime) -> None:
     last = _last_alert(paths)
-    if last is not None and last["version"] == version and now - last["at"] < REMIND_AFTER:
+    # A time later than now was stored by a wrong clock: the alert is due.
+    if (last is not None and last["version"] == version
+            and timedelta(0) <= now - last["at"] < REMIND_AFTER):
         log_operation(COMPONENT, f"Alert for blocklisted {version} already sent at "
                       f"{last['at'].isoformat()}", paths)
         return

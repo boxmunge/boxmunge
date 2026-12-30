@@ -125,13 +125,17 @@ class TestEndpointSelection:
     @pytest.mark.parametrize("content", ["{not json", "[]"])
     @patch("urllib.request.OpenerDirector.open")
     def test_unreadable_blocklist_is_an_error_naming_the_file(self, mock_open, tmp_path, content):
-        mock_open.return_value = _endpoint(**FULL)
+        blocked = {**_offer("0.4.2", "security"), "reason": {"breaking_release": "0.4.0"}}
+        mock_open.return_value = _endpoint(**FULL, blocked=blocked)
         paths = _setup(tmp_path)
         paths.blocklist.write_text(content)
         result = discover_update(paths, mode="breakfix")
         assert result["action"] == "error"
         assert str(paths.blocklist) in result["message"]
         assert "refuses to install" in result["message"]
+        # Known all the same: the security release out of reach, for its alert.
+        assert result["blocked"] == blocked and result["current_version"] == "0.3.0"
+        assert result["source"] == "endpoint"
 
     @pytest.mark.parametrize("reason", [{"breaking_release": "0.4.0"}, {"major": 1}])
     @patch("urllib.request.OpenerDirector.open")
@@ -295,6 +299,19 @@ class TestOversizedAnswers:
         assert result["action"] == "error"
         assert mock_open.call_count == 1
         assert f"larger than {ud.ENDPOINT_MAX_BYTES} bytes" in result["message"]
+
+    @patch("urllib.request.OpenerDirector.open")
+    def test_an_integer_too_long_to_read_is_an_error(self, mock_open, tmp_path):
+        mock_open.return_value = _Body(b'{"blocked": ' + b"9" * 5000 + b"}")
+        result = discover_update(_setup(tmp_path), mode="security")
+        assert result["action"] == "error" and mock_open.call_count == 1
+        assert "its answer is not JSON (Exceeds the limit" in result["endpoint_error"]
+
+    @patch("urllib.request.OpenerDirector.open")
+    def test_an_integer_too_long_in_githubs_list_is_an_error(self, mock_open, tmp_path):
+        mock_open.side_effect = [URLError("down"), _Body(b"[" + b"9" * 5000 + b"]")]
+        result = discover_update(_setup(tmp_path), mode="security")
+        assert result["action"] == "error" and "its release list is not JSON" in result["message"]
 
     @patch("urllib.request.OpenerDirector.open")
     def test_an_oversized_github_answer_is_an_error(self, mock_open, tmp_path):

@@ -81,6 +81,12 @@ def test_reminds_after_a_day(paths):
     assert read_os_update_state(paths)["alerted"]["at"] == later.isoformat()
 
 
+def test_a_stored_time_later_than_now_is_due(paths):
+    _record(paths, _broken(STALE), now=T0 + timedelta(days=400))
+    assert len(_record(paths, _broken(STALE_LATER)).calls) == 1
+    assert read_os_update_state(paths)["alerted"]["at"] == T0.isoformat()
+
+
 def test_a_changed_set_of_problems_alerts_at_once(paths):
     _record(paths, _broken(STALE))
     notify = _record(paths, _broken(STALE, UNIT), now=T0 + timedelta(hours=6))
