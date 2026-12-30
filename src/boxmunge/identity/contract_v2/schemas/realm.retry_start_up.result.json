@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/realm.retry_start_up.result.json",
+  "title": "realm.retry_start_up result",
+  "type": "object",
+  "properties": {
+    "retried": {
+      "type": "array",
+      "items": {
+        "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
+      },
+      "description": "The realms set aside at start-up, now released: the next start of admin runs their start-up work again. Empty when no realm is set aside."
+    }
+  },
+  "required": [
+    "retried"
+  ],
+  "additionalProperties": false
+}

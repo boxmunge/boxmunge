@@ -1,0 +1,538 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/journal.defs.json",
+  "title": "journal line shared definitions",
+  "$defs": {
+    "slug": {
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "not": {
+        "enum": [
+          "platform",
+          "boxmunge",
+          "admin",
+          "system"
+        ]
+      },
+      "description": "Realm slug: no `--`, no trailing `-`, not a reserved name."
+    },
+    "credential_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1364,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Base64url, no padding. A length of 1 mod 4 never occurs (prose rule)."
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "head": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hash": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
+        }
+      },
+      "required": [
+        "seq",
+        "hash"
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "enum": [
+        "realm.created",
+        "realm.applied",
+        "user.created",
+        "user.disabled",
+        "user.enabled",
+        "user.reinvited",
+        "credential.added",
+        "credential.removed",
+        "role.assigned",
+        "role.unassigned",
+        "realm_admin.granted",
+        "realm_admin.revoked",
+        "role.purged",
+        "session.ended",
+        "signout.everywhere",
+        "family.revoked",
+        "jti.denied",
+        "invite.voided",
+        "client.secret_rotated",
+        "keys.rotated",
+        "snapshot.taken",
+        "journal.refused",
+        "restore.finalised",
+        "journal.rejected",
+        "journal.started",
+        "realm.tombstoned"
+      ]
+    },
+    "actor_front": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "front"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "actor_admin": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "system"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "admin_socket"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "details_front": {
+      "type": "object",
+      "properties": {
+        "claimed": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "integer",
+              "minimum": -9223372036854775808,
+              "maximum": 9223372036854775807
+            },
+            "actor": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "user"
+                    },
+                    "id": {
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/ulid"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "client"
+                    },
+                    "id": {
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "system"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "at",
+            "actor"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "claimed"
+      ],
+      "additionalProperties": false,
+      "description": "What a front-origin line carries: front's claims, and nothing else."
+    },
+    "subject_realm_created_realm": {
+      "type": "object",
+      "properties": {
+        "slug": {
+          "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/slug"
+        },
+        "auth_host": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/host"
+        }
+      },
+      "required": [
+        "slug",
+        "auth_host"
+      ],
+      "additionalProperties": false
+    },
+    "subject_realm_created_instance": {
+      "type": "object",
+      "properties": {
+        "realm_id": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
+        },
+        "slug": {
+          "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/slug"
+        },
+        "auth_host": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/host"
+        }
+      },
+      "required": [
+        "realm_id",
+        "slug",
+        "auth_host"
+      ],
+      "additionalProperties": false
+    },
+    "subject_realm_tombstoned_instance": {
+      "type": "object",
+      "properties": {
+        "realm_id": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
+        },
+        "slug": {
+          "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/slug"
+        }
+      },
+      "required": [
+        "realm_id",
+        "slug"
+      ],
+      "additionalProperties": false
+    },
+    "subject_realm_applied": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "config": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "revision",
+        "config"
+      ],
+      "additionalProperties": false
+    },
+    "subject_user": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/ulid"
+        }
+      },
+      "required": [
+        "user_id"
+      ],
+      "additionalProperties": false
+    },
+    "subject_user_credential": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/ulid"
+        },
+        "credential_id": {
+          "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/credential_id"
+        }
+      },
+      "required": [
+        "user_id",
+        "credential_id"
+      ],
+      "additionalProperties": false
+    },
+    "subject_user_role": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/ulid"
+        },
+        "role": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
+        }
+      },
+      "required": [
+        "user_id",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "subject_role": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "subject_session_ended": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/ulid"
+        },
+        "sid": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/ulid"
+        }
+      },
+      "required": [
+        "user_id",
+        "sid"
+      ],
+      "additionalProperties": false
+    },
+    "subject_family_revoked": {
+      "type": "object",
+      "properties": {
+        "gid": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/ulid"
+        },
+        "reason": {
+          "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/reason"
+        }
+      },
+      "required": [
+        "gid",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "subject_jti_denied": {
+      "type": "object",
+      "properties": {
+        "jti": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/ulid"
+        }
+      },
+      "required": [
+        "jti"
+      ],
+      "additionalProperties": false
+    },
+    "subject_invite_voided": {
+      "type": "object",
+      "properties": {
+        "invite_id": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/invite_id"
+        }
+      },
+      "required": [
+        "invite_id"
+      ],
+      "additionalProperties": false
+    },
+    "subject_client_secret_rotated": {
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
+        }
+      },
+      "required": [
+        "client_id"
+      ],
+      "additionalProperties": false
+    },
+    "subject_keys_rotated": {
+      "type": "object",
+      "properties": {
+        "active_kid": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/kid"
+        }
+      },
+      "required": [
+        "active_kid"
+      ],
+      "additionalProperties": false
+    },
+    "subject_snapshot_taken": {
+      "type": "object",
+      "properties": {
+        "generation_sha256": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
+        },
+        "head": {
+          "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/head"
+        }
+      },
+      "required": [
+        "generation_sha256",
+        "head"
+      ],
+      "additionalProperties": false
+    },
+    "subject_journal_refused": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reasons": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/reason"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "required": [
+        "count",
+        "reasons"
+      ],
+      "additionalProperties": false
+    },
+    "subject_restore_finalised": {
+      "type": "object",
+      "properties": {
+        "restore_epoch": {
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807
+        },
+        "snapshot_head": {
+          "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/head"
+        }
+      },
+      "required": [
+        "restore_epoch",
+        "snapshot_head"
+      ],
+      "additionalProperties": false
+    },
+    "subject_journal_rejected": {
+      "type": "object",
+      "properties": {
+        "after_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "after_seq",
+        "rejected"
+      ],
+      "additionalProperties": false
+    },
+    "subject_journal_started": {
+      "description": "The three links are all null (no superseded journal) or all set.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "superseded_file": {
+              "type": "null"
+            },
+            "superseded_last_seq": {
+              "type": "null"
+            },
+            "superseded_last_hash": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "superseded_file",
+            "superseded_last_seq",
+            "superseded_last_hash"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "superseded_file": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[^/]+$",
+              "not": {
+                "enum": [
+                  ".",
+                  ".."
+                ]
+              }
+            },
+            "superseded_last_seq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "superseded_last_hash": {
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
+            }
+          },
+          "required": [
+            "superseded_file",
+            "superseded_last_seq",
+            "superseded_last_hash"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

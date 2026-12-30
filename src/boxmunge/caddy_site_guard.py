@@ -6,7 +6,7 @@ The UI's sites are root's (ui_sites), but Caddy sorts a site with a path
 `auth.example.com` site, wherever each is, so a project site file naming
 the sign-in host or a plugin's UI host would be answered instead of the
 UI's own site. Deploys refuse releases naming one (reserved_hosts); this
-refuses the files themselves: every Caddy reload (docker.caddy_reload_locked,
+refuses the files themselves (an identity auth host likewise): every Caddy reload (docker.caddy_reload_locked,
 and install's steps through `_caddy-sites-check`) stops while one is there,
 and health names it.
 
@@ -17,7 +17,9 @@ environment) or, when it is stopped, in a throwaway container of the image
 it runs (no network, read-only, bounded in time, memory and processes).
 Every host matcher in the adapted routes, at any depth and with any path,
 is compared (lowercase, without a trailing dot) with reserved_hosts.held:
-the sign-in host and every plugin's UI host in any phase. Refused too: a
+the sign-in host, every plugin's UI host in any phase, and every identity
+realm's auth host (whose root-owned sites, identity.auth_sites, sit beside
+the UI's in caddy/ui-sites). Refused too: a
 ui.json or plugins.yml that cannot be read, a site file name Caddy's import
 could not be written for, an entry that is not a regular file, a
 placeholder in a host matcher, and an adapt that fails, times out, or

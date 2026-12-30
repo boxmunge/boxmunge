@@ -26,7 +26,7 @@ from boxmunge.compose_own_files import pre_deploy_command
 from boxmunge.compose_validate import (
     ComposeSecurityError, StandingRefusal, validate_user_compose,
 )
-from boxmunge.identity import check_project_identity
+from boxmunge.project_identity import check_project_identity
 from boxmunge.log import log_error, log_warning
 from boxmunge.manifest import (
     ManifestError, at_current_schema, load_manifest_as_written, validate_manifest,

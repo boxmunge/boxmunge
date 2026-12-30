@@ -281,6 +281,19 @@ def _tool_tls_log(project: str, domain: str | None = None, since: str | None = N
                       _get_paths())
 
 
+# --- Identity: the realms and a project's status. Never invite or members
+# (a bearer enrolment link; personal data): those are terminal-only. ---
+
+def _tool_identity_realms() -> dict:
+    from boxmunge.commands.action_call import mcp_result
+    return mcp_result("identity.realms", {}, _get_paths())
+
+
+def _tool_identity_status(project: str) -> dict:
+    from boxmunge.commands.action_call import mcp_result
+    return mcp_result("identity.status", {"project": project}, _get_paths())
+
+
 # --- Supply chain: the views, and the decisions an agent may make ---
 
 def _tool_supply_chain(project: str | None = None) -> dict:

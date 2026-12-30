@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/invite.create.result.json",
+  "title": "invite.create result",
+  "type": "object",
+  "properties": {
+    "invite_id": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/invite_id"
+    },
+    "url": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/invite_url"
+    },
+    "expires_at": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "invite_id",
+    "url",
+    "expires_at"
+  ],
+  "additionalProperties": false,
+  "description": "The URL is returned once and never stored."
+}

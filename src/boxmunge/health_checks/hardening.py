@@ -25,6 +25,9 @@ BOXMUNGE_TIMERS = (
     "boxmunge-audit-rotate.timer", "boxmunge-docker-patch.timer",
     "boxmunge-log-retention.timer", "boxmunge-userns-commit.timer",
 )
+# Enabled only while the identity service is (it enables them on its first
+# start and disables them with its last retire; install.sh keeps them so).
+IDENTITY_TIMERS = ("boxmunge-identity-journal.timer", "boxmunge-identity-probe.timer")
 # The path unit that starts the job runner, enabled with the timers.
 JOBS_PATH_UNIT = "boxmunge-jobs.path"
 
@@ -238,6 +241,21 @@ def check_sysctl_hardening() -> HealthCheck:
     return HealthCheck("sysctl", "ok", "Kernel parameters hardened")
 
 
+def identity_in_use() -> bool:
+    """Whether sign-in is on: boxmunge-idp.service is enabled. Raises
+    FileNotFoundError or TimeoutExpired when systemctl cannot answer."""
+    return _run(["systemctl", "is-enabled", "--quiet", "boxmunge-idp.service"], timeout=5).returncode == 0
+
+
+def expected_timers() -> tuple[str, ...]:
+    """The timers this box should have running: identity's only with the identity service."""
+    try:
+        in_use = identity_in_use()
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        in_use = False
+    return (*BOXMUNGE_TIMERS, *IDENTITY_TIMERS) if in_use else BOXMUNGE_TIMERS
+
+
 # One read of each timer: two reads (the timer, then its service) can fall
 # either side of the job finishing and see a healthy timer as unscheduled.
 _TIMER_PROPS = "NextElapseUSecRealtime,NextElapseUSecMonotonic,SubState,Unit"
@@ -280,7 +298,7 @@ def check_systemd_timers() -> HealthCheck:
     """
     inactive = []
     unscheduled = []
-    for timer in BOXMUNGE_TIMERS:
+    for timer in expected_timers():
         try:
             result = _run(["systemctl", "is-active", timer], timeout=5)
             if result.returncode != 0:

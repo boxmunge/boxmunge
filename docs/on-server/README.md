@@ -83,6 +83,7 @@ Access documentation via `agent-help`:
 | Choosing a base image | `agent-help images` |
 | Project conventions | `agent-help conventions` |
 | Agent rules | `agent-help rules` |
+| Application identity: passkey sign-in, gated routes, OIDC | `agent-help identity` |
 | The `writable:` manifest block | `agent-help writable` |
 | Container security model | `agent-help security` |
 | CVE policy reference | `agent-help cve` |

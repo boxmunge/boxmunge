@@ -46,7 +46,7 @@ def test_upgrade_with_two_plugins_recreates_gate_once_after_heal(paths, monkeypa
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(platform_services, "_systemctl", systemctl)
-    monkeypatch.setattr(platform_services, "docker", lambda *args: events.append(("docker", *args)))
+    monkeypatch.setattr(platform_services.gate_start, "recreate", lambda paths: events.append(("gate recreated",)))
     monkeypatch.setattr(platform_services, "restart", restart_services)
     assert upgrade_cmd._start_timers(paths, 6, 6) == 0
     assert [event for event in events if event[0] == "provision"] == [
@@ -55,10 +55,9 @@ def test_upgrade_with_two_plugins_recreates_gate_once_after_heal(paths, monkeypa
                      if event[:2] == ("docker", "compose") and "--pull" in event]
     assert len(plugin_starts) == 2
     gate_starts = [(index, event) for index, event in enumerate(events)
-                   if event[:4] == ("docker", "compose", "-p", "boxmunge-gate")]
+                   if event == ("gate recreated",)]
     assert len(gate_starts) == 1
-    index, gate_start = gate_starts[0]
+    index, _ = gate_starts[0]
     assert index > max(plugin_starts)
-    assert "--build" in gate_start and "--force-recreate" in gate_start
     assert ("systemctl", "enable", "--now", "boxmunge-gate.service") not in events
     assert fake_timers.events == ["timers restarted"]

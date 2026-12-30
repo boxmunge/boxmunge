@@ -1,0 +1,12 @@
+{
+  "id": "0.14.0-cli-schema-5",
+  "scope": "box",
+  "when": "before",
+  "kind": "fact",
+  "title": "Any boxmunge CLI 0.6.0 or later deploys projects that use identity",
+  "change": "A manifest that uses `identity:` or a route `gate:` must say `schema_version: 5`, which you write by hand; the CLI never adds it for you. The CLI already compares the manifest's schema with the highest one the server reports, so any CLI 0.6.0 or later deploys such a project to a 0.14.0 box, and no CLI release is needed. A manifest that uses neither can stay at schema 3. If your CLI is older than 0.6.0, upgrade it: `pipx upgrade boxmunge` (or `uv tool upgrade boxmunge`).",
+  "verify": "`boxmunge --version` prints 0.6.0 or later before you deploy a project that uses identity.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/realm.list.result.json",
+  "title": "realm.list result",
+  "type": "object",
+  "properties": {
+    "realms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "realm_id": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
+          },
+          "realm": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
+          },
+          "auth_host": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/host"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_state"
+          },
+          "starting_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "admin_starting",
+                  "store_unsettled",
+                  "store_not_read_in_time"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why `state` is `starting` (null in every other state): `admin_starting` while admin's start-up work runs, `store_not_read_in_time` when this report's time for the stores ran out before the realm was read (says nothing about the store), `store_unsettled` when the store could not be read for now. Optional: absent from answers of releases before contract 2.8."
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clients": {
+            "anyOf": [
+              {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "users_active": {
+            "anyOf": [
+              {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "realm_id",
+          "realm",
+          "auth_host",
+          "display_name",
+          "state",
+          "revision",
+          "clients",
+          "users_active"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "state": {
+              "const": "ready"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        "then": {
+          "properties": {
+            "display_name": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "revision": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "clients": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "users_active": {
+              "not": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      },
+      "description": "Sorted by `realm`."
+    }
+  },
+  "required": [
+    "realms"
+  ],
+  "additionalProperties": false
+}

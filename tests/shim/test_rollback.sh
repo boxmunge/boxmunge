@@ -54,6 +54,48 @@ expect 2 "stash restore failed" "a failed stash restore is a partial rollback"
     || fail "re-apply ran after a failed restore: $(calls)"
 drop_root
 
+# A re-apply that could not move the identity service back warns and exits 0.
+# The rollback is complete, and the log and the owner's notification say so.
+rollback_with_apply_output() {
+    new_root a
+    mock_server a 'if [[ "$1" == "health" ]]; then exec health-report 2; fi; exit 0'
+    mock_server b "if [[ \"\$1 \$2\" == 'upgrade --apply' ]]; then cat <<'OUT'
+$1
+OUT
+fi
+[[ \"\$1\" != --version ]] || echo 'boxmunge 1.2.2'
+exit 0"
+    # shellcheck disable=SC2028
+    printf '#!/usr/bin/env bash\n[[ -z "${BM_TITLE:-}" ]] || echo "notify $BM_TITLE: $BM_MESSAGE" >> "$BOXMUNGE_ROOT/calls"\nexit 0\n' \
+        > "$BOXMUNGE_ROOT/env-b/bin/python"
+    write_probation "1.2.3" "b" "$SOON"
+    failed_once
+    run_shim check-probation
+}
+notified() { grep '^notify boxmunge ROLLBACK: ' "$BOXMUNGE_ROOT/calls" || true; }
+
+rollback_with_apply_output "Applying...
+  WARNING: The identity service was not moved to this release's image: the answer has an unknown field.
+  WARNING: something else needs a look
+Done."
+expect 1 "Rollback complete" "a rollback that leaves the identity service behind is still complete"
+expect 1 "WARNING: The identity service was not moved to this release's image: the answer has an unknown field." \
+    "the re-apply's identity warning is logged"
+expect 1 "WARNING: something else needs a look" "every re-apply warning is logged"
+for words in "Rolled back 1.2.3" "The platform is back on boxmunge 1.2.2, but the identity service was not moved back" \
+    "identity backups may not run" "sudo systemctl restart boxmunge-idp.service" "Reason: the answer has an unknown field."; do
+    [[ "$(notified)" == *"$words"* ]] && pass "the notification says: $words" || fail "not in the notification ($words): $(notified)"
+done
+[[ "$(readlink "$BOXMUNGE_ROOT/env-active")" == "$BOXMUNGE_ROOT/env-b" && ! -e "$BOXMUNGE_ROOT/upgrade-state/probation.json" ]] \
+    && pass "the slot and probation are as after any rollback" || fail "slot or probation left wrong"
+drop_root
+
+rollback_with_apply_output "Done."
+expect 1 "Rollback complete" "a clean rollback"
+[[ "$(notified)" == *"Rolled back 1.2.3"* && "$(notified)" != *identity* ]] \
+    && pass "a clean rollback's notification does not mention identity" || fail "unexpected notification: $(notified)"
+drop_root
+
 # The rollback is done once restore and re-apply succeed: a failure in the
 # bookkeeping after them must not make every later fire restore and re-apply
 # (restarting every project) again.

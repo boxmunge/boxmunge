@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/ping.result.json",
+  "title": "ping result",
+  "type": "object",
+  "properties": {
+    "pong": {
+      "const": true
+    }
+  },
+  "required": [
+    "pong"
+  ],
+  "additionalProperties": false
+}

@@ -2,7 +2,7 @@
 """A schema_version 4 project manifest is refused on every path that
 regenerates a project's Caddy site.
 
-0.14 adds `identity:` and gated routes in schema 4. A box rolled back to
+0.14 adds `identity:` and gated routes in schema 5; project schema 4 stays unassigned. A box rolled back to
 0.13.x must fail closed: no path may render that project's site from a
 manifest it half understands, which would serve gated routes publicly.
 Each test stores a schema-4 manifest and asserts the path refuses and
@@ -44,12 +44,22 @@ def _no_site(box: BoxPaths) -> None:
 
 def test_validate_refuses_schema_4() -> None:
     errors, _ = validate_manifest(V4, NAME)
-    assert any("up to 3" in e and "4" in e for e in errors)
+    assert any("skip schema_version 4; use schema_version 5" in e for e in errors)
 
 
 def test_stored_manifest_loader_refuses_schema_4(box) -> None:
-    with pytest.raises(ManifestError, match=r"schema_version 4.*up to 3.*Upgrade boxmunge"):
+    with pytest.raises(ManifestError, match=r"schema_version 4.*skip.*use schema_version 5"):
         load_manifest(box.project_manifest(NAME))
+
+
+def test_schema_4_advice_is_to_redeploy_not_to_upgrade(box) -> None:
+    from boxmunge.commands.upgrade_steps import too_new_manifest
+    with pytest.raises(ManifestError) as exc:
+        load_manifest(box.project_manifest(NAME))
+    assert "Redeploy the project with schema_version 5" in str(exc.value)
+    assert "pgrade boxmunge to use" not in str(exc.value)
+    text = str(too_new_manifest(box, NAME))
+    assert "redeploy the project with schema_version 5" in text and "upgrade boxmunge or" not in text
 
 
 def test_schema_3_still_loads(box) -> None:
@@ -67,7 +77,7 @@ def test_resume_refuses(box, capsys) -> None:
     with patch.object(resume_cmd, "prepare_caddy_config") as caddy, \
             patch.object(resume_cmd, "release_restart_policies") as release:
         assert resume_cmd.run_resume(NAME, box, yes=True) != 0
-    assert "up to 3" in capsys.readouterr().err
+    assert "use schema_version 5" in capsys.readouterr().err
     caddy.assert_not_called()
     release.assert_not_called()
     _no_site(box)
@@ -80,7 +90,7 @@ def test_recover_refuses(box, capsys) -> None:
     with patch.object(recover_cmd, "caddy_reload") as reload_, \
             patch.object(recover_cmd, "prepare_caddy_config") as caddy:
         assert recover_cmd.run_recover(NAME, box, yes=True) == 1
-    assert "up to 3" in capsys.readouterr().err
+    assert "use schema_version 5" in capsys.readouterr().err
     caddy.assert_not_called()
     reload_.assert_not_called()
     _no_site(box)
@@ -91,7 +101,7 @@ def test_quarantine_lift_refuses(box) -> None:
     from boxmunge.cve.quarantine import QuarantineError
     with patch.object(quarantine_lift, "start_hold", return_value=None), \
             patch.object(quarantine_lift, "lift_quarantine") as lift, \
-            pytest.raises(QuarantineError, match="up to 3"):
+            pytest.raises(QuarantineError, match="use schema_version 5"):
         quarantine_lift.restore_from_quarantine(box, NAME, component="security-scan")
     lift.assert_not_called()
     _no_site(box)
@@ -100,7 +110,7 @@ def test_quarantine_lift_refuses(box) -> None:
 def test_userns_bringup_project_refuses(box) -> None:
     from boxmunge.userns import bringup
     with patch.object(bringup, "caddy_reload") as reload_, \
-            pytest.raises(ManifestError, match="up to 3"):
+            pytest.raises(ManifestError, match="use schema_version 5"):
         bringup._project(box, NAME, [], "userns")
     reload_.assert_not_called()
     _no_site(box)
@@ -108,7 +118,7 @@ def test_userns_bringup_project_refuses(box) -> None:
 
 def test_userns_bringup_maintenance_page_refuses(box) -> None:
     from boxmunge.userns import bringup
-    with pytest.raises(ManifestError, match="up to 3"):
+    with pytest.raises(ManifestError, match="use schema_version 5"):
         bringup._maintenance(box, NAME)
     _no_site(box)
 
@@ -131,7 +141,7 @@ def test_deploy_stage_promote_intake_refuses(tmp_path) -> None:
     (tree / "manifest.yml").write_text(yaml.safe_dump(V4))
     (tree / "compose.yml").write_text("services:\n  web:\n    image: nginx\n")
     paths = make_box(tmp_path / "box", projects=())
-    with pytest.raises(IntakeError, match="up to 3"):
+    with pytest.raises(IntakeError, match="use schema_version 5"):
         validate_release_tree(tree, NAME, paths, "deploy")
-    with pytest.raises(IntakeError, match="up to 3"):
+    with pytest.raises(IntakeError, match="use schema_version 5"):
         validate_release_tree(tree, NAME, paths, "stage", staging=True)

@@ -81,14 +81,15 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
         if not _pre_pass(paths, "the backup alerts", lambda: alert_backups(paths))[0]:
             worst = max(worst, 1)
             soak_bad.append("backup alerts failed")
-        from boxmunge.health_checks.retention_holds import alert_retention_holds
-        if not _pre_pass(paths, "the hold alerts", lambda: alert_retention_holds(paths))[0]:
-            worst = max(worst, 1)
-            soak_bad.append("hold alerts failed")
         if not _watch_certificates(paths):
             worst = max(worst, 1)
             soak_bad.append("certificate watch failed")
         if running_as_root():
+            # Root's alone: the hold records sit under upgrade-root.
+            from boxmunge.health_checks.retention_holds import alert_retention_holds
+            if not _pre_pass(paths, "the hold alerts", lambda: alert_retention_holds(paths))[0]:
+                worst = max(worst, 1)
+                soak_bad.append("hold alerts failed")
             from boxmunge.backup_adopt import retry_pending
             if not _pre_pass(paths, "the backup adoption retry",
                              lambda: retry_pending(paths))[0]:
@@ -103,6 +104,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             _pre_pass(paths, "the app admin heal", lambda: heal_app_admin(paths))
             _pre_pass(paths, "the gate socket heal", lambda: heal_gate_socket(paths))
             _pre_pass(paths, "the Caddy ingress heal", lambda: heal_ingress(paths))
+            from boxmunge.identity import idp_heal
+            _pre_pass(paths, "the identity service heal", lambda: idp_heal.heal(paths))
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")

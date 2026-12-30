@@ -26,15 +26,16 @@ signer="$BOXMUNGE_ROOT/bin/boxmunge-backup-sign"
 shim_entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *, $shim clear-blocklist *"
 consent="$BOXMUNGE_ROOT/bin/boxmunge-consent-snapshot"
 appkeys="$BOXMUNGE_ROOT/bin/boxmunge-app-keys"
+identity="$BOXMUNGE_ROOT/bin/boxmunge-identity"
 ui="$BOXMUNGE_ROOT/bin/boxmunge-ui"
 patch="$BOXMUNGE_ROOT/bin/boxmunge-docker-patch"
-entries="$shim_entries, $signer check, $signer sign *, $consent publish *, $consent remove *, $appkeys ensure *, $ui enable *, $ui theme install *, $ui theme remove *, $patch now"
+entries="$shim_entries, $signer check, $signer sign *, $consent publish *, $consent remove *, $appkeys ensure *, $identity *, $ui enable *, $ui theme install *, $ui theme remove *, $patch now"
 defaults='Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
 expected_rule="Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $entries
 $defaults
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"
 rules="$(grep -v '^#' "$BOXMUNGE_SUDOERS_FILE")"
-[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check, guide, clear-blocklist, the signer's check and sign, consent publish and remove, app-keys ensure, ui enable, ui theme install and remove, and docker-patch now" \
+[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check, guide, clear-blocklist, the signer's check and sign, consent publish and remove, app-keys ensure, identity, ui enable, ui theme install and remove, and docker-patch now" \
     || fail "unexpected sudoers rule: $rules"
 # Every NOPASSWD command is the alias the Defaults line covers, nothing else.
 nopasswd="$(grep 'NOPASSWD:' "$BOXMUNGE_SUDOERS_FILE" | sed 's/.*NOPASSWD:[[:space:]]*//')"

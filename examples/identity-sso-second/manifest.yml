@@ -1,0 +1,29 @@
+schema_version: 5
+project: forum
+source: bundle
+hosts:
+  - forum.example.org
+
+identity:
+  auth_host: auth.example.com   # must be identical in every project of the realm
+  realm: shop                   # joins the realm the shop project created
+  roles: [member]
+  oidc:
+    service: web
+    callback_paths: [/auth/callback]
+    post_logout_paths: [/]
+
+services:
+  web:
+    port: 8000
+    routes:
+      - path: /
+      - path: /members*
+        gate: true              # any member of the realm
+    smoke: boxmunge-scripts/smoke.sh
+    limits:
+      memory: 128m
+      cpus: "0.5"
+
+backup:
+  type: none

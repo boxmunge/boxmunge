@@ -233,11 +233,12 @@ keep check
 if [[ "$CASE" == upgrade-floor || "$CASE" == readiness-floor ]]; then
     # Render the same verdict with the CLI's renderer, avoiding a second
     # expensive check and the installed shim's ten-minute rate limit.
-    as_deploy /relvenv/bin/python - <<'EOF' > /e2e/check.txt
+    as_deploy /relvenv/bin/python - "$NEXT" <<'EOF' > /e2e/check.txt
+import sys
 from pathlib import Path
 from boxmunge.upgrade_check_result import parse_check, render_check
 result = parse_check(Path("/e2e/check.json").read_text(), "", 1,
-                     target="0.13.0", installed="0.12.8")
+                     target=sys.argv[1], installed="0.12.8")
 print(render_check(result))
 EOF
 fi

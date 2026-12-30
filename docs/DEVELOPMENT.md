@@ -31,7 +31,7 @@ src/boxmunge/            server package
   mcp_server.py          MCP tool registry (_TOOL_DEFS); mcp_tools.py holds the handlers
   paths.py               every on-box path, derived from one root (BoxPaths)
   manifest.py            manifest loading and validation; migration.py upgrades old schemas
-  manifest_future.py     keys reserved for a later boxmunge, and the top-level keys this one reads
+  manifest_future.py     keys only projects may carry (refused in plugin manifests), and the top-level keys this one reads
   compose.py             generates the compose overlay (networking, env, limits)
   security_overlay.py    per-service container hardening
   compose_validate.py    rejects unsafe user compose files, checked on the resolved model from
@@ -412,6 +412,15 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |
 | `commands/logs.py` | `_show_boxmunge_logs` | `boxmunge.log` and its archives | `logs/` |
 | `commands/quarantine_gate.py` | `lift_after_deploy` | `<p>.conf`, the site a lift republishes (capped at the size of a site file) | `caddy/sites/` |
+| `identity/gate_probe.py` | `last_result` | the gate probe's record, refused when malformed (256 KiB; root's, not deploy-writable; read the same way all the same) | `config/` |
+| `identity/gate_probe.py` | `running_image` | the approved Caddy digest from the Caddy compose override (root's, not deploy-writable; read the same way all the same) | `caddy/` |
+| `supply_chain/caddy_revert.py` | `read_history` | the digests Caddy ran before each switch, for `supply-chain caddy-revert`, refused when malformed (64 KiB; root's, not deploy-writable; read the same way all the same) | `config/` |
+| `identity/gate_probe_sandbox.py` | `_cdn_lines` | the Caddyfile's trusted-CDN lines, copied into the throwaway probe only (root's, not deploy-writable; read the same way all the same) | `caddy/` |
+| `identity/env_files.py` | `read` | a project's `identity.env` or `identity-staging.env`, read by root's identity helper to decide whether to mint again (4 KiB; a link, FIFO or malformed file is refused and the file minted and written again) | `projects/<p>/` |
+| `identity/membership.py` | `_image_sha256` | a release's brand images, hashed at deploy (64 KiB each; an empty one refused) | `projects/<p>/`, the staged slot |
+| `identity/release_source.py` | `read_image` | a release's brand images, read by root's identity helper for `asset.put` (64 KiB each; an empty one refused) | `projects/<p>/`, the staged slot |
+| `identity/maintenance.py` | `left_stopped` | root's record that a restore or image switch left the identity service stopped on purpose, so root's heal and a boot don't start it (64 KiB; a link, a file not root's or writable by group or others, and an unreadable or malformed file refused, never read as absent) | `identity/left-stopped.json` |
+| `identity/auth_host_list.py` | `read`, `write` | every identity realm's auth host, derived from root's `realms.json` and written root:deploy 0640 under the realms-file lock so deploy can reserve them (1 MiB; a link, unreadable or malformed file refused, never read as "nothing reserved") | `config/identity-auth-hosts.json` |
 
 Of the action-API modules, `api/jobs.py` (its reads of `state/jobs/`, `api/job_writer.py`'s included), `api/job_retention.py` and `api/job_events.py` have rows above. Two need
 none: `api/actions/logs.py` reads nothing itself (the operational log goes through
@@ -645,6 +654,14 @@ repo-wide guard test, then the unit tests of the modules you changed against `or
 
 Agent briefs: tell the agent to run `make check` before pushing, not a list of test names.
 
+**Identity service rehearsals.** A rehearsal VM that runs a locally built identity service image
+(an uncommitted `src/boxmunge/identity/image_pin.json` with `"local_build": true`, from
+`scripts/build-idp-image.sh` or a `docker build` of niobiumm on the VM) must be provisioned with
+the rehearsal marker: `install -m 0644 -o root -g root /dev/null /etc/boxmunge-rehearsal-vm`. Every
+other box refuses a `local_build` pin (`boxmunge.identity.image_check`). The pin's digest is the
+image's ID on the VM. `tests/integration/test_identity_token_access.py` (root and Docker) runs at the
+VM gate; set `BOXMUNGE_TEST_USERNS_OFFSET` on a remapped daemon.
+
 ## Dependencies are hash-pinned
 
 Every install in CI uses `pip install --require-hashes` against checked-in requirements files, and
@@ -836,21 +853,22 @@ cannot map the version).
 
 ### The upgrade floor
 
-A release installs only over 0.11.12 or later: `UPGRADE_FLOOR` in `src/boxmunge/upgrade_floor.py`,
+A release installs only over 0.13.2 or later: `UPGRADE_FLOOR` in `src/boxmunge/upgrade_floor.py`,
 and the same value in `bootstrap/upgrade-floor.sh` for an `install.sh` run by hand (a test keeps
-the two equal). The floor is 0.11.12 for two reasons. A failed upgrade is rolled back by the shim that
-started it, and 0.11.11's is the first that puts the previous release's systemd units back
-(`scripts/boxmunge-upgrade.d/units.sh`), which 0.12 needs: it adds units and retires others.
-And 0.11.11's readiness check is broken (its `upgrade-check` venv build and the gate's private
-/tmp), so an upgrade that starts from it fails confusingly; 0.11.12 fixes both.
-Below the floor the release refuses in the old shim's pre-flight, before that shim changes
-anything, and names the bridge release (`BRIDGE_RELEASE`, 0.11.12), the one release to
-install first. The bridge has a floor of its own (0.11.0, bridge 0.11.6), so a box below 0.11.0
-is refused by it in turn and pointed at 0.11.6: every box reaches the floor in at most three
-steps. `tests/integration/test_shim_hop.py` runs released shims against the tree. Below the
-floor it proves the refusal leaves the box on its release and still able to install the bridge
-release; at the floor, that the hop completes, and that a hop rolled back after the swap puts
-the previous release's units back.
+the two equal). A box on 0.13.2 or later has already migrated Docker user namespaces and run the
+0.13 slot switch, so this release carries no code for older sources. Below the floor the release
+refuses in the old shim's pre-flight (`upgrade --dry-run`), before that shim changes anything, and
+names the bridge release (`BRIDGE_RELEASE`, 0.13.2), the one release to install first. A 0.12.x box
+therefore goes through 0.13.x first, and the bridge has a floor of its own that points older boxes
+at the release before it. `tests/integration/test_shim_hop.py` runs released shims against the
+tree. Below the floor it proves the refusal leaves the box on its release and still able to install
+the bridge release; at the floor, that the hop completes, and that a hop rolled back after the
+swap puts the previous release's units back.
+
+The rollback-safety floor (`ROLLBACK_SAFETY_FLOOR`, 0.13.4) is a different line: the oldest release
+that fails closed over a manifest it doesn't understand (`identity:` or a route `gate:`).
+`identity/downgrade.py` refuses a platform rollback below it when a project uses identity; the
+owner's override is `force-target <version> --accept-ungated-identity-routes`.
 
 The running shim is the previous release's, so whatever an upgrade must do differently lives in
 the bundle: `install.sh` and the new release's `upgrade --apply`. One such rule: under the shim
@@ -866,6 +884,28 @@ says, where it lives, which floor retires it. Today there is none.
 To raise the floor, announce it in the release notes of the release that becomes the bridge,
 then in the next release change the constants in both files, move the hop test's shims across,
 and delete what the new floor retires.
+
+### Application identity (what a maintainer must keep true)
+
+User docs are `docs/on-server/IDENTITY.md`; this is what the code and tests hold in place.
+
+- **Contract.** The wire contract with the identity service is vendored in `src/boxmunge/identity/contract_v2/` (`CONTRACT.md`, `schemas/`, `vectors/`), byte-identical to a tagged niobiumm release. `PROVENANCE.md` records the tag, commit and `CONTRACT.md` sha256, and `tests/identity/test_contract_vendored.py` pins every file's sha256. Never edit these files: a contract change is a new tag, vendored the same way (the image label `niobiumm.contract` and `health.contract` move with it). The fake service in tests is validated against the vendored schemas in both directions.
+- **Image.** `identity/image_source.json` (committed) names the niobiumm tag and commit a release builds. For tags v0.14.0 and later the release workflow builds that commit, pushes it by digest, signs the index digest keyless as the release workflow's identity, and writes `identity/image_pin.json` into the release bundle before `SHA256SUMS` is signed (`scripts/idp-release.py`). The pin is never committed. The box checks the pinned digest, the `niobiumm.contract` label and the signature (`image_check.py`, `image_pin.verify_signature`). A `local_build: true` pin (`scripts/build-idp-image.sh`) is for rehearsal VMs only: the box skips the signature check only when `/etc/boxmunge-rehearsal-vm` exists and refuses the pin otherwise, and release lint fails if `local_build` appears in a tagged tree.
+- **Reproducible image.** The release fetches niobiumm anonymously over HTTPS (`scripts/fetch-idp-source.sh`; the repository is public, so no key or secret is involved) and refuses a missing tag or a tag that no longer names the pinned commit. `scripts/build-idp-image.sh` builds with `SOURCE_DATE_EPOCH` set to the pinned commit's committer time, exports with `rewrite-timestamp=true` and `oci-mediatypes=true`, and keeps provenance and SBOM attestations out of the index (`--provenance=false --sbom=false`), on the BuildKit pinned by digest in `buildkit-release/Dockerfile` (moby/buildkit v0.35.1 today). Build provenance is a separate cosign attestation (`cosign attest --type slsaprovenance1`, made by the publish job and signed as the release). The SBOMs are signed release assets listed in `SHA256SUMS`. See "Reproducing the identity service image" below.
+- **Runtime.** Compose project `boxmunge-idp`, three containers from one digest. Start order signer, admin, front; stop order front, admin, signer. Host paths come only from `identity/host_paths.py`, mapped uids only from the remap helper (never hard-coded), and the proxy token is minted under a root-owned `caddy/idp/` that is never deploy-writable.
+- **Root boundary.** Only the root helper reaches the admin socket, and it reads the deployed release's manifest, never deploy-supplied arguments. State root reads is in the reader inventory below (`identity/` rows).
+- **Plugin manifests** refuse `identity` and `gate`, and the plugin manifest schema (`CURRENT_PLUGIN_SCHEMA_VERSION`) must not reach 5 without revisiting the identity schema, since project schema 5 is what makes older servers refuse `identity:`.
+- **Docs and help.** Every `identity` command is in `help` and in IDENTITY.md "Commands"; the topic is `agent-help identity`. `tests/test_agent_docs_budget.py` keeps the orientation short.
+
+#### Reproducing the identity service image
+
+Anyone can rebuild a release's identity service image and get the digest the release signed. You need Docker with buildx, Python 3.11+ and git; nothing is private.
+
+1. Check out boxmunge at the release tag: `git clone --branch vX.Y.Z https://github.com/boxmunge/boxmunge && cd boxmunge`. `src/boxmunge/identity/image_source.json` names the niobiumm tag and commit; `buildkit-release/Dockerfile` names the BuildKit image.
+2. Create a builder on exactly that BuildKit: `docker buildx create --name idp-repro --driver docker-container --driver-opt image=<the FROM reference in buildkit-release/Dockerfile> --use`.
+3. Fetch the pinned source: `bash scripts/fetch-idp-source.sh /tmp/niobiumm`. It stops if the tag is missing or names another commit.
+4. Build it as the release does, to a local OCI archive: `bash scripts/build-idp-image.sh /tmp/niobiumm oci /tmp/idp.tar /tmp/idp.json`.
+5. Compare `containerimage.digest` in `/tmp/idp.json` with the digest the release pinned (`identity/image_pin.json` in the release bundle, which `SHA256SUMS` covers). They are the same index digest. The publish step's provenance attestation (`cosign verify-attestation --type slsaprovenance1 ghcr.io/boxmunge/niobiumm@<digest>` with the release's certificate identity) records the same source, BuildKit and build settings.
 
 ### Upgrade notes
 

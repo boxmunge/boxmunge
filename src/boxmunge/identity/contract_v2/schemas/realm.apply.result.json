@@ -1,0 +1,365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/realm.apply.result.json",
+  "title": "realm.apply result",
+  "type": "object",
+  "properties": {
+    "realm_id": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
+    },
+    "issuer": {
+      "type": "string",
+      "pattern": "^https://[^/]+/r/[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "created": {
+      "type": "boolean"
+    },
+    "revision": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+    },
+    "diff": {
+      "type": "object",
+      "properties": {
+        "realm": {
+          "type": "object",
+          "properties": {
+            "display_name": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            },
+            "session": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "object",
+                  "properties": {
+                    "idle_seconds": {
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+                    },
+                    "absolute_seconds": {
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+                    }
+                  },
+                  "required": [
+                    "idle_seconds",
+                    "absolute_seconds"
+                  ],
+                  "additionalProperties": false
+                },
+                "to": {
+                  "type": "object",
+                  "properties": {
+                    "idle_seconds": {
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+                    },
+                    "absolute_seconds": {
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+                    }
+                  },
+                  "required": [
+                    "idle_seconds",
+                    "absolute_seconds"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            },
+            "brand": {
+              "type": "object",
+              "properties": {
+                "changed": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "colors",
+                      "colors.accent",
+                      "colors.accent_text",
+                      "colors.background",
+                      "colors.surface",
+                      "colors.text",
+                      "colors.muted_text",
+                      "colors_dark",
+                      "colors_dark.accent",
+                      "colors_dark.accent_text",
+                      "colors_dark.background",
+                      "colors_dark.surface",
+                      "colors_dark.text",
+                      "colors_dark.muted_text",
+                      "font",
+                      "radius",
+                      "logo",
+                      "favicon",
+                      "text"
+                    ]
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "changed"
+              ],
+              "additionalProperties": false
+            },
+            "limits": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/limits"
+                },
+                "to": {
+                  "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/limits"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "description": "`{}` when unchanged."
+        },
+        "roles_created": {
+          "type": "array",
+          "items": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
+          }
+        },
+        "roles_reenabled": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
+              },
+              "assigned_users": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "name",
+              "assigned_users"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "roles_retired": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
+              },
+              "assigned_users": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "name",
+              "assigned_users"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "roles_existing": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
+              },
+              "assigned_users": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "name",
+              "assigned_users"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "clients_created": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
+              },
+              "client_id": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
+              }
+            },
+            "required": [
+              "label",
+              "client_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "clients_updated": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
+              },
+              "client_id": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "redirect_uris",
+                    "post_logout_redirect_uris",
+                    "allowed_roles",
+                    "gate_routes",
+                    "enrolment"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "label",
+              "client_id",
+              "fields"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "clients_removed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
+              },
+              "client_id": {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
+              }
+            },
+            "required": [
+              "label",
+              "client_id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "realm",
+        "roles_created",
+        "roles_reenabled",
+        "roles_retired",
+        "roles_existing",
+        "clients_created",
+        "clients_updated",
+        "clients_removed"
+      ],
+      "additionalProperties": false,
+      "description": "All members always present; an unchanged category is an empty list."
+    },
+    "secret": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
+            },
+            "client_id": {
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
+            },
+            "client_secret": {
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_secret"
+            }
+          },
+          "required": [
+            "label",
+            "client_id",
+            "client_secret"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "null unless `mint_for` was given. The only place a client secret ever appears, exactly once."
+    },
+    "assets_removed": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count",
+      "description": "Stored brand images deleted because the resulting brand doesn't name them."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "enum": [
+              "low_contrast"
+            ]
+          },
+          "field": {
+            "type": "string",
+            "pattern": "^(/([^/~]|~[01])*)*$"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fix": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "code",
+          "field",
+          "message",
+          "fix"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Advice that didn't stop the apply. May be empty."
+    }
+  },
+  "required": [
+    "realm_id",
+    "issuer",
+    "created",
+    "revision",
+    "diff",
+    "secret",
+    "assets_removed",
+    "warnings"
+  ],
+  "additionalProperties": false
+}

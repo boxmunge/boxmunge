@@ -77,8 +77,8 @@ class TestMigrateOnLoad:
         assert load_manifest(path)["schema_version"] == CURRENT_SCHEMA_VERSION
 
     def test_a_newer_schema_is_refused_not_half_read(self, tmp_path: Path) -> None:
-        path = _write(tmp_path / "manifest.yml", {**V1, "schema_version": CURRENT_SCHEMA_VERSION + 1})
-        with pytest.raises(ManifestError, match="up to 3"):
+        path = _write(tmp_path / "manifest.yml", {**V1, "schema_version": 6})
+        with pytest.raises(ManifestError, match="up to 5"):
             load_manifest(path)
 
     def test_as_written_is_not_migrated(self, tmp_path: Path) -> None:

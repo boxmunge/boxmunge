@@ -247,6 +247,8 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
         log_error("project-delete", f"Refused, state not removable: {'; '.join(blockers)}",
                   paths, project=project_name)
         return 1
+    if not _left_realm(project_name, paths):
+        return 1
     failures = _teardown(project_name, paths)
     if failures:
         detail = "; ".join(failures)
@@ -323,6 +325,25 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
     print(f"Project '{project_name}' deleted.")
     _report_kept_volumes(project_name)
     return rc
+
+
+def _left_realm(project_name: str, paths: BoxPaths) -> bool:
+    """Leave the project's realm before anything is removed: the leave removes
+    its identity env files from the project directory, and the last member
+    project is refused (only `identity retire` ends a realm; --yes never does).
+    A teardown that fails afterwards leaves the project out of its realm, with
+    its gated routes closed, as a rerun expects."""
+    from boxmunge.commands.identity_deploy import leave_before_delete
+    from boxmunge.release_target import DeployRefused
+    try:
+        leave_before_delete(paths, project_name)
+    except DeployRefused as e:
+        print(f"ERROR: Cannot delete '{project_name}':\n{e}\n  Nothing was deleted; the "
+              f"containers are untouched.", file=sys.stderr)
+        log_error("project-delete", f"Refused, realm leave failed: {e}", paths,
+                  project=project_name)
+        return False
+    return True
 
 
 def _report_kept_volumes(project_name: str) -> None:

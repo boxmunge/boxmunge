@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/client.rotate.args.json",
+  "title": "client.rotate args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
+    },
+    "label": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
+    },
+    "revoke_previous": {
+      "type": "boolean",
+      "description": "Optional (default false). true makes the previous secret invalid at once."
+    },
+    "revoke_families": {
+      "type": "boolean",
+      "description": "Optional (default false). true also revokes every refresh family of this client."
+    }
+  },
+  "required": [
+    "realm",
+    "label"
+  ],
+  "additionalProperties": false,
+  "description": "Refused with `conflict` for a client with no `redirect_uris` (a gate-only client has no secret)."
+}

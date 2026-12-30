@@ -156,6 +156,8 @@ SHELL_FORMS: dict[str, tuple[str, list[str]]] = {
         "self_test", "health", "log", "domains", "domain", "tls_log", "status", "inbox",
         "agent_help", "project_add", "project_delete", "project_list", "handshake",
         "supply_chain")},
+    "identity_realms": ("identity", ["realms"]),
+    "identity_status": ("identity", ["status"]),
     "certs": ("certs", ["retry"]),
     "supply_chain_pin": ("supply-chain", ["pin"]),
     "supply_chain_unpin": ("supply-chain", ["unpin"]),

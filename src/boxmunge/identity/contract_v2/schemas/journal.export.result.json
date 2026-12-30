@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/journal.export.result.json",
+  "title": "journal.export result",
+  "type": "object",
+  "properties": {
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "pattern": "^journal-(instance|rlm_[0-7][0-9a-hjkmnp-tv-z]{25})-\\d{8}T\\d{6}Z\\.jsonl$"
+          },
+          "journal": {
+            "type": "string",
+            "pattern": "^(instance|rlm_[0-7][0-9a-hjkmnp-tv-z]{25})$"
+          },
+          "last_seq": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+          },
+          "last_hash": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256",
+            "description": "Hash of the last entry (64 zeros for an empty journal)."
+          },
+          "sha256": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
+          },
+          "bytes": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+          },
+          "flush": {
+            "type": "string",
+            "enum": [
+              "done",
+              "not_ready",
+              "failed"
+            ],
+            "description": "Realm journals only: whether the realm's staged events were flushed before the copy. `not_ready`: the realm is not ready (or has an unfinished operation), so nothing was flushed. `failed`: the flush was tried and failed."
+          },
+          "flush_message": {
+            "type": "string",
+            "description": "Present when `flush` is not `done`: a plain sentence saying why."
+          }
+        },
+        "required": [
+          "file",
+          "journal",
+          "last_seq",
+          "last_hash",
+          "sha256",
+          "bytes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "not_copied": {
+      "type": "array",
+      "description": "Realm journals that could not be copied. The other journals are still exported.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "journal": {
+            "type": "string",
+            "pattern": "^rlm_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+          },
+          "message": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          },
+          "flush": {
+            "type": "string",
+            "enum": [
+              "done",
+              "not_ready",
+              "failed"
+            ],
+            "description": "Realm journals only: whether the realm's staged events were flushed before the copy. `not_ready`: the realm is not ready (or has an unfinished operation), so nothing was flushed. `failed`: the flush was tried and failed."
+          },
+          "flush_message": {
+            "type": "string",
+            "description": "Present when `flush` is not `done`: a plain sentence saying why."
+          }
+        },
+        "required": [
+          "journal",
+          "message",
+          "fix"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "files"
+  ],
+  "additionalProperties": false
+}

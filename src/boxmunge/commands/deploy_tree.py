@@ -305,6 +305,14 @@ def switch_and_close(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: I
     try:
         generate_release_config(project_name, paths, req.manifest, req.component,
                                 decision.users, decision.digests)
+    except DeployRefused as e:
+        # Identity setup, app keys or a security check refused the release: each problem names its fix.
+        print(f"ERROR: {req.ref} was refused:\n{e}", file=sys.stderr)
+        log_error(req.component, f"{req.ref} was refused: {e}", paths, project=project_name)
+        if decision.clearance is not None:
+            keep_quarantined(paths, project_name)
+        return report_left_open(project_name, paths, txn, req,
+                                "it was refused (the problems above say what to change)")
     except (OSError, ValueError) as e:
         if decision.clearance is not None:
             keep_quarantined(paths, project_name)

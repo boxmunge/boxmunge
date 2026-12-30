@@ -102,3 +102,19 @@ def test_first_deploy_has_no_keep_and_no_snapshot(paths) -> None:
     with docker_off(), fake_backups(taken):
         assert run_deploy("myapp", paths, ref=V1) == 0
     assert taken == [] and not (paths.project_releases("myapp") / "previous").exists()
+
+
+def test_a_refusal_while_generating_configs_is_a_plain_message_not_a_traceback(paths, capsys) -> None:
+    """Rehearsal check 5a: identity setup's refusal (a DeployRefused from
+    generate_release_config) reached the deploy shell as a Python traceback."""
+    from boxmunge.release_target import DeployRefused
+    _prod_v1(paths, backup="none")
+    place_bundle(paths, timestamp=V2)
+    refused = DeployRefused(["Identity setup failed: The gate probe failed. Fix: revert the Caddy approval."])
+    with docker_off(), patch("boxmunge.commands.deploy_tree.generate_release_config", side_effect=refused):
+        assert run_deploy("myapp", paths, ref=V2) == 1
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert "was refused:\n- Identity setup failed: The gate probe failed. Fix: revert the Caddy approval." in err
+    assert "it was refused (the problems above say what to change)" in err
+    assert load_txn(paths, "myapp").phase == "hook_started"

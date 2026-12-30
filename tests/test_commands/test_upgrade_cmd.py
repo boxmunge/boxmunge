@@ -18,7 +18,7 @@ def _setup_paths(tmp_path: Path) -> BoxPaths:
               "caddy/sites", "upgrade-state"]:
         (paths.root / d).mkdir(parents=True)
     paths.config_file.write_text("hostname: test\n")
-    write_installed_version(paths, "0.12.10", "abc1234")
+    write_installed_version(paths, "0.13.2", "abc1234")
     return paths
 
 

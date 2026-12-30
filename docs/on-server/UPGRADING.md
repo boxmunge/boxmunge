@@ -1,5 +1,10 @@
 # Upgrading to 0.13.0
 
+**From 0.14 the upgrade floor and the bridge are 0.13.2.** A release from 0.14.0 installs only over
+0.13.2 or later, and refuses (before it changes anything) with the bridge command
+`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.13.2`. A 0.12.x box therefore goes through 0.13.x
+first: the 0.12.10 bridge steps below get it to 0.13.x, then 0.13.2, then the later release.
+
 A failed upgrade blocklists that version on the box, and auto-update skips it. A newer
 release supersedes a blocklisted one: auto-update installs it on its own (it checks every
 4 hours). To retry the blocklisted version sooner, once the cause is fixed, run

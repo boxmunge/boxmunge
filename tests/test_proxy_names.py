@@ -215,6 +215,21 @@ def test_the_overlays_own_alias_passes() -> None:
     assert merged_problems(_model(web=_on_proxy("shop-web"), db={}), _prod("shop", "web")) == []
 
 
+@pytest.mark.parametrize("service", ["boxmunge-idp-front", "Boxmunge-IDP-Front",
+                                     "boxmunge-idp-front.boxmunge-idp-ingress", "boxmunge-idp-front.x",
+                                     "x.boxmunge-idp-ingress", "boxmunge-idp-ingress"])
+def test_a_name_like_the_identity_front_is_refused(service) -> None:
+    """Caddy reaches the identity service as boxmunge-idp-front.boxmunge-idp-ingress:
+    no routed service's name on boxmunge-proxy may be spelt like it."""
+    problems = merged_problems(_model(**{service: _on_proxy(f"shop-{service}")}), _prod("shop", service))
+    assert problems and all("identity service" in p for p in problems), problems   # name, alias or both
+
+
+def test_an_alias_like_the_identity_front_is_refused() -> None:
+    problems = merged_problems(_model(front=_on_proxy("boxmunge-idp-front")), _prod("boxmunge-idp", "front"))
+    assert len(problems) == 1 and "boxmunge-idp-front on boxmunge-proxy" in problems[0], problems
+
+
 def test_an_extra_alias_on_the_proxy_network_is_refused() -> None:
     problems = merged_problems(_model(web=_on_proxy("shop-web", "blog-web")),
                                _prod("shop", "web"))

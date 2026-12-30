@@ -69,3 +69,15 @@ def test_auto_update_runs_the_alert(box):
             patch.object(auto_update_cmd, "load_for_job", side_effect=auto_update_cmd.ConfigError("x")):
         assert auto_update_cmd.run_auto_update(_on(box, "0.12.0-rc.1")) == 1
     alert.assert_called_once()
+
+
+def test_auto_update_on_a_prerelease_skips_and_succeeds(box, capsys):
+    from boxmunge.commands import auto_update_cmd
+    with patch("boxmunge.prerelease_notice.notify", return_value=True), \
+            patch("boxmunge.os_update_alert.record_os_updates"), \
+            patch("boxmunge.os_updates.inspect_os_updates"), \
+            patch.object(auto_update_cmd, "load_for_job", return_value={"version_check": {"enabled": True}}), \
+            patch("boxmunge.upgrade_discovery.discover_update") as discover:
+        assert auto_update_cmd.run_auto_update(_on(box, "0.12.0-rc.1")) == 0
+    discover.assert_not_called()
+    assert "Skipped: this box runs a pre-release" in capsys.readouterr().out

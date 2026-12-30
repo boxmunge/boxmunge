@@ -25,7 +25,7 @@ from boxmunge.git_target import (
     DEFAULT_MANIFEST, STATE_KEY, GitTarget, manifest_as_written_at, parse_manifest_path,
     record_target, require_target_files, show_target_blob,
 )
-from boxmunge.identity import check_project_identity, register_project_identity
+from boxmunge.project_identity import check_project_identity, register_project_identity
 from boxmunge.intake import scripts_problems
 from boxmunge.log import log_operation
 from boxmunge.manifest import ManifestError, validate_manifest

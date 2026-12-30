@@ -78,6 +78,14 @@ def test_trim_with_a_venv_lacking_the_module_fails_naming_python_not_the_hub(tmp
     assert not (tmp_path / "cscli-calls").exists()
 
 
+def test_trim_says_why_cscli_could_not_list(tmp_path: Path) -> None:
+    env = _trim_box(tmp_path)
+    _exe(tmp_path / "cscli", 'echo "level=info msg=loading" >&2\necho "x509: certificate has expired" >&2\nexit 1\n')
+    result = _trim(env, shim=True)
+    assert result.returncode == 1
+    assert result.stderr.strip().endswith("will retry next upgrade. It said: x509: certificate has expired")
+
+
 def test_explain_with_no_private_temp_dir_fails_and_does_not_run_cscli(tmp_path: Path) -> None:
     src = (BOOTSTRAP / "crowdsec-acquis.sh").read_text()
     start = src.index("explain_takes() {")

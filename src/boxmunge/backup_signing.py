@@ -8,7 +8,8 @@ namespace NAMESPACE. What is signed is the statement, canonical JSON:
 
     v          FORMAT_VERSION
     scope      "project:<name>", from the directory the file is in ("host"
-               is reserved for host backups, which do not exist yet)
+               is reserved for host backups, which do not exist yet;
+               "identity" is an off-box identity record, identity.offbox_seal)
     name       the snapshot's file name
     sha256     of the ciphertext, and its size in bytes
     box        the box ID: 128 random bits, no timestamp; nothing else
@@ -53,6 +54,7 @@ NAMESPACE = "boxmunge-backup-signature-v1"
 MAX_SIDECAR = 4096
 SIG_BYTES = 64
 HOST_SCOPE = "host"
+IDENTITY_SCOPE = "identity"
 NEWER_RELEASE = "a newer boxmunge release reads it; upgrade this box first"
 ED25519 = b"ssh-ed25519"
 
@@ -163,7 +165,7 @@ def project_scope(project: str) -> str:
 
 
 def _scope_ok(scope: Any) -> bool:
-    if scope == HOST_SCOPE:
+    if scope in (HOST_SCOPE, IDENTITY_SCOPE):
         return True
     if not isinstance(scope, str) or not scope.startswith("project:"):
         return False

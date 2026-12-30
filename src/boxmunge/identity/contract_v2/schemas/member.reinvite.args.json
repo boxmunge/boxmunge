@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/member.reinvite.args.json",
+  "title": "member.reinvite args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
+    },
+    "user_id": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/user_id"
+    },
+    "ttl_seconds": {
+      "type": "integer",
+      "minimum": 600,
+      "maximum": 1209600,
+      "description": "Optional. Range 600-1,209,600."
+    }
+  },
+  "required": [
+    "realm",
+    "user_id"
+  ],
+  "additionalProperties": false
+}

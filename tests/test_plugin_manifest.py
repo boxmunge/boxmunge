@@ -126,7 +126,7 @@ def test_project_schema_stays_three(tmp_path):
     project = yaml.safe_load(MINIMAL_MANIFEST)
     project["schema_version"] = 4
     errors, _ = validate_manifest(project, "tiny")
-    assert any("Unsupported schema_version 4" in error for error in errors)
+    assert any("Project manifests skip schema_version 4" in error for error in errors)
     assert at_current_schema(document(), tmp_path / "manifest.yml") == document()
 
 

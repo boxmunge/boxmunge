@@ -1,0 +1,257 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/health.result.json",
+  "title": "health result",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "contract": {
+      "const": 2
+    },
+    "store_schema": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+    },
+    "signer": {
+      "enum": [
+        "ok",
+        "throttled",
+        "unreachable"
+      ]
+    },
+    "journal_writable": {
+      "type": "boolean"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "enum": [
+              "unknown_store",
+              "journal_space_low",
+              "signer_audit_counts_only",
+              "admin_starting",
+              "realm_start_up_failed",
+              "admin_run_dir_refused"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "realm_id": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "code": {
+              "const": "realm_start_up_failed"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "realm_id"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "realm_id"
+            ]
+          }
+        }
+      }
+    },
+    "realms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
+          },
+          "realm_id": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
+          },
+          "state": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_state"
+          },
+          "store_schema": {
+            "anyOf": [
+              {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_kid": {
+            "anyOf": [
+              {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/kid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "journal_last_seq": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+          },
+          "journal_last_at": {
+            "anyOf": [
+              {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "journal_pending": {
+            "anyOf": [
+              {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "journal_head_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keys_consistent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "journal_refused",
+                    "store_schema_tampered",
+                    "migration_failed",
+                    "intent_open",
+                    "signer_throttled",
+                    "no_signable_admin",
+                    "brand_asset_missing",
+                    "journal_near_quota",
+                    "journal_over_quota",
+                    "store_unsettled",
+                    "store_not_read_in_time",
+                    "realm_start_up_failed",
+                    "store_unreadable",
+                    "store_near_export_limit",
+                    "store_export_slow"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "key_rotation_due_at": {
+            "anyOf": [
+              {
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "realm",
+          "realm_id",
+          "state",
+          "store_schema",
+          "active_kid",
+          "journal_last_seq",
+          "journal_last_at",
+          "journal_pending",
+          "journal_head_ok",
+          "keys_consistent",
+          "warnings",
+          "key_rotation_due_at"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "state": {
+              "const": "ready"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        "then": {
+          "properties": {
+            "store_schema": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "active_kid": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "key_rotation_due_at": {
+              "not": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "version",
+    "contract",
+    "store_schema",
+    "signer",
+    "journal_writable",
+    "warnings",
+    "realms"
+  ],
+  "additionalProperties": false
+}

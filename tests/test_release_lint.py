@@ -402,13 +402,18 @@ class TestWorkflowPrivileges:
                       if j.get("permissions", {}).get("id-token") == "write"
                       or j.get("permissions", {}).get("contents") == "write"]
         assert privileged == ["publish"]
-        assert jobs["publish"]["needs"] == "build"
+        assert jobs["publish"]["needs"] == ["build", "idp-image", "idp-sbom"]
 
     def test_no_step_may_fail_softly(self):
+        gated = []
         for job in self._workflow()["jobs"].values():
             for step in job["steps"]:
                 assert "continue-on-error" not in step, step.get("name")
-                assert "if" not in step, step.get("name")
+                if "if" in step:
+                    gated.append((step.get("name"), step["if"]))
+        # The one exception: the identity service SBOMs exist only from 0.14.0
+        # (tests/test_release_idp_workflow.py); the pin step needs them then.
+        assert gated == [("Download the identity service SBOMs", "needs.build.outputs.idp == 'true'")]
 
     def test_signing_precedes_release_and_all_files_required(self):
         steps = self._workflow()["jobs"]["publish"]["steps"]

@@ -21,6 +21,7 @@ from pathlib import Path
 
 from boxmunge.consent_snapshot_client import update as update_consent_snapshot
 from boxmunge.deploy_meta import build as release_meta, owner
+from boxmunge.commands import identity_deploy
 from boxmunge.commands.deploy_steps import record_deploy_state
 from boxmunge.commands.deploy_window import (
     WINDOW_ERRORS, candidate_tree_writes, installed_writes, refuse_before_install, refusal,
@@ -210,8 +211,11 @@ def find_rollback_target(paths: BoxPaths, project_name: str,
     )
 
 
-def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
-    """rollback: show the plan, confirm, take the project lock and roll back."""
+def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False,
+                 leave_realm: bool = False) -> int:
+    """rollback: show the plan, confirm, take the project lock and roll back.
+    `leave_realm`: the target has no identity and the project leaves its realm
+    (identity_deploy.rollback_refusal); a rollback never changes membership otherwise."""
     if refuse_if_blocked(project_name, paths, rollback=True):
         return 1
     # Checked before the prompt too (and again under the lock): an open
@@ -229,7 +233,8 @@ def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
         print(f"ERROR: Cannot roll back {project_name}: {e}", file=sys.stderr)
         return 1
 
-    if _reserved_refused(paths, project_name, target):
+    if _reserved_refused(paths, project_name, target) or identity_deploy.rollback_refused(
+            paths, project_name, target, leave_realm=leave_realm):
         return 1
     print(f"Rollback {project_name}:")
     print(f"  Code: {target.ref}" + (f" ({target.note})" if target.note else ""))
@@ -249,20 +254,22 @@ def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
         if not confirm("rollback"):
             return 1
 
-    return _locked(project_name, paths, target)
+    return _locked(project_name, paths, target, leave_realm)
 
 
-def _locked(project_name: str, paths: BoxPaths, expected: RollbackTarget | None) -> int:
+def _locked(project_name: str, paths: BoxPaths, expected: RollbackTarget | None,
+            leave_realm: bool = False) -> int:
     try:
         with project_lock(project_name, paths):
-            return rollback_locked(project_name, paths, expected=expected)
+            return rollback_locked(project_name, paths, expected=expected,
+                                   leave_realm=leave_realm)
     except LockError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
 
 
 def rollback_locked(project_name: str, paths: BoxPaths,
-                    expected: RollbackTarget | None = None) -> int:
+                    expected: RollbackTarget | None = None, leave_realm: bool = False) -> int:
     """The rollback core. Caller holds the project lock; never takes it.
 
     Eligibility and the target are worked out here, under the lock.
@@ -289,7 +296,8 @@ def rollback_locked(project_name: str, paths: BoxPaths,
         print("ERROR: Deploy state changed before the lock was acquired.",
               file=sys.stderr)
         return 1
-    if _reserved_refused(paths, project_name, target):
+    if _reserved_refused(paths, project_name, target) or identity_deploy.rollback_refused(
+            paths, project_name, target, leave_realm=leave_realm):
         return 1
     clear_probation_if_active(paths, "rollback")
     return _run_rollback_inner(project_name, paths, target, txn)
@@ -619,7 +627,7 @@ def cmd_rollback(args: list[str]) -> None:
         override_reason, regression_override,
     )
     parsed = parse_args(
-        "rollback", args, flags={"--yes", OVERRIDE_FLAG}, options={REASON_OPTION},
+        "rollback", args, flags={"--yes", "--leave-realm", OVERRIDE_FLAG}, options={REASON_OPTION},
         min_positional=1, max_positional=1,
     )
     project = require_project_name("rollback", parsed.positional[0], paths=BoxPaths())
@@ -627,4 +635,4 @@ def cmd_rollback(args: list[str]) -> None:
 
     paths = BoxPaths()
     with owner(), regression_override(paths, project, override_reason("rollback", parsed)):
-        sys.exit(run_rollback(project, paths, yes=yes))
+        sys.exit(run_rollback(project, paths, yes=yes, leave_realm=parsed.has("--leave-realm")))

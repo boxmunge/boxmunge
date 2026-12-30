@@ -47,7 +47,7 @@ def _fix(paths: BoxPaths, name: str, error: Exception) -> str:
         return (f"boxmunge cannot manage a project under this name, so recreate it under "
                 f"another name, then move {paths.projects / name} out of {paths.projects}")
     if isinstance(error, ManifestTooNew):
-        return ManifestTooNew.ACTION
+        return error.action
     if isinstance(error, ManifestError):
         return f"correct the manifest (`validate {name}` names the problem)"
     if isinstance(error, QuarantineError):

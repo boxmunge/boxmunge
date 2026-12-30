@@ -38,12 +38,19 @@ class StagingAccess:
     override: str | None = None           # caddy.staging.override.conf, verbatim
     public: bool = False                  # --public-staging, despite a production override
 
-    def describe(self) -> str:
-        """One line for stage's output, next to the URLs."""
+    def describe(self, gated: tuple[str, ...] = ()) -> str:
+        """One line for stage's output, next to the URLs. `gated`: the route paths the
+        generated staging site gates through the identity realm (its staging client)."""
         if self.override is not None:
             return "protected by your caddy.staging.override.conf"
+        sign_in = f"{', '.join(gated)} need{'s' if len(gated) == 1 else ''} a sign-in through the identity realm"
         if self.auth is not None:
-            return f"protected by basic auth (user '{self.auth[0]}')"
+            extra = f"; {sign_in} as well" if gated else ""
+            return f"protected by basic auth (user '{self.auth[0]}'){extra}"
+        if gated:
+            why = ", as --public-staging was given" if self.public else ""
+            return (f"gated where production is: {sign_in}. Its other routes are open to anyone who can "
+                    f"reach staging.<host>{why}")
         if self.public:
             return "NOT protected: public, as --public-staging was given"
         return "NOT protected: anyone who can reach staging.<host> can use it"

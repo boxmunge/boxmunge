@@ -435,3 +435,72 @@ PYPLUGIN
 )" || die "$reason. No downgrade was started and no blocklist entry was made. Inspect plugin registrations as supervisor before retrying."
     [[ -z "$reason" ]] || die "$reason"
 }
+
+# A downgrade that goes ahead to a release without the identity service stops
+# sign-in: logged and alerted here, and repeated when the downgrade is done.
+SIGN_IN_STOPS=""
+warn_sign_in_stops() {
+    local rc=0
+    SIGN_IN_STOPS="$(BM_ROOT="$BOXMUNGE_ROOT" BM_TARGET="$1" "$(active_venv)/bin/python" - <<'PYSIGNIN'
+import os
+from pathlib import Path
+from boxmunge.paths import BoxPaths
+from boxmunge.identity.downgrade import sign_in_stops
+from boxmunge.safe_text import line
+print(line(sign_in_stops(BoxPaths(root=Path(os.environ['BM_ROOT'])), os.environ['BM_TARGET'])))
+PYSIGNIN
+)" || SIGN_IN_STOPS="Could not check whether $1 stops sign-in on this box (see above). A release before 0.14.0 does not run the identity service."
+    [[ -n "$SIGN_IN_STOPS" ]] || return 0
+    bm_log warn upgrade "$SIGN_IN_STOPS"
+    log "WARN: $SIGN_IN_STOPS"
+    notify_via "$(active_venv)/bin/python" "boxmunge downgrade stops sign-in" "$SIGN_IN_STOPS" 1 || rc=$?
+    [[ "$rc" -eq 0 ]] || bm_log warn upgrade "sign-in alert not delivered (exit $rc: no channel or send failed)"
+}
+
+# Refuse a downgrade below the rollback-safety floor while a project uses identity.
+# Older releases would regenerate its Caddy site without the gate. The
+# supervisor's --accept-ungated-identity-routes (ACCEPT_UNGATED_IDENTITY=1,
+# force-target only) accepts that: it is audited and alerted, never silent.
+identity_guard_target() {
+    local reason
+    if [[ "${ACCEPT_UNGATED_IDENTITY:-}" == 1 ]]; then
+        semver_lt "$1" "$(installed_version)" \
+            || die "--accept-ungated-identity-routes refused: $1 is not a downgrade, so there is nothing to accept. Run force-target without the flag."
+        reason="$(BM_ROOT="$BOXMUNGE_ROOT" BM_TARGET="$1" "$(active_venv)/bin/python" - <<'PYACCEPT'
+import os
+from pathlib import Path
+from boxmunge.paths import BoxPaths
+from boxmunge.identity.downgrade import ungated_acceptance
+from boxmunge.safe_text import line
+try:
+    print(", ".join(ungated_acceptance(BoxPaths(root=Path(os.environ['BM_ROOT'])), os.environ['BM_TARGET'])))
+except Exception as exc:
+    raise SystemExit(line(str(exc)))
+PYACCEPT
+)" || die "$reason No downgrade was started and no blocklist entry was made."
+        local who msg rc=0
+        who="$(printable "${SUDO_USER:-root}")"
+        msg="Starting a downgrade to $1 with --accept-ungated-identity-routes (by $who): the gated routes of $reason become public the first time this release regenerates their sites. Redeploy those projects without identity: and route gate: first if that is not what you want."
+        bm_log warn upgrade "$msg"
+        log "WARN: $msg"
+        notify_via "$(active_venv)/bin/python" "boxmunge downgrade ungates identity routes" "$msg" 1 || rc=$?
+        [[ "$rc" -eq 0 ]] || bm_log warn upgrade "ungated-identity alert not delivered (exit $rc: no channel or send failed)"
+        warn_sign_in_stops "$1"
+        return 0
+    fi
+    semver_lt "$1" "$(installed_version)" || return 0
+    reason="$(BM_ROOT="$BOXMUNGE_ROOT" BM_TARGET="$1" "$(active_venv)/bin/python" - <<'PYIDENT' 2>&1
+import os
+from pathlib import Path
+from boxmunge.paths import BoxPaths
+from boxmunge.identity.downgrade import identity_downgrade_refusal
+from boxmunge.safe_text import line
+try:
+    print(identity_downgrade_refusal(BoxPaths(root=Path(os.environ['BM_ROOT'])), os.environ['BM_TARGET']))
+except Exception as exc:
+    raise SystemExit(line(f'Cannot check identity before downgrading: {exc}'))
+PYIDENT
+)" || die "$reason. No downgrade was started and no blocklist entry was made. Fix that, then retry."
+    [[ -z "$reason" ]] || die "$reason Supervisors who accept publishing those routes can add --accept-ungated-identity-routes to force-target."
+    warn_sign_in_stops "$1"
+}

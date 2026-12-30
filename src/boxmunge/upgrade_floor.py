@@ -10,11 +10,15 @@ left exactly as it was, still able to install the bridge release.
 Shims of 0.5.8 to 0.9.1 never reach the dry run. Their pre-flight first
 reads `boxmunge.__version__`, which fails with package_version_refusal().
 
-The floor is 0.12.10. Its shim includes migration recovery, timer fixes
-and the project-lock wait, and migrates Docker user namespaces before the
-0.13 slot switch, so an interrupted migration can be resumed or rolled back
-without starting the old release against partially migrated state. Install
-that bridge before targeting 0.13. Older boxes follow the bridge's own floor.
+The floor is 0.13.2: a box on 0.12.10 or later has already migrated Docker
+user namespaces and run the 0.13 slot switch, so this release carries no code
+for older sources. Install that bridge before targeting 0.14. Older boxes
+follow the bridge's own floor.
+
+The rollback-safety floor is a different line: ROLLBACK_SAFETY_FLOOR is the
+oldest release that fails closed over a manifest it does not understand
+(identity: or a route gate:). identity/downgrade.py refuses a downgrade below
+it when a project uses identity.
 """
 from __future__ import annotations
 
@@ -27,9 +31,11 @@ from boxmunge.version import get_build_version, parse_version_string
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
-UPGRADE_FLOOR = "0.12.10"
+UPGRADE_FLOOR = "0.13.2"
+# The oldest release that fails closed over identity: and route gate: manifests.
+ROLLBACK_SAFETY_FLOOR = "0.13.4"
 # The bridge to install before targeting this release; its shim runs migration and rollback.
-BRIDGE_RELEASE = "0.12.10"
+BRIDGE_RELEASE = "0.13.2"
 SHIM = "sudo /opt/boxmunge/bin/boxmunge-upgrade"
 BRIDGE_COMMAND = f"{SHIM} target {BRIDGE_RELEASE}"
 

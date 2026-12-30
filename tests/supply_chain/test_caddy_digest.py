@@ -362,11 +362,7 @@ def test_http3_off_leaves_udp_443_out(box: BoxPaths) -> None:
     seed(box, FLOOR, T0)
     text = (box.caddy / "compose.override.yml").read_text()
     assert text.endswith('    ports: !override\n      - "80:80"\n      - "443:443"\n')
-
-    class Loader(yaml.SafeLoader):
-        pass
-    Loader.add_constructor("!override", lambda loader, node: loader.construct_sequence(node))
-    doc = yaml.load(text, Loader=Loader)  # noqa: S506 -- SafeLoader subclass
+    doc = caddy_digest.load_override(text)
     assert doc["services"]["caddy"]["ports"] == ["80:80", "443:443"]
     assert doc["services"]["caddy"]["image"] == f"docker.io/library/caddy@{FLOOR_DIGEST}"
 

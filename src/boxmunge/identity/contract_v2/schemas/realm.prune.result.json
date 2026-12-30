@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/realm.prune.result.json",
+  "title": "realm.prune result",
+  "type": "object",
+  "properties": {
+    "purged": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
+          },
+          "assignments_removed": {
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+          }
+        },
+        "required": [
+          "name",
+          "assignments_removed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "revision": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+    }
+  },
+  "required": [
+    "purged",
+    "revision"
+  ],
+  "additionalProperties": false
+}

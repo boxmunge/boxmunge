@@ -51,7 +51,7 @@ def test_a_clean_box_passes(box) -> None:
     add_project(box, "alpha")
     r = evaluate(box)
     assert r.result == "pass" and ids(r) == []
-    assert [p.name for p in r.projects] == ["alpha"] and r.installed == "0.12.10"
+    assert [p.name for p in r.projects] == ["alpha"] and r.installed == "0.13.2"
     assert parse(to_json(r)) == r
 
 
@@ -147,13 +147,13 @@ def test_box_upgrade_floor(box) -> None:
     r = evaluate(box)
     finding = _only(r, "box.upgrade_floor")
     assert finding.severity == "block" and r.result == "blocked"
-    assert "0.10.4" in finding.message and "`upgrade --target 0.12.10`" in finding.remedy
+    assert "0.10.4" in finding.message and "`upgrade --target 0.13.2`" in finding.remedy
     assert "blocklist" not in finding.message  # the check leaves no blocklist entry
     assert r.installed == "0.10.4"
 
 
 @pytest.mark.parametrize("installed", ["0.12.8", "0.12.8+abc1234", "0.12.9", "0.12.9+abc1234",
-                                      "0.12.10-rc.1", "0.12.10-rc.2+abc1234"])
+                                      "0.13.2-rc.1", "0.13.2-rc.2+abc1234"])
 def test_floor_refuses_before_userns_docker_or_projects(box, monkeypatch, recorder, installed):
     from boxmunge import readiness
     box.version_file.write_text(installed + "\n")
@@ -179,7 +179,7 @@ def test_floor_refuses_before_userns_docker_or_projects(box, monkeypatch, record
     assert parse(to_json(r)) == r
 
 
-@pytest.mark.parametrize("installed", ["0.12.10", "0.12.10+abc1234", "0.13.0-rc.1+abc1234"])
+@pytest.mark.parametrize("installed", ["0.13.2", "0.13.2+abc1234", "0.14.0-rc.1+abc1234"])
 def test_at_floor_and_later_readiness_reaches_userns(box, installed):
     box.version_file.write_text(installed + "\n")
     set_marker(box, "userns-migrate (to resume) or userns-rollback")
@@ -192,8 +192,8 @@ def test_box_upgrade_floor_without_a_version_record(box) -> None:
     finding = _only(r, "box.upgrade_floor")
     assert str(box.version_file) in finding.remedy
     assert finding.message == (f"{box.version_file} does not record the release this box "
-                               f"runs as one line like 0.12.10 (it is missing), and an "
-                               f"upgrade must start from 0.12.10 or later")
+                               f"runs as one line like 0.13.2 (it is missing), and an "
+                               f"upgrade must start from 0.13.2 or later")
     assert r.installed == "0.0.0" and r.result == "blocked"
 
 

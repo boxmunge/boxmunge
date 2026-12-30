@@ -56,9 +56,24 @@ def projection(manifest: dict[str, Any], effective: dict[str, Any],
     # ref selects code. Every other manifest field, unknown ones included,
     # stays governed: services.security, admin, source/trust, routes, limits.
     declared = {key: deepcopy(value) for key, value in manifest.items() if key != "ref"}
-    return {"manifest": declared, "effective": compose_policy(effective),
-            "sources": [compose_policy(source) for source in sources],
-            "hooks": dict(hooks), "caddy": caddy}
+    result = {"manifest": declared, "effective": compose_policy(effective),
+              "sources": [compose_policy(source) for source in sources],
+              "hooks": dict(hooks), "caddy": caddy}
+    gates = _gates(manifest)
+    if gates is not None:  # only with identity:, so other fingerprints are unchanged
+        result["gates"] = gates
+    return result
+
+
+def _gates(manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """Each gated route by `<service> <path>`: its roles and gate route id,
+    so the exposure diff names a gate that appears, changes or goes."""
+    from boxmunge.identity.caddy_gate import route_id, spec_of
+    spec = spec_of(manifest)
+    if spec is None:
+        return None
+    return {f"{g.service} {g.path}": {"roles": sorted(g.roles), "route_id": route_id(g.service, g.path)}
+            for g in spec.gated}
 
 
 def fingerprint(policy: dict[str, Any]) -> str:

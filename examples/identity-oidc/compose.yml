@@ -1,0 +1,9 @@
+services:
+  web:
+    build: ./app
+    restart: unless-stopped
+    env_file:
+      - project.env
+    # OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET come from identity.env,
+    # which boxmunge writes and injects into the service named in
+    # identity.oidc.service. Do not list identity.env here.

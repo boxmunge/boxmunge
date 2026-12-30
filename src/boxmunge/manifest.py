@@ -15,13 +15,22 @@ from boxmunge.manifest_fields import (
     host_problem, port_problem, proxied_hosts_problems,
     retention_problem, route_path_problem, strategy_problem,
 )
-from boxmunge.manifest_future import reserved_problems, stored_problem, unknown_key_warnings
+from boxmunge.manifest_future import (
+    NEWER_ACTION, action_for, reserved_problems, stored_problem, unknown_key_warnings,
+    unknown_keys,
+)
+from boxmunge.identity.manifest import problems as identity_problems
 from boxmunge.migration import MigrationError, migrate_manifest
 from boxmunge.user_entries import (
     USER_ENTRIES, is_user_entry, split_user_entries, user_entry_problems,
 )
 
 CURRENT_SCHEMA_VERSION = 3
+# The newest schema a project manifest may declare. 4 is skipped for projects
+# (plugin manifests use it) and 5 adds `identity:` and route `gate:`. Nothing
+# rewrites a manifest to 5: CURRENT_SCHEMA_VERSION is what migration targets.
+MAX_SCHEMA_VERSION = 5
+PROJECT_SKIPPED_SCHEMA = 4
 
 
 class ManifestError(Exception):
@@ -33,12 +42,14 @@ class ManifestTooNew(ManifestError):
     the newest supported. Loops over
     every project skip and name such a project; `reason` says why."""
 
-    ACTION = "upgrade boxmunge or redeploy a compatible manifest"
+    ACTION = NEWER_ACTION
 
     def __init__(self, reason: str, path: Path) -> None:
         self.reason = reason
-        super().__init__(f"Unsupported manifest {path}: {reason}. Upgrade boxmunge to use "
-                         f"this manifest, or redeploy a compatible one.")
+        self.action = action_for(reason)
+        what = ("Upgrade boxmunge to use this manifest, or redeploy a compatible one."
+                if self.action == NEWER_ACTION else self.action.capitalize() + ".")
+        super().__init__(f"Unsupported manifest {path}: {reason}. {what}")
 
 
 def load_manifest_as_written(path: Path) -> dict[str, Any]:
@@ -80,6 +91,8 @@ def at_current_schema(manifest: dict[str, Any], path: Path) -> dict[str, Any]:
     version = manifest.get("schema_version", 1)
     if isinstance(version, bool) or not isinstance(version, int):
         return manifest
+    if CURRENT_SCHEMA_VERSION < version <= MAX_SCHEMA_VERSION and "plugin" not in manifest:
+        return split_user_entries(manifest)  # a newer project schema: read as written
     if not 1 <= version <= CURRENT_SCHEMA_VERSION:
         return manifest
     try:
@@ -157,8 +170,16 @@ def validate_manifest(
     if not isinstance(manifest, dict):
         errors.append("manifest.yml must be a YAML mapping at the top level")
         return errors, warnings
-    errors.extend(reserved_problems(manifest))
-    warnings.extend(unknown_key_warnings(manifest))
+    is_plugin = "plugin" in manifest
+    version = manifest.get("schema_version", 1)
+    strict_keys = not is_plugin and type(version) is int and version >= MAX_SCHEMA_VERSION
+    if is_plugin:  # a project's identity: and gate: are judged by identity.manifest
+        errors.extend(reserved_problems(manifest))
+    if strict_keys:  # schema 5 manifests were written for this boxmunge: no stray keys
+        errors.extend(f"Unknown top-level key {key!r} in a schema_version {version} manifest. "
+                      f"Remove it, or fix its spelling." for key in unknown_keys(manifest))
+    else:
+        warnings.extend(unknown_key_warnings(manifest))
     from boxmunge.plugin_manifest import CURRENT_PLUGIN_SCHEMA_VERSION, problems as plugin_problems
     errors.extend(p for p in plugin_problems(manifest) if p not in errors)
     if "plugin" not in manifest:
@@ -175,7 +196,7 @@ def validate_manifest(
 
     # Schema version check
     schema_version = manifest.get("schema_version", 1)
-    max_schema = CURRENT_PLUGIN_SCHEMA_VERSION if "plugin" in manifest else CURRENT_SCHEMA_VERSION
+    max_schema = CURRENT_PLUGIN_SCHEMA_VERSION if is_plugin else MAX_SCHEMA_VERSION
     # bool is a subclass of int: `schema_version: true` must not pass as 1.
     if isinstance(schema_version, bool) or not isinstance(schema_version, int):
         errors.append(
@@ -190,6 +211,10 @@ def validate_manifest(
             f"This boxmunge supports schema_version up to {max_schema}. "
             f"Upgrade boxmunge to use this manifest."
         )
+        return errors, warnings  # Can't validate further
+    if not is_plugin and schema_version == PROJECT_SKIPPED_SCHEMA:
+        errors.append("Project manifests skip schema_version 4; use schema_version 5 "
+                      "(or 3 if the manifest has no identity: or route gate:).")
         return errors, warnings  # Can't validate further
 
     # Project name
@@ -301,6 +326,10 @@ def validate_manifest(
                     f"Service '{svc_name}' has no resource limits. "
                     "Consider setting memory/cpu limits to prevent resource starvation."
                 )
+
+    errors.extend(identity_problems(manifest))
+    from boxmunge.identity.caddy_gate import route_order_warnings
+    warnings.extend(route_order_warnings(manifest))
 
     # Security block — optional. Validates project-level and per-service blocks.
     from boxmunge.security_overlay import (

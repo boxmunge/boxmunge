@@ -73,9 +73,17 @@ class TestDoctorTimers:
             return real_run(cmd, *args, **kwargs)
 
         monkeypatch.setattr("boxmunge.commands.doctor.subprocess.run", fake_run)
+        idp_enabled = [True]
+        monkeypatch.setattr("boxmunge.health_checks.hardening._run", lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 0 if idp_enabled[0] else 1, stdout="", stderr=""))
         run_doctor(paths, as_json=True)
         shipped = {p.name for p in (Path(__file__).parents[2] / "systemd").glob("*.timer")}
         assert set(asked) >= shipped
+        # Without the identity service its two timers are not expected.
+        idp_enabled[0] = False
+        asked.clear()
+        run_doctor(paths, as_json=True)
+        assert set(asked) == shipped - {"boxmunge-identity-journal.timer", "boxmunge-identity-probe.timer"}
 
 
 class TestDoctorComposeVersion:

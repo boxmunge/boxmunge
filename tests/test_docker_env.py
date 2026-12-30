@@ -38,6 +38,8 @@ _SPAWN_MODULES = set(_SPAWNERS) | {"asyncio.subprocess"}
 # A new spawn site fails test_every_spawn_is_classified until it is one or
 # the other. "?" is a program the scan cannot read from the source.
 NOT_DOCKER = {
+    ("identity_client.py", "_run", "?"): "fixed identity helper wrapper, directly or via sudo -n with a fixed environment; never invokes Docker",
+    ("identity_client.py", "slot_version", "?"): "runs a slot's boxmunge-server --version with a fixed environment; never invokes Docker",
     ("aide_rebaseline.py", "_run", "?"): "AIDE itself (/usr/bin/aide with root's fixed aide.conf), never Docker",
     ("aide_audit.py", "_rules_up_to_date", "?"): "augenrules --check, PATH and LC_ALL only; never Docker",
     ("aide_packages.py", "_dpkg", "?"): "dpkg -S and dpkg --verify for the AIDE rebaseline, with PATH and LC_ALL only; never Docker",
@@ -98,6 +100,9 @@ NOT_DOCKER = {
     ("userns/steps.py", "crowdsec_tails_caddy", "systemctl"): "restarts CrowdSec after the switch",
     ("userns/orphans.py", "gnu_tar_problem", "tar"): "tar --version: is the host's tar GNU tar; never talks to Docker",
     ("version.py", "get_build_version", "git"): "reads the source commit",
+    ("identity/service.py", "systemctl", "systemctl"): "starts, stops and asks the fixed identity service and timer units; its Docker calls pass docker_env()",
+    ("health_checks/identity.py", "_unit_state", "systemctl"): "systemctl is-active of the fixed identity service unit; never talks to Docker",
+    ("health_checks/identity.py", "_unit_enabled", "systemctl"): "systemctl is-enabled of the fixed identity service unit; never talks to Docker",
 }
 
 PARENT_ENVS = [

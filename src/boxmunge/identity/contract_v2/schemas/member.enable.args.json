@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/member.enable.args.json",
+  "title": "member.enable args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
+    },
+    "user_id": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/user_id"
+    }
+  },
+  "required": [
+    "realm",
+    "user_id"
+  ],
+  "additionalProperties": false
+}

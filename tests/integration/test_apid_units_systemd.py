@@ -119,9 +119,12 @@ def box(tmp_path_factory):
     _docker("build", "-q", "--label", LABEL, "-t", image, str(context), timeout=600)
     try:
         _docker("run", "-d", "--label", LABEL, "--name", name, "--privileged", "--cgroupns=private",
-                "-v", f"{REPO / 'systemd'}:/units:ro", "-v", f"{context}:/ctx:ro", image)
+                "-v", f"{REPO / 'systemd'}:/units:ro", "-v", f"{REPO / 'bootstrap'}:/bootstrap:ro",
+                "-v", f"{context}:/ctx:ro", image)
         _wait_for_boot(name)
         _docker("exec", "-d", name, "python3", "-c", HOST_API)
+        # The places the units mask (InaccessiblePaths, no "-"), made as install does.
+        _sh(name, "BOXMUNGE_ROOT=/opt/boxmunge bash /bootstrap/identity-dirs.sh")
         _sh(name, "install -D -m 0755 /ctx/boxmunge-apid /opt/boxmunge/bin/boxmunge-apid && "
                   "cp /units/boxmunge-apid@.socket /units/boxmunge-apid@.service /etc/systemd/system/")
         # Record the socket's owner and mode before the unit's own ExecStartPost

@@ -306,6 +306,8 @@ API_FRONTENDS = frozenset({
     "ui_theme_deploy.py",  # a deploy-route install over the selected theme: appearance selection under its lock, audit lines
     "commands/autofix_nightly.py",  # normal nightly batch of approved dashboard plans
     "commands/retention_apply_cmd.py",  # retention-apply --purge-now: recorded in the audit log
+    "identity/notices.py",  # an identity notice is recorded in the action audit log
+    "supply_chain/caddy_revert.py",  # the owner's Caddy-approval revert is recorded in the action audit log
     "holds/actions.py",  # hold start/renew/end: recorded in the audit log
     "consent_snapshot_records.py",  # privileged consent snapshot outcomes use the standard audit log records
     "commands/audit_cmd.py",  # _audit-seal / _audit-rotate: root seal and rotation of the audit log
@@ -317,6 +319,7 @@ API_FRONTENDS = frozenset({
     "commands/job_cmd.py",  # job run/show and jobs: the operator's job frontend (Invoker, JobStore)
     "commands/job_runner_cmd.py",  # _job-runner: the job runner, boxmunge-jobs.service
     "commands/action_call.py",  # runs observe actions for the CLI and MCP through the Invoker
+    "commands/identity_cmd.py",  # identity: the identity actions via action_call
     "commands/domains_cmd.py",  # domains / domain: domains.list and domain.lookup via action_call
     "commands/tls_log_cmd.py",  # tls-log: project.tls_log via action_call
     "commands/supply_chain_decide.py",  # supply-chain pin/unpin/approve/...: decisions for the CLI and MCP

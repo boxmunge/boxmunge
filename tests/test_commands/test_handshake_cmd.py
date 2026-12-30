@@ -30,3 +30,9 @@ class TestHandshake:
         cmd_handshake([])
         data = json.loads(capsys.readouterr().out)
         assert isinstance(data["min_client_version"], str)
+
+
+def test_handshake_reports_the_newest_project_schema() -> None:
+    from boxmunge.commands.handshake_cmd import run_handshake
+    from boxmunge.manifest import MAX_SCHEMA_VERSION
+    assert run_handshake()["schema_version"] == MAX_SCHEMA_VERSION == 5

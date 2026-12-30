@@ -34,6 +34,19 @@ def test_timers_are_read_disabled_and_only_enabled_ones_restored(monkeypatch) ->
     assert calls[-1] == ("start", "--no-block", "boxmunge-health.service")
 
 
+def test_identity_timers_are_in_the_state_and_restored_only_when_saved_enabled(monkeypatch) -> None:
+    ident = ["boxmunge-identity-journal.timer", "boxmunge-identity-probe.timer"]
+    calls = _systemctl(monkeypatch, lambda a: 0 if a[-1] == "boxmunge-health.timer" else 3)
+    state = SystemdTimers().state()
+    assert all(state[t] is False for t in ident)
+    calls.clear()
+    monkeypatch.setattr(daemon_ctl, "_systemctl", lambda *a: calls.append(a) or
+                        subprocess.CompletedProcess(a, 0, "", ""))
+    SystemdTimers().restore({"boxmunge-health.timer": True, ident[0]: False, ident[1]: True})
+    enable = next(c for c in calls if c[0] == "enable")
+    assert ident[1] in enable and ident[0] not in enable
+
+
 def test_a_failed_daemon_start_is_loud(monkeypatch) -> None:
     _systemctl(monkeypatch, lambda a: 1)
     with pytest.raises(ControlError, match="journalctl -u docker.service"):

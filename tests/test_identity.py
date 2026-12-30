@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 from boxmunge.commands.deploy import run_deploy
 from boxmunge.commands.deploy_steps import record_deploy_state
-from boxmunge.identity import check_project_identity, register_project_identity
+from boxmunge.project_identity import check_project_identity, register_project_identity
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import add_project
 from boxmunge.state import read_state

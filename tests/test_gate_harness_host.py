@@ -54,6 +54,14 @@ def test_sha256sums_of_leg_b():
     assert "sbom.json not listed" in host_verify.sha256sums_problems(sums, dict(sums), V)
 
 
+def test_identity_sboms_are_expected_from_0_14_on():
+    sboms = ["niobiumm-x86_64-unknown-linux-musl.cdx.json", "niobiumm-aarch64-unknown-linux-musl.cdx.json"]
+    assert host_verify.required_assets("0.14.0-rc.5")[-2:] == sboms
+    assert not set(sboms) & set(host_verify.required_assets("0.13.8"))
+    problems = host_verify.sha256sums_problems({}, {}, "0.14.0")
+    assert problems[-2:] == [f"{n} not listed" for n in sboms]
+
+
 def test_sha256sums_that_do_not_parse_fail_loudly():
     with pytest.raises(Exception, match="does not parse"):
         host_verify.parse_sha256sums("nonsense line\n")

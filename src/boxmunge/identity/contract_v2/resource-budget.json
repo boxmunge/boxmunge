@@ -1,0 +1,52 @@
+{
+  "$schema": "https://niobiumm.example/contract/v2/resource-budget.schema.json",
+  "contract": 2,
+  "note": "Per-role thread and container budget (CONTRACT.md §2.5). Thread counts are fixed in the binary and never depend on the host's CPU count. min_pids_limit = 1 main thread + worker_threads + max_blocking_threads + the health check's threads, which run in the same pids cgroup. A control plane must set pids_limit >= min_pids_limit; the recommended values add headroom for a docker exec and an overlapping health check.",
+  "healthcheck": {
+    "runtime": "current_thread",
+    "worker_threads": 0,
+    "max_blocking_threads": 1,
+    "threads": 2
+  },
+  "roles": {
+    "signer": {
+      "runtime": "current_thread",
+      "worker_threads": 0,
+      "max_blocking_threads": 2,
+      "other_threads": {
+        "main": 1,
+        "healthcheck": 2
+      },
+      "blocking_pool_users": "none; tokio needs at least one blocking thread",
+      "min_pids_limit": 5,
+      "recommended_pids_limit": 16,
+      "recommended_mem_limit_mib": 32
+    },
+    "admin": {
+      "runtime": "current_thread",
+      "worker_threads": 0,
+      "max_blocking_threads": 8,
+      "other_threads": {
+        "main": 1,
+        "healthcheck": 2
+      },
+      "blocking_pool_users": "SQLite store pool (4 jobs at once, up to 8 threads while jobs hand over), signer calls made from store jobs",
+      "min_pids_limit": 11,
+      "recommended_pids_limit": 32,
+      "recommended_mem_limit_mib": 64
+    },
+    "front": {
+      "runtime": "multi_thread",
+      "worker_threads": 2,
+      "max_blocking_threads": 16,
+      "other_threads": {
+        "main": 1,
+        "healthcheck": 2
+      },
+      "blocking_pool_users": "SQLite store pool (4 jobs at once, up to 8 threads while jobs hand over), brand image reads",
+      "min_pids_limit": 21,
+      "recommended_pids_limit": 64,
+      "recommended_mem_limit_mib": 96
+    }
+  }
+}

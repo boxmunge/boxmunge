@@ -48,10 +48,9 @@ NEW="$(/relvenv/bin/pip show boxmunge-server | sed -n 's/^Version: //p')"
 BRIDGE="$(/relvenv/bin/python -c 'from boxmunge.upgrade_floor import BRIDGE_RELEASE; print(BRIDGE_RELEASE)')"
 BRIDGE_SHIM=/bundle/boxmunge/scripts/boxmunge-upgrade
 NEXT=99.0.0  # a release that does not exist
-# One below the first release that migrates the Docker daemon, so `run` on a
-# box a failed hop left on the floor gets as far as the download; `run $NEXT`
-# is a release the bridge's userns step applies to.
-NEXT_BELOW=0.12.99
+# The first release above the floor box a failed hop leaves behind, so `run`
+# on it gets as far as the download; `run $NEXT` is one far above.
+NEXT_BELOW=0.13.3
 R=/opt/boxmunge
 mkdir -p /stub/bin /rel /mockvenv/bin
 REALPY="$(command -v python3)" REALSHA="$(command -v sha256sum)"
@@ -275,6 +274,12 @@ fi
 echo "ENV_A_PIP_CALLS=$(grep -cE '^/opt/boxmunge/env-(a|active)/bin/pip install' /tmp/pip.log 2>/dev/null || true)"
 echo "VERSION_BEFORE_APPLY=$(cat /tmp/version-before-apply 2>/dev/null || echo none)"
 if [[ "$MODE" == floor ]]; then
+    # The bridge release (0.13.2) requires remapping: the box it is installed on
+    # is already remapped, so its userns step finds nothing to migrate.
+    install -d -m 0700 "$R/upgrade-root"
+    printf '{"version": 1, "direction": "forward", "phase": "committed", "offset": 100000, "items": {}}\n' \
+        > "$R/upgrade-root/userns-migration.json"
+    chmod 0600 "$R/upgrade-root/userns-migration.json"
     echo "BRIDGE rc=$(shim /tmp/bridge.log target "$BRIDGE")"
     box_facts BRIDGE_
     echo "BRIDGE_SHIM_IS_THE_BRIDGE_RELEASES=$(cmp -s "$R/bin/boxmunge-upgrade" "$BRIDGE_SHIM" && echo yes || echo no)"

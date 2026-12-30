@@ -352,6 +352,20 @@ teardown_before_rollback() {
     send_notification "boxmunge rollback: staged releases not torn down" "$msg" 1
 }
 
+# identity_left_behind <from_version> <re-apply output>: prints what the owner
+# is told when the re-apply could not move the identity service back
+# (platform_services._apply_identity_pin's warning), or nothing. The rollback
+# is still complete: a retry of the whole of it would change nothing more. The
+# command is given here, since an older release's warning doesn't name it.
+identity_left_behind() {
+    local why
+    why="$(sed -n "/^ *WARNING: The identity service was not moved to this release's image: /{s///p;q;}" <<<"$2")"
+    [[ -n "$why" ]] || return 0
+    why="${why%% To try again: *}"
+    printf ' The platform is back on %s, but the identity service was not moved back with it. Until it is, identity backups may not run. To move it, run: sudo systemctl restart boxmunge-idp.service. Reason: %s' \
+        "$1" "${why:0:500}"
+}
+
 # complete_rollback <new_version> <from_version> <stage> <prev_slot> <count> [detail]:
 # everything after the marker. [detail] (why, when the stage alone does not
 # say) goes into the log once swapped, since before that the logging venv may
@@ -421,6 +435,13 @@ complete_rollback() {
     [[ "$rc" -eq 0 ]] || rollback_partial "$new_version" "$from_version" "$stage" "$prev_slot" \
         "re-apply of the previous release" "$rc" "$output"
 
+    # What the re-apply warned about did not stop it, so nothing else shows it.
+    local split warning
+    while IFS= read -r warning; do
+        log "Re-apply of $from_version: $warning"
+    done < <(sed -n 's/^ *\(WARNING: \)/\1/p' <<<"$output")
+    split="$(identity_left_behind "$from_version" "$output")"
+
     refresh_docs_for_slot "$prev_slot"
     restore_slot_units "$prev_slot" || true   # a refused record is logged; the rollback goes on
     # The box is back on the previous release. Drop the marker before any
@@ -440,13 +461,17 @@ complete_rollback() {
             outcome="interrupted $count times, now blocklisted"
         fi
         bm_log warn upgrade "interrupted upgrade rolled back" "{\"version\": \"$new_version\", \"interruptions\": $count}"
-        send_notification "boxmunge ROLLBACK" "Rolled back $new_version: the upgrade was interrupted ($outcome)."
+        send_notification "boxmunge ROLLBACK" "Rolled back $new_version: the upgrade was interrupted ($outcome).$split"
     else
         add_blocklist "$new_version" "$stage"
         report_failure "$new_version" "$from_version" "$stage" "$detail"
-        send_notification "boxmunge ROLLBACK" "Rolled back $new_version (stage: $stage)."
+        send_notification "boxmunge ROLLBACK" "Rolled back $new_version (stage: $stage).$split"
     fi
 
+    if [[ -n "$split" ]]; then
+        log "ROLLBACK NOTE:$split"
+        bm_log warn upgrade "the identity service was not moved back with the rollback" "{\"version\": \"$new_version\"}"
+    fi
     log "Rollback complete: reverted to $from_version"
     exit 1
 }

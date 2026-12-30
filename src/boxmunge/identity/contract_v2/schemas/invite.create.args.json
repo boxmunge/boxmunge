@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/invite.create.args.json",
+  "title": "invite.create args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
+      },
+      "description": "Optional (default []). Every entry must be an active role."
+    },
+    "realm_admin": {
+      "type": "boolean",
+      "description": "Optional (default false)."
+    },
+    "ttl_seconds": {
+      "type": "integer",
+      "minimum": 600,
+      "maximum": 1209600,
+      "description": "Optional (default 259,200, 72 hours). Range 600-1,209,600."
+    },
+    "name_hint": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Optional. 1-64 characters. Pre-fills the display name, which the invitee may change."
+    }
+  },
+  "required": [
+    "realm"
+  ],
+  "additionalProperties": false
+}
