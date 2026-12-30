@@ -3,12 +3,12 @@
 `CONTRACT.md`, `resource-budget.json`, `resource-budget.schema.json`, `schemas/` and `vectors/` are a
 copy of `contract/v2/` from the identity service repository (niobiumm), taken at:
 
-- tag: `contract-v2.11` (also the `m12` milestone tag)
-- tag object: `07858340a8233d29240795b0aabf267d40969d6a`
-- commit: `360df0fe642f5f357c456653129ced231a79261c`
-- `CONTRACT.md` sha256: `4a7f6e6743c4b91f42514f686c053bcd466114e63ef3a5067be24ed24e79bb8b`
+- tag: `contract-v2.12` (not made yet: re-pin this line, the tag object and the commit once it is)
+- tag object: none yet
+- commit: `788ea72929f4cc8fb27be327eb8c9b2d57854034`
+- `CONTRACT.md` sha256: `be5117030b6878ca69c3cd0348cb4646709a767e033c4c1b922886a120f4ab60`
 
-The copy is byte-identical to the tag, and every file was checked against the identity
+The copy is byte-identical to that commit, and every file was checked against the identity
 repository's `contract/FROZEN.sha256` before copying.
 
 Contract 2.4 adds `taken_seq` to `export.snapshot`'s result (where the copy sits in the journal),
@@ -30,6 +30,10 @@ Contract 2.10 changes no schema either: a store's `-wal` and `-shm` files stay i
 into the main file when it stops.
 Contract 2.11 changes no schema: it changes how many gate checks `front` works on at once per address,
 so that a page with many gated files loads in one go.
+Contract 2.12 adds the realm warning `intent_unreadable` (a realm's record of an operation in
+progress can't be read, so `front` refuses the whole realm), names the operation in `intent_open`,
+reports both while a realm is `starting`, and has `realm.tombstone` stop serving the realm before
+it is recorded.
 The image label `niobiumm.contract` and `health.contract` stay `2`.
 
 Do not edit these files here: a change to the contract is a new tagged version, vendored the
