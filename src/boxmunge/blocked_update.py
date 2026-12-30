@@ -6,7 +6,8 @@ may not install, because a breaking release lies between the box and it or it
 is in a new major version (boxmunge.release_selection). An ordinary release
 out of reach is not one: it gets a quiet notice (boxmunge.release_track).
 Without a word, the box would sit behind the fix indefinitely, so auto-update
-calls ``record_blocked`` whenever it has nothing to install:
+calls ``record_blocked`` on every run whose discovery had a usable answer, also
+one that goes on to install another release:
 
 - the blocked release is logged (warn) on every run;
 - a priority-1 alert goes out when the blocked version changes, and again
@@ -114,9 +115,9 @@ def _previous_alert(paths: BoxPaths) -> dict[str, Any] | None:
 
 def record_blocked(paths: BoxPaths, result: dict[str, Any],
                    *, now: datetime | None = None) -> None:
-    """Record a discovery that installs nothing, alerting on a blocked release.
+    """Record a discovery, alerting on a blocked release.
 
-    ``result`` is an up_to_date or blocklisted discover_update result.
+    ``result`` is a discover_update result that carries ``blocked``.
     """
     now = now or datetime.now(timezone.utc)
     blocked, current = result["blocked"], result["current_version"]

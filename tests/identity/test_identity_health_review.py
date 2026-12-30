@@ -108,8 +108,17 @@ def test_a_crash_in_the_journal_part_keeps_the_other_findings(box, monkeypatch):
     got = run(paths, fake)
     assert got.status == "error"
     assert "Could not check the identity journal copies: KeyError" in got.detail
-    assert got.detail.startswith("community (auth.example.com)")
-    assert "The daily gate probe last passed" in got.detail
+    # An upgrade report keeps only the start of the detail: the error, then the realms, then warnings.
+    error, realm, warning = (got.detail.index(text) for text in (
+        "Could not check the identity journal", "community (auth.example.com)", "The daily gate probe last passed"))
+    assert error == 0 and error < realm < warning
+
+
+def test_a_warning_stays_after_the_realms(box):
+    paths, fake = box
+    gate_probe_record(paths, hours=40)
+    got = run(paths, fake)
+    assert got.status == "warn" and got.detail.startswith("community (auth.example.com)")
 
 
 def test_a_crash_in_the_service_part_still_runs_the_box_and_probe_parts(box, monkeypatch, probes):

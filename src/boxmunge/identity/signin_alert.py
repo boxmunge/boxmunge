@@ -75,7 +75,12 @@ def _containers_down(paths, marker: dict | None, down: list[str], systemctl: Cal
     return Outage(what, identity_box.heal_fix(state, ", ".join(down) or "its containers"))
 
 
-def _realm_outage(paths, name: str, state: str | None, unfinished: Callable) -> Outage:
+def _realm_outage(paths, name: str, row: dict | None, unfinished: Callable) -> Outage:
+    state = row and row["state"]
+    if state == STARTING:       # by itself: the service can't check its data
+        meaning, fix = identity_box.unsettled_text(row)
+        return Outage(f"Realm {name}'s data could not be checked at several checks in a row. {meaning}", fix,
+                      starting=True, partial=True)
     restoring = None
     if state == "awaiting_finalise":
         pending = unfinished(paths)
@@ -84,7 +89,7 @@ def _realm_outage(paths, name: str, state: str | None, unfinished: Callable) -> 
     if restoring:
         fix = f"if the restore is still running, let it finish; otherwise {fix}"
     # A restore's finalise can take a quarter of an hour: slow, like a start-up.
-    return Outage(sentence, fix, starting=state == STARTING or (state == "awaiting_finalise" and restoring is not False))
+    return Outage(sentence, fix, starting=state == "awaiting_finalise" and restoring is not False)
 
 
 def _look(paths, live: dict, systemctl: Callable, statuses: Callable, client: AdminClient,
@@ -108,12 +113,12 @@ def _look(paths, live: dict, systemctl: Callable, statuses: Callable, client: Ad
                                 f"({safe_text.line(reason, 200).rstrip('.')}).",
                                 f"{identity_box.RESTART}; if that does not help, {logs(host_paths.UNIT)}")}
     if service_starting(health):
-        return {SERVICE: Outage("The identity service is still at its start-up work.",
-                                "nothing to run: it finishes by itself; if it stays so, boxmunge health says why",
-                                starting=True)}
-    states = {row["realm"]: row["state"] for row in health["realms"]}
-    return {f"realm:{name}": _realm_outage(paths, name, states.get(name), unfinished)
-            for name in sorted(live) if states.get(name) != "ready"}
+        text, fix = identity_box.start_up_text(health["warnings"])
+        return {SERVICE: Outage(f"The identity service is still at its start-up work, which normally takes seconds. {text}",
+                                fix, starting=True, partial=True)}
+    rows = {row["realm"]: row for row in health["realms"]}
+    return {f"realm:{name}": _realm_outage(paths, name, rows.get(name), unfinished)
+            for name in sorted(live) if name not in rows or rows[name]["state"] != "ready"}
 
 
 # ---- the texts ---------------------------------------------------------------------------------
@@ -131,15 +136,22 @@ def _since(entry: dict) -> str:
 
 def _paragraph(key: str, outage: Outage, entry: dict, live: dict) -> str:
     fix = outage.fix[0].upper() + outage.fix[1:]
-    return (f"{outage.what} Sign-in is down at {_where(key, live)} since {_since(entry)}. "
+    return (f"{outage.what} Sign-in {'may be' if outage.partial else 'is'} down at {_where(key, live)} since {_since(entry)}. "
             f"{fix}{'' if fix.endswith('.') else '.'}")
 
 
-def _title(due: list[str], entries: dict) -> str:
-    base = "Sign-in is still down" if all(rec.told(entries[k]) for k in due) else "Sign-in is down"
-    if SERVICE in due:
-        return base
-    return f"{base} for realm {due[0].removeprefix('realm:')}" if len(due) == 1 else f"{base} for {len(due)} realms"
+def _scope(keys: list[str]) -> str:
+    if SERVICE in keys:
+        return ""
+    return f" for realm {keys[0].removeprefix('realm:')}" if len(keys) == 1 else f" for {len(keys)} realms"
+
+
+def _title(due: list[str], entries: dict, outages: dict[str, Outage]) -> str:
+    still = " still" if all(rec.told(entries[k]) and not rec.worse(entries[k], outages[k]) for k in due) else ""
+    down, maybe = [k for k in due if not outages[k].partial], [k for k in due if outages[k].partial]
+    if not down:
+        return f"Sign-in may{still} be down{_scope(maybe)}"
+    return f"Sign-in is{still} down{_scope(down)}" + (f" and may be down{_scope(maybe)}" if maybe else "")
 
 
 def tick(paths, *, now: datetime | None = None, systemctl: Callable = idp_heal._systemctl,
@@ -166,10 +178,9 @@ def tick(paths, *, now: datetime | None = None, systemctl: Callable = idp_heal._
     new, due, ended = rec.count(doc.get("outages", {}), outages, live, now)
     if due:
         body = "\n".join([*(_paragraph(k, outages[k], new[k], live) for k in due), MORE])
-        if notify(paths, _title(due, new), body, component=COMPONENT, priority=1):
+        if notify(paths, _title(due, new, outages), body, component=COMPONENT, priority=1):
             for key in due:
-                new[key]["alerted_at"] = rec.iso(now)
-                new[key].pop("ended_at", None)
+                rec.alerted(new[key], outages[key], now)
     doc = rec.save(paths, doc, new)     # before the notice, so one that fails cannot repeat the alert
     served = {n: e for n, e in live.items() if f"realm:{n}" not in outages}
     if SERVICE in ended and any(not rec.told(new[k]) for k in outages):
@@ -178,8 +189,8 @@ def tick(paths, *, now: datetime | None = None, systemctl: Callable = idp_heal._
         ended.remove(SERVICE)        # its realms' own alerts and notices cover it
         del new[SERVICE]
     if ended:
-        body = " ".join(f"Sign-in works again at {_where(k, served if k == SERVICE else live)}; "
-                        f"it had been down since {_since(new[k])}." for k in ended)
+        body = " ".join(f"Sign-in works again at {_where(k, served if k == SERVICE else live)}; it "
+                        f"{'may have' if new[k].get('partial') else 'had'} been down since {_since(new[k])}." for k in ended)
         if notify(paths, "Sign-in works again", body, component=COMPONENT):
             for key in ended:
                 del new[key]

@@ -217,6 +217,7 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     try:
         from boxmunge.platform_services import restart
         restart(paths, tolerate_ui_failure=True)
+        _repeat_identity_jobs(paths)    # before the timers: they start a health run
         started, disabled = SystemdTimers().restart_enabled()
     except (ControlError, DockerError, subprocess.TimeoutExpired, OSError, ValueError, StateError) as e:
         return _gate_failed(paths, UpgradeGateError(f"refreshing the platform services and timers failed: {e}"))
@@ -226,6 +227,19 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
         print(f"  WARNING: Not started (not enabled): {', '.join(disabled)}", file=sys.stderr)
     _update_dashboard(paths)
     return 0
+
+
+def _repeat_identity_jobs(paths: BoxPaths) -> None:
+    """An identity gate probe or journal run that failed earlier, run once more
+    now that the services are on this release: the shim's health check comes next
+    and judges what is on record. Never fails the upgrade by itself."""
+    from boxmunge.identity.apply_recheck import repeat_failed
+    try:
+        repeat_failed(paths)
+    except Exception as e:  # noqa: BLE001 -- whatever stays on record, health judges
+        log_error("identity-recheck", f"upgrade could not repeat the failed identity jobs: {e!r}", paths)
+        print(f"  WARNING: the failed identity jobs were not run again ({type(e).__name__}: {e}); "
+              f"the upgrade goes on, and health judges what they recorded", file=sys.stderr)
 
 
 def _without_idle_identity_timers(disabled: list[str]) -> list[str]:

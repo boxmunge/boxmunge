@@ -70,6 +70,22 @@ def test_undelivered_alert_retries_next_run(box, sent):
     assert len(sent.calls) == 2 and read_manual(box) is not None
 
 
+def test_an_undelivered_notice_keeps_the_record_of_the_one_before(box, sent):
+    record_manual(box, _result(_manual()), now=T0)
+    before = read_manual(box)
+    sent.delivered["ok"] = False
+    record_manual(box, _result(_manual("0.12.1")), now=T0)
+    assert read_manual(box) == before
+
+
+def test_nothing_is_sent_that_could_not_be_recorded(box, sent):
+    """Or it would go out again on every run."""
+    with patch("boxmunge.manual_update.atomic_write_text", side_effect=OSError("disk full")), \
+            pytest.raises(OSError):
+        record_manual(box, _result(_manual()), now=T0)
+    assert sent.calls == []
+
+
 def test_new_version_alerts_again(box, sent):
     record_manual(box, _result(_manual("0.12.0")), now=T0)
     record_manual(box, _result(_manual("0.13.0")), now=T0)

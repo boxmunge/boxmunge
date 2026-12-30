@@ -51,7 +51,7 @@ def _entries(paths: BoxPaths) -> dict[str, dict[str, Any]]:
             if not isinstance(entry["disagreed_runs"], int):
                 raise ValueError("disagreed_runs is not a number")
         return entries
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         raise KevHistoryError(f"cannot read the KEV source history {path}: {e!r}") from e
 
 

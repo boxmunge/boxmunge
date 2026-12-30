@@ -15,7 +15,8 @@ Each tick reads `health` and:
 What it did is in the state record (backup_store `state.json`), which root's
 health check reads: the last export, each realm's exported head and last
 snapshot, retention errors, failed snapshots, and an off-box copy that
-failed. Health itself never exports. While the identity service is finishing its
+failed. A failure stays on record until the same work succeeds: a run that did not get to it
+marks it `not_retried`. Health itself never exports. While the identity service is finishing its
 start-up work a run leaves snapshots and the export to the next one. After each run an
 image switch left pending by that work is finished (switch_finish). The systemd unit runs only while the
 identity service is enabled (its ConditionPathExists names the enablement link).
@@ -44,6 +45,9 @@ SNAPSHOT_BUDGET = timedelta(minutes=5)
 # age runs in the system container (SystemContainerError, BackupError for a missing key).
 TICK_ERRORS = (IdentityRefusal, CollectError, JournalCopyError, RootDirError, OSError, SystemContainerError,
                BackupError)
+# How the messages in `failures` begin: _work tells by them what failed (also in 0.14.0's records).
+EXPORT_FAILED = "journal.export failed: "
+STOPPED = "The identity backup run stopped: "
 NO_OFFBOX_WARNING = ("No off-box destination is configured (backup_remote), so the identity journals are kept "
                      "on this box only: a restore onto a rebuilt box will need accept_journal_gap and loses "
                      "revocations made after the last backup copied elsewhere.")
@@ -72,18 +76,42 @@ def tick(backups: Backups) -> tuple[dict | None, list[str]]:
         return None, [f"Skipped: {exc}"]
 
 
+def _work(failure: dict) -> str | None:
+    """Which work a recorded failure is about: a realm's daily snapshot ("snapshot <realm>"), the
+    "export" or the whole "run". None for what every run says afresh: `unnamed` journals, and a
+    configuration that couldn't be read, which a run that started has read."""
+    if failure["realm"] is not None:
+        return f"snapshot {failure['realm']}"
+    message = failure["message"]
+    return "export" if message.startswith(EXPORT_FAILED) else "run" if message.startswith(STOPPED) else None
+
+
+def _not_retried(earlier: list[dict], tried: set[str], realms: dict) -> list[dict]:
+    """The earlier failures of work this run did not try, but for a realm that is gone."""
+    return [{**f, "not_retried": True} for f in earlier
+            if (work := _work(f)) is not None and work not in tried and (f["realm"] is None or f["realm"] in realms)]
+
+
 def _tick(backups: Backups) -> tuple[dict, list[str]]:
     now = backups.now()
     state = {**empty_state(), **backups.store.read_json(STATE, empty_state())}   # `unnamed` is new in 0.14
     backups.load(state)
     lines: list[str] = []
     failures: list[dict] = []
+    tried: set[str] = set()     # the work (_work) this run did, whatever came of it
     try:
-        _collect(backups, state, now, lines, failures)
+        _collect(backups, state, now, lines, failures, tried)
         for removed in backups.prune():
             lines.append(f"Pruned {removed}.")
     except TICK_ERRORS as exc:
-        failures.append({"realm": None, "message": f"The identity backup run stopped: {exc}"})
+        tried.add("run")
+        failures.append({"realm": None, "message": f"{STOPPED}{exc}"})
+    if "export" not in tried:
+        state["errors"] = [{**e, "not_retried": True} for e in state["errors"]]
+    if state["unnamed"]:        # said at every run until an export names them
+        failures.append({"realm": None, "message": state["unnamed"]["message"],
+                         **({} if "export" in tried else {"not_retried": True})})
+    failures += _not_retried(state["failures"], tried, state["realms"])
     before = len(backups.errors)
     state["sync_error"] = backups.ship()
     state["errors"] = state["errors"] + backups.errors[before:]
@@ -107,7 +135,7 @@ def _instance_behind(backups: Backups, state: dict) -> bool:
 
 
 def _snapshots(backups: Backups, state: dict, rows: list[dict], now: datetime, lines: list[str],
-               failures: list[dict]) -> bool:
+               failures: list[dict], tried: set[str]) -> bool:
     """The daily snapshots that are due, within SNAPSHOT_BUDGET; whether any was taken. A realm
     whose snapshot failed in the last run comes after the others, so slow failures never keep
     the rest waiting."""
@@ -122,6 +150,7 @@ def _snapshots(backups: Backups, state: dict, rows: list[dict], now: datetime, l
             lines.append(f"Snapshots took over {SNAPSHOT_BUDGET.seconds // 60} minutes, so the next runs take the "
                          f"rest: {', '.join(due[i:])}.")
             break
+        tried.add(f"snapshot {realm}")
         try:
             record = backups.snapshot(realm, "daily")
         except TICK_ERRORS as exc:
@@ -132,7 +161,8 @@ def _snapshots(backups: Backups, state: dict, rows: list[dict], now: datetime, l
     return snapped
 
 
-def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], failures: list[dict]) -> None:
+def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], failures: list[dict],
+             tried: set[str]) -> None:
     health = backups.idp.call("health", {})
     if service_starting(health):
         lines.append("The identity service is still finishing its start-up work: the next run takes what is due.")
@@ -142,26 +172,26 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
     for row in health["realms"]:
         known.setdefault(row["realm"], {"realm_id": row["realm_id"], "exported_seq": None,
                                         "exported_hash": None, "exported_at": None, "snapshot_at": None})
-    snapped = _snapshots(backups, state, health["realms"], now, lines, failures)
+    snapped = _snapshots(backups, state, health["realms"], now, lines, failures, tried)
     advanced = [r["realm"] for r in health["realms"]
                 if known[r["realm"]]["exported_seq"] is None or r["journal_last_seq"] > known[r["realm"]]["exported_seq"]]
     # A realm health no longer lists was retired: its tombstone is a new line in the
     # instance journal, which health doesn't report, so the export is due now.
     retired = sorted(set(known) - {r["realm"] for r in health["realms"]})
-    if not (snapped or advanced or retired or _instance_behind(backups, state)
+    owed = any(_work(f) == "export" for f in state["failures"])     # the last one failed
+    tried.add("run")
+    if not (snapped or advanced or retired or owed or _instance_behind(backups, state)
             or _due(state["last_export_at"], now, EXPORT_EVERY)):
-        if state["unnamed"]:        # still unnamed: said at every run until an export names them
-            failures.append({"realm": None, "message": state["unnamed"]["message"]})
         return
+    tried.add("export")
     backups.errors = []
     try:
         exported = backups.export_journals(by_id)
     except UnnamedJournals as exc:      # the others were stored: recorded as far as it got
         state["unnamed"] = {"realm_ids": exc.realm_ids, "message": str(exc)}
-        failures.append({"realm": None, "message": str(exc)})
         exported = exc.exported
     except TICK_ERRORS as exc:
-        failures.append({"realm": None, "message": f"journal.export failed: {exc}"})
+        failures.append({"realm": None, "message": f"{EXPORT_FAILED}{exc}"})
         return
     else:
         state["unnamed"] = None
@@ -178,10 +208,12 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
 
 
 def record_failure(store, message: str) -> None:
-    """A run that couldn't start (its configuration can't be read): recorded for health."""
+    """A run that couldn't start (its configuration can't be read): recorded for health, before
+    the failures of the work it didn't get to."""
     with store.lock(0, "the identity journal tick"):
         state = store.read_json(STATE, empty_state())
-        state["failures"] = [{"realm": None, "message": message}]
+        state["failures"] = [{"realm": None, "message": message},
+                             *_not_retried(state["failures"], set(), state["realms"])]
         store.write_json(STATE, state)
 
 
@@ -241,7 +273,11 @@ def main() -> int:
     for warning in state["sync_warnings"]:
         print(f"WARNING: {warning}", file=sys.stderr)
     unfinished = _finish_switch(backups)
-    problems = unfinished + [f["message"] for f in state["failures"]] + [e["message"] for e in state["errors"]]
+    for failure in state["failures"]:
+        if failure.get("not_retried"):      # logged as an error by the run it happened in
+            print(f"WARNING: Not retried in this run, so still on record: {failure['message']}", file=sys.stderr)
+    problems = (unfinished + [f["message"] for f in state["failures"] if not f.get("not_retried")]
+                + [e["message"] for e in state["errors"]])
     if state["sync_error"]:
         problems.append(state["sync_error"])
     for problem in problems:

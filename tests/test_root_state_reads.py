@@ -52,7 +52,7 @@ from boxmunge.blocked_update import read_blocked_state
 from boxmunge.commands.security_scan_inputs import project_suppressions_path
 from boxmunge.container_update_targets import TargetStateError, read_target_state
 from boxmunge.cve import (
-    autofix_record, breaker, exploited, fix_grace, kev, kev_enisa, kev_source_history,
+    autofix_record, breaker, exploited, fix_grace, kev, kev_corrections, kev_enisa, kev_source_history,
     kev_watch_state, kev_withdrawals, quarantine, scan_cache, scan_state, suppression_record,
     suppressions,
 )
@@ -369,6 +369,10 @@ READERS = [
     Reader("overlay stamp", lambda p: p.project_compose_override(P),
            "# boxmunge overlay generation 1, written by 0.12.1 (generated)\nservices: {}\n",
            lambda p: overlay_stamp.read_stamp(p, P)),
+    Reader("kev_corrections", lambda p: p.kev_refresh,
+           {"sources": {"https://eu.example/dump": {"missing": {}, "failed": {
+               "at": ISO, "why": "HTTP 503", "refused": False, "advice": "", "cause": ""}, "told": {}}}},
+           lambda p: kev_corrections.last_failure(p, "https://eu.example/dump").why),
     Reader("kev_source_history", lambda p: p.kev_sources,
            {"sources": {"https://cisa.example/kev.json":
                         {"released_at": ISO, "disagreed_runs": 0}}},

@@ -88,7 +88,7 @@ def _write(paths: BoxPaths, version: str, alerted_at: str) -> None:
 def record_manual(paths: BoxPaths, result: dict[str, Any],
                   *, now: datetime | None = None) -> None:
     """Announce ``result["track"]`` or, without one, ``result["manual"]``
-    once; clear what no longer applies. An answer that does not say whether
+    once, and only if that can be recorded; clear what no longer applies. An answer that does not say whether
     there is a newer track leaves the recorded one as it is.
 
     ``result`` is any non-error discover_update result. Raises OSError when
@@ -112,12 +112,19 @@ def record_manual(paths: BoxPaths, result: dict[str, Any],
     previous = _previous(paths)
     if previous is not None and previous["version"] == version:
         return
+    # Written before sending: a notice that cannot be recorded would go out
+    # again on every run. The record has no way to say "not delivered yet"
+    # (older releases read it), so an undelivered one puts the old record back.
+    _write(paths, version, now.isoformat())
     message = notice_text(version)
     print(f"NOTE: {message}")
     if notify(paths, f"{version} needs a manual upgrade", f"{message}\n{manual['url']}",
               component=COMPONENT, priority=-1):
-        _write(paths, version, now.isoformat())
         log_operation(COMPONENT, f"Alert sent: {message}", paths, detail={"version": version})
     else:
+        if previous is None:
+            paths.platform_manual_update.unlink()
+        else:
+            _write(paths, previous["version"], previous["alerted_at"])
         log_warning(COMPONENT, f"Alert not delivered ({message}); retrying on the next run",
                     paths)

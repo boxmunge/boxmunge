@@ -3,8 +3,8 @@
 
 Root-only (root_health.ROOT_CHECKS): realms.json, the admin socket and the
 gate probe's record are root's. skip on a box with no identity; otherwise one
-line per realm ("community (auth.example.com): forum, shop, 41 users, ok")
-followed by whatever is wrong, each with its fix. Reads only: it asks the
+line per realm ("community (auth.example.com): forum, shop, 41 users, ok"),
+with errors before them and warnings after, each with its fix. Reads only: it asks the
 service for `health` and `realm.list`, and never exports, mints or changes.
 No secret and no user name is ever read, so none can appear.
 """
@@ -156,9 +156,10 @@ def _instance_warning(w: dict, found: _Findings) -> None:
                   "list its data directory and move aside, after a backup, the store files that belong to no realm")
     elif code == "journal_space_low":
         # warn, not error: a new error in probation rolls the upgrade back, which frees no disk.
-        found.add("warn", f"The disk holding the identity journals is low on space, so {_GRANTS_REFUSED} in every "
-                          f"realm ({w['message']})",
-                  "free space on that disk or grow it; the identity service then resumes by itself")
+        # One code for both causes; only the service's message says which, with the numbers it has.
+        found.add("warn", f"The disk holding the identity journals is low on space, or its free space could not be "
+                          f"measured, so {_GRANTS_REFUSED} in every realm ({w['message']})",
+                  "do what the message in brackets says; the identity service then resumes by itself")
     elif code == "signer_audit_counts_only":
         found.add("warn", "The identity service's signing log is full, so it records totals instead of each "
                           f"signature. Sign-in keeps working ({w['message']})",
@@ -173,8 +174,8 @@ def _instance_warning(w: dict, found: _Findings) -> None:
 
 def not_serving(realm: str, state: str | None, restoring: bool | None = None) -> tuple[str, str]:
     """What is wrong with a live realm and what the owner does about it, in one sentence each:
-    `state` is its state in the service's health (any state of the contract but `ready`), or None
-    when the service does not have it. `restoring`: the owner's restore of it is known unfinished
+    `state` is its state in the service's health (any state of the contract but `ready` and
+    `starting`, see identity_box.unsettled_text), or None when the service does not have it. `restoring`: the owner's restore of it is known unfinished
     (True), known not to be (False), or not known (None), for `awaiting_finalise`."""
     if state is None:
         return f"Realm {realm} is in boxmunge's records but the identity service does not have it.", _reconcile(realm)
@@ -189,9 +190,6 @@ def not_serving(realm: str, state: str | None, restoring: bool | None = None) ->
                 f"The identity service tries again at every start.", identity_box.ROLLBACK)
     if state == identity_start_up.START_UP_FAILED:
         return identity_start_up.set_aside_text(realm), identity_start_up.set_aside_fix(_restore(realm))
-    if state == "starting":
-        return (f"Realm {realm} is still starting, so sign-in to it is paused until it is done.",
-                "nothing to run: it finishes by itself; if it stays so, boxmunge health says why")
     if state != "awaiting_finalise":   # a state a later contract adds: said plainly, never a crash
         return f"Realm {realm} is {state.replace('_', ' ')} and is not serving sign-ins.", _restore(realm)
     again = f"{_restore(realm, '<snapshot>')} (without a snapshot it lists them)"
@@ -503,5 +501,8 @@ def check_identity(paths: BoxPaths, *, client: AdminClient | None = None,
 
 
 def _report(lines: list[str], found: _Findings) -> HealthCheck:
-    detail = " | ".join(lines + found.notes + [text for _, text in found.items])
+    """Errors first: an upgrade report keeps only the start of the detail (health_judge, health.sh)."""
+    errors = [text for status, text in found.items if status == "error"]
+    rest = [text for status, text in found.items if status != "error"]
+    detail = " | ".join(errors + lines + found.notes + rest)
     return HealthCheck(NAME, found.status, detail)

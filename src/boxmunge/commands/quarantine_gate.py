@@ -39,7 +39,7 @@ from boxmunge import docker_containers
 from boxmunge.caddy_journal import MAX_SITE_BYTES
 from boxmunge.commands.deploy_images import candidate_name
 from boxmunge.commands.kev_acceptance import accept_at_gate, gate_exits
-from boxmunge.commands.kev_withdrawal import gate_hold
+from boxmunge.commands.kev_withdrawal import gate_hold, withdrawal_hold
 from boxmunge.commands.release_findings import finding_lines, upcoming_lines
 from boxmunge.commands.security_scan_core import ProjectScan, audit_targets
 from boxmunge.commands.security_scan_inputs import (
@@ -52,7 +52,7 @@ from boxmunge.cve.exploited import load_exploited
 from boxmunge.cve.kev import KevCatalog, load_kev
 from boxmunge.cve.lift_rule import ACCEPT_FLAG, KevLiftCheck, check_exploited_for_lift
 from boxmunge.cve.policy_explain import HARDENING_UPCOMING_FIX, hardening_cause
-from boxmunge.cve.policy import Disposition
+from boxmunge.cve.policy import Disposition, ProjectDecision
 from boxmunge.cve.quarantine import (
     QuarantineError, checked_quarantine_record, is_quarantined, lift_quarantine,
     read_quarantine_state, reassert_quarantine, recorded_exploited_by,
@@ -164,6 +164,7 @@ class Clearance:
     at_risk: tuple[str, ...]
     kev_gap: str | None = None  # cleared on a stale KEV catalog: what was not checked
     kev_accepted: str | None = None  # the no-usable-catalog refusal the operator accepted
+    decisions: tuple[ProjectDecision, ...] = ()  # judged again just before the lift
 
     def relaxed(self) -> list[str]:
         """What the release loosened against the policy at quarantine time."""
@@ -305,7 +306,8 @@ def clear_release(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, An
             f"{project} --until <YYYY-MM-DD> --reason <text>`; a CISA KEV finding cannot "
             f"be suppressed) and deploy again."])
     # Staging lifts nothing; the promote is judged again.
-    held = None if target.staging else gate_hold(paths, project, scan.decisions)
+    held = None if target.staging else gate_hold(
+        paths, project, scan.decisions, accept_unreadable=kev.unreadable is not None)
     if held:
         raise QuarantineRefused(held)
     today = datetime.now(timezone.utc).date()
@@ -332,7 +334,7 @@ def clear_release(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, An
         project, target.compose_project, cve,
         {n: (starts[n].final_ref, ids[n]) for n in starts}, profile, meta.policy(), before,
         tuple(finding_lines(scan, services, Disposition.STILL_RUNNING_AT_RISK)),
-        kev_check.gap, accepted)
+        kev_check.gap, accepted, scan.decisions)
 
 
 def require_unchanged(paths: BoxPaths, clearance: Clearance) -> None:
@@ -499,6 +501,10 @@ def lift_after_deploy(paths: BoxPaths, project: str, ref: str, clearance: Cleara
             raise
 
     try:
+        held = withdrawal_hold(paths, project, clearance.decisions,
+                               accept_unreadable=clearance.kev_accepted is not None)
+        if held is not None:
+            raise QuarantineError(held)
         policies = _release_policies(paths, project, _verify_running(paths, clearance, component))
         site_path = paths.project_caddy_site(project)
         try:

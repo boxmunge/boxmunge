@@ -94,10 +94,9 @@ class EndpointContractError(ValueError):
 
 
 # What makes GitHub unusable: network failures and timeouts (URLError and
-# socket timeouts are OSErrors), malformed HTTP responses, undecodable bodies,
-# and responses that break the contract.
-_SOURCE_ERRORS = (OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError,
-                  EndpointContractError)
+# socket timeouts are OSErrors), malformed HTTP responses, and responses that
+# break the contract (a body that cannot be decoded is one).
+_SOURCE_ERRORS = (OSError, http.client.HTTPException, EndpointContractError)
 
 
 class _RedirectTracker(urllib.request.HTTPRedirectHandler):
@@ -161,7 +160,7 @@ def _endpoint_answer(deadline: Deadline, opener: urllib.request.OpenerDirector,
         raise EndpointContractError(f"its answer broke off while being read ({why})") from e
     try:
         return json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+    except ValueError as e:     # malformed, not UTF-8, or a number too long to read
         raise EndpointContractError(f"its answer is not JSON ({e})") from e
 
 
@@ -341,7 +340,10 @@ def _github_releases() -> list[Any]:
                 raise EndpointContractError(
                     f"its answer is larger than {GITHUB_MAX_BYTES} bytes")
             budget -= len(raw)
-            page = json.loads(raw)
+            try:
+                page = json.loads(raw)
+            except ValueError as e:     # as in _endpoint_answer
+                raise EndpointContractError(f"its release list is not JSON ({e})") from e
             if not isinstance(page, list):
                 raise EndpointContractError("GitHub releases response is not a list")
             releases.extend(page)
@@ -383,7 +385,9 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
     ``held`` (the versions held: by the service's circuit breaker, or by
     ``[held]`` in a GitHub release title) when it is not empty. A github
     result, and an error the service caused, also carry ``endpoint_error``
-    (why the endpoint was not used).
+    (why the endpoint was not used). An error found after a usable answer (the
+    offer is held, or the blocklist cannot be read) carries ``current_version``,
+    ``blocked`` and ``source``: a security release out of reach is still known.
     """
     if mode not in MODES:
         raise ValueError(f"unknown discovery mode {mode!r}; expected one of {MODES}")
@@ -415,6 +419,7 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
                     "message": f"Cannot use boxmunge.dev ({why}) or GitHub "
                                f"({line(str(gh), _DETAIL_LIMIT)})"}
     meta = {"current_version": current, **reading, **meta}
+    known = {key: meta[key] for key in ("current_version", "blocked", "source")}
     if held:
         meta["held"] = held
 
@@ -423,7 +428,7 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
         by = ("the version-check circuit breaker" if meta["source"] == "endpoint"
               else "its GitHub release title ([held]; the version-check service could "
                    "not be reached)")
-        return {"action": "error", "message": (
+        return {"action": "error", **known, "message": (
             f"Release {version} is held by {by} (withdrawn as broken); not installing "
             f"it. It is offered again once the hold is reset. "
             f"To install it deliberately anyway: `upgrade --target {version}` (as root, "
@@ -435,7 +440,7 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
     try:
         blocklisted = is_blocklisted(paths, candidate["version"])
     except UpgradeStateError as e:
-        return {"action": "error", "message": f"Cannot read the upgrade blocklist: {e}"}
+        return {"action": "error", **known, "message": f"Cannot read the upgrade blocklist: {e}"}
     if blocklisted:
         return {"action": "blocklisted", "version": candidate["version"],
                 "class": candidate["class"], **meta}

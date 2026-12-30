@@ -4,7 +4,9 @@
 upgrade-root/identity-signin.json is root's and keeps, per outage key, `looks` (counted looks in a
 row, stopping at LOOKS_STARTING so a steady outage writes nothing), `looked_at` (the last counted
 look: two runs of the tick seconds apart count once), `since`, `alerted_at` (null until an alert
-was delivered) and, once an alerted outage has ended, `ended_at` until its "works again" notice
+was delivered), `partial` (true when the last alert only said that sign-in may be down; else
+absent), `worse_since` (the first look of the row that found sign-in down after such an alert)
+and, once an alerted outage has ended, `ended_at` until its "works again" notice
 is delivered. It is not scoped to a release, so an upgrade does not restart a count. Later keys
 are kept; a damaged record is an error that names the file, never read as empty.
 """
@@ -33,6 +35,7 @@ class Outage:
     what: str
     fix: str
     starting: bool = False   # the slower kind: it counts to LOOKS_STARTING
+    partial: bool = False    # sign-in goes on where the data is already up to date
 
 
 def _damaged(paths, why: str) -> StateError:
@@ -55,7 +58,9 @@ def _problem(entry) -> str | None:
         return "each entry needs looks, since, looked_at and alerted_at"
     if type(entry["looks"]) is not int or entry["looks"] < 0:
         return "looks is not a count"
-    for key in (*_TIMES, "alerted_at", "ended_at"):
+    if type(entry.get("partial", True)) is not bool:
+        return "partial is not true or false"
+    for key in (*_TIMES, "alerted_at", "ended_at", "worse_since"):
         if key in entry and not (_is_time(entry[key]) or (entry[key] is None and key == "alerted_at")):
             return f"{key} is not a time with a time zone"
     return None
@@ -91,6 +96,21 @@ def told(entry: dict) -> bool:
     return entry["alerted_at"] is not None and "ended_at" not in entry
 
 
+def worse(entry: dict, outage: Outage) -> bool:
+    """The last alert said that sign-in may be down, and now it is."""
+    return entry.get("partial", False) and not outage.partial
+
+
+def alerted(entry: dict, outage: Outage, now: datetime) -> None:
+    """An alert of this outage was delivered."""
+    entry["alerted_at"] = iso(now)
+    entry.pop("ended_at", None)
+    entry.pop("partial", None)
+    entry.pop("worse_since", None)
+    if outage.partial:
+        entry["partial"] = True
+
+
 def _over(entry: dict) -> bool:
     """The entry's latest outage has ended (`ended_at` of an earlier one is older than `since`)."""
     return "ended_at" in entry and utc(entry["since"]) <= utc(entry["ended_at"])
@@ -113,8 +133,17 @@ def count(old: dict, outages: dict[str, Outage], live: dict, now: datetime) -> t
                                                   or now - utc(entry["looked_at"]) >= LOOK_GAP):
             entry |= {"looks": entry["looks"] + 1, "looked_at": stamp}
         new[key] = entry
-        if entry["looks"] >= (LOOKS_STARTING if outage.starting else LOOKS) and (
-                not told(entry) or now - utc(entry["alerted_at"]) >= REPEAT):
+        needed = LOOKS_STARTING if outage.starting else LOOKS
+        if told(entry) and worse(entry, outage):
+            # Its looks start again: one of them may only have met a restart, which the alert advises.
+            since = utc(entry.setdefault("worse_since", stamp))
+            if since > now or now - since >= (needed - 1) * LOOK_GAP:
+                due.append(key)
+            continue
+        entry.pop("worse_since", None)
+        if entry["looks"] >= needed and (
+                not told(entry) or utc(entry["alerted_at"]) > now   # stored by a wrong clock
+                or now - utc(entry["alerted_at"]) >= REPEAT):
             due.append(key)
     for key, entry in old.items():
         if key in outages or (key != SERVICE and key.removeprefix("realm:") not in live):

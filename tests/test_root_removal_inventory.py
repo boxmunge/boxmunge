@@ -91,7 +91,7 @@ ALLOWED: dict[str, tuple[int, str]] = {
     "fail2ban_trust.py:_clear_scratch": (1, "real directories named .boxmunge-fail2ban-* in root's /etc: only root makes entries there"),
     "fail2ban_trust.py:_proven_text": (2, "a private copy it made with mkdtemp in root's /etc: only root writes there"),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
-    "manual_update.py:record_manual": (3, _DIRECT_CHILD),
+    "manual_update.py:record_manual": (4, _DIRECT_CHILD),
     "upgrade_state.py:clear_probation": (1, _DIRECT_CHILD),
     "commands/auto_update_cmd.py:run_auto_update": (1, "upgrade-root/, root's alone (0700)"),
     "userns/images.py:remove_tars": (1, _USERNS),
