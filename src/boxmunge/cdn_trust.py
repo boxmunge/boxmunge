@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.config import ConfigError, load_config
 from boxmunge.config_values import cdn_problem
-from boxmunge.crowdsec_files import sync_file
+from boxmunge.crowdsec_files import restorer, sync_file
 from boxmunge.docker import (
     CaddyConfigRejected, DockerError, caddy_config_lock, caddy_reload_locked,
 )
@@ -215,9 +215,15 @@ def apply(paths: BoxPaths, *, allowlist: Path = ALLOWLIST) -> list[str]:
     except OSError as e:
         raise CdnTrustError(f"cannot write {paths.caddyfile}: {e}") from e
     try:
+        put_back = restorer(allowlist)
         if _apply_allowlist(trust, allowlist):
             changed.append("CrowdSec's CDN allowlist")
-            subprocess.run(["systemctl", "reload", "crowdsec"], check=True, timeout=60)
+            try:
+                subprocess.run(["systemctl", "try-reload-or-restart", "crowdsec"], check=True,
+                               timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                put_back()   # left there, it would match next time and never be loaded
+                raise
     except (OSError, subprocess.SubprocessError) as e:
         raise CdnTrustError(f"CrowdSec's allowlist {allowlist} was not applied: {e}") from e
     return changed

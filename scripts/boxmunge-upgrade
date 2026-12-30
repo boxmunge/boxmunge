@@ -392,8 +392,9 @@ upgrade_to() {
     health_run 60 "$baseline"
     case "${HEALTH_VERDICT%% *}" in
         failed)
-            log "New health errors after the swap: ${HEALTH_VERDICT#failed }"
-            do_rollback "$version" "$from_version" "health_immediate" "$prev_slot" "new_health_errors: ${HEALTH_VERDICT#failed }" ;;
+            log "New health errors after the swap: ${HEALTH_VERDICT#failed } ($HEALTH_DETAILS)"
+            do_rollback "$version" "$from_version" "health_immediate" "$prev_slot" \
+                "new_health_errors: ${HEALTH_VERDICT#failed } ($HEALTH_DETAILS)" ;;
         ok) [[ "$HEALTH_VERDICT" == ok ]] \
                 || log "WARN: health errors that were there before the upgrade, not counted against $version: ${HEALTH_VERDICT#ok }" ;;
         *) log "WARN: the health check after the swap gave no verdict ($HEALTH_VERDICT); the probation checks again" ;;
@@ -433,6 +434,7 @@ write_probation(BoxPaths(), os.environ['BM_VERSION'], os.environ['BM_PREV_SLOT']
     else
         log "Upgrade to $version complete, probation started"
     fi
+    [[ -z "$SIGN_IN_STOPS" ]] || log "WARN: $SIGN_IN_STOPS"
     exit 0
 }
 

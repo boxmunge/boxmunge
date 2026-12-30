@@ -393,11 +393,10 @@ def _realm_ids(paths) -> dict[str, str]:
     return {name: entry["id"] for name, entry in data["realms"].items() if entry["state"] != "retired"}
 
 
-def prepare(paths) -> str | None:
-    """install.sh: pull and check the pinned image on a box running the service,
-    so an upgrade stops before its swap when the image can't be had or trusted."""
-    if systemctl("is-enabled", "--quiet", host_paths.UNIT) != 0:
-        return None
+def prepare(paths) -> str:
+    """install.sh, on a box using the service (bootstrap/identity-in-use.sh decides):
+    pull and check the pinned image, so an upgrade stops before its swap when the
+    image can't be had or trusted."""
     verified = ensure_image(paths, box_pin(), _release())
     return f"Identity service image {verified.version} ({verified.digest[:19]}…) is ready."
 
@@ -542,7 +541,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     paths = BoxPaths()
     try:
-        out = start(paths) if args == ["start"] else [line for line in [prepare(paths)] if line]
+        out = start(paths) if args == ["start"] else [prepare(paths)]
     except start_errors() + (StateError,) as exc:
         from boxmunge.log import log_error
         log_error("identity", str(exc), paths)

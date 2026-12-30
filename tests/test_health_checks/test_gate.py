@@ -199,7 +199,7 @@ def test_upgrade_service_refresh_leaves_crash_loop_for_health(paths, docker, mon
     docker(status="restarting", restarts=3, restarting=True)
     monkeypatch.setattr(platform_services, "_systemctl", lambda *args:
                         subprocess.CompletedProcess(args, 0, ""))
-    monkeypatch.setattr(platform_services, "docker", lambda *args: None)
+    monkeypatch.setattr(platform_services.gate_start, "recreate", lambda *args: None)
     monkeypatch.setattr(gate_health, "wait_running", lambda *args:
                         pytest.fail("upgrade service refresh must not wait for the gate"))
     restart_services(paths)

@@ -66,6 +66,7 @@ from boxmunge.commands.aide_rebaseline_cmd import cmd_aide_rebaseline
 from boxmunge.commands.kev_prime_cmd import cmd_kev_prime
 from boxmunge.commands.hold_cmd import cmd_hold
 from boxmunge.commands.retention_apply_cmd import cmd_retention_apply
+from boxmunge.commands.trust_ip_cmd import cmd_trust_ip
 from boxmunge.commands.unban_cmd import cmd_unban
 from boxmunge.commands.access_cmd import cmd_access
 from boxmunge.commands.access_helper_cmd import cmd_access_helper
@@ -166,6 +167,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_aide-rebaseline": cmd_aide_rebaseline,
     "retention-apply": cmd_retention_apply,
     "hold": cmd_hold,
+    "trust-ip": cmd_trust_ip,
     "unban": cmd_unban,
     "access": cmd_access,
     "retention": cmd_retention,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
+from typing import Callable
 
 
 def sync_file(path: Path, text: str | None) -> bool:
@@ -23,3 +25,28 @@ def sync_file(path: Path, text: str | None) -> bool:
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
     return True
+
+
+def restorer(path: Path) -> Callable[[], None]:
+    """A function that puts `path` back as it is now: absent, a symlink, or a
+    file with this content and mode."""
+    if path.is_symlink():
+        target = os.readlink(path)
+
+        def restore() -> None:
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.unlink(missing_ok=True)
+            tmp.symlink_to(target)
+            os.replace(tmp, path)
+    elif path.exists():
+        body, mode = path.read_bytes(), stat.S_IMODE(path.stat().st_mode)
+
+        def restore() -> None:
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_bytes(body)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+    else:
+        def restore() -> None:
+            path.unlink(missing_ok=True)
+    return restore

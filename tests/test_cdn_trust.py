@@ -270,3 +270,28 @@ def test_gate_on_a_cdn_trusted_box_forwards_the_resolved_client_address(box):
     site = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64, {})
     assert site.count("header_up X-Real-IP {client_ip}") == 3
     assert "header_up X-Real-IP {remote_host}" not in site
+
+
+def test_a_failed_crowdsec_reload_puts_the_allowlist_back_so_the_next_run_reloads(tmp_path, monkeypatch) -> None:
+    import subprocess
+    allowlist = tmp_path / "s02-enrich" / "cdn.yaml"
+    allowlist.parent.mkdir()
+    monkeypatch.setattr(cdn_trust, "load_config", lambda *a, **k: {})
+    monkeypatch.setattr(cdn_trust, "cdn_trust", lambda c: object())
+    monkeypatch.setattr(cdn_trust, "http3_enabled", lambda c: True)
+    monkeypatch.setattr(cdn_trust, "_apply_caddyfile", lambda *a: False)
+    monkeypatch.setattr(cdn_trust, "allowlist_text", lambda t: "new\n")
+
+    def fail(argv, **k):
+        raise subprocess.CalledProcessError(1, argv)
+    monkeypatch.setattr(cdn_trust.subprocess, "run", fail)
+    for before in (None, "old\n"):
+        if before:
+            allowlist.write_text(before)
+        for _ in range(2):
+            with pytest.raises(cdn_trust.CdnTrustError, match="was not applied"):
+                cdn_trust.apply(object(), allowlist=allowlist)
+            assert (allowlist.read_text() if allowlist.exists() else None) == before
+    monkeypatch.setattr(cdn_trust.subprocess, "run", lambda *a, **k: None)
+    assert cdn_trust.apply(object(), allowlist=allowlist) == ["CrowdSec's CDN allowlist"]
+    assert allowlist.read_text() == "new\n"

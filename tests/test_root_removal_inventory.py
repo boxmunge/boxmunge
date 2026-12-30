@@ -87,6 +87,9 @@ ALLOWED: dict[str, tuple[int, str]] = {
     "aide_rebaseline.py:_first_build": (5, "as rebaseline: the first build's mark in upgrade-root/, and its own new database file and private aide.conf copy in /var/lib/aide"),
     "aide_rebaseline.py:rebaseline": (5, "the first build's mark in upgrade-root/, root's alone (0700); and AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package): its own new database file and private aide.conf copy beside database_in, which comes from root's aide.conf"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
+    "crowdsec_files.py:restorer.restore": (4, _ROOT_CONF),
+    "fail2ban_trust.py:_clear_scratch": (1, "real directories named .boxmunge-fail2ban-* in root's /etc: only root makes entries there"),
+    "fail2ban_trust.py:_proven_text": (2, "a private copy it made with mkdtemp in root's /etc: only root writes there"),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
     "manual_update.py:record_manual": (3, _DIRECT_CHILD),
     "upgrade_state.py:clear_probation": (1, _DIRECT_CHILD),
@@ -128,6 +131,8 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
         "never deploy's tree), each component checked to be the caller's and writable by no one "
         "else. Parent opens, export writes and cleanup use no-follow helpers"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
+    "crowdsec_files.py:restorer.restore": (3, _ROOT_CONF),
+    "fail2ban_trust.py:_proven_text": (4, "a private copy it made with mkdtemp in root's /etc: only root writes there"),
     "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
                                              "a private directory this process made with tempfile (0700)"),
     "cdn_trust.py:write_in_place": (1, _ROOT_CONF),

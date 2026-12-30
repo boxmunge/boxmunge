@@ -1,0 +1,12 @@
+{
+ "id": "0.14.1-trusted-addresses",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Exempt your own address from the box's automatic bans",
+ "change": "sudo boxmunge-server trust-ip add <ip> keeps CrowdSec and fail2ban from banning an address for what they detect here, and lifts a ban already on it. The list is crowdsec.allowlist in boxmunge.yml; addresses already there now apply to fail2ban too (/etc/fail2ban/jail.d/zz-boxmunge-trusted.local, which repeats any ignoreip your own files set). Nothing is exempt until you add it. CrowdSec's community blocklist still applies. health adds trusted-addresses, ok when the list is empty.",
+ "verify": "sudo boxmunge-server trust-ip list shows your addresses; sudo fail2ban-client get sshd ignoreip lists them too. Add only an address that is yours: everyone behind it is exempt. Downgrade: the list stays and CrowdSec still follows it; fail2ban keeps the addresses it had.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
