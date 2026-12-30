@@ -4036,7 +4036,8 @@ sends an alert, so you need not run `health` to find out. It names the realm's s
 its projects, says since when, and gives the same fix as the `identity` row. It alerts when two
 checks in a row, at least four minutes apart, find the problem (four when the service or a realm is still
 starting, a restart of the unit is under way, or a realm's restore is finishing; for that last case the
-alert says to let the restore finish if it is still running). It repeats at most once a day while the
+alert says to let the restore finish if it is still running). For a start-up, the alert says that sign-in
+*may* be down: a realm whose data is up to date is served meanwhile. It repeats at most once a day while the
 problem lasts, and sends one "Sign-in works again" notice when it ends; if the problem comes back
 before that notice was delivered, it alerts again after two checks. When the service comes back and a
 realm is still down, the service's notice waits until that realm has been told, and names only the
