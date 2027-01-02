@@ -1,6 +1,12 @@
 {
   "releases": [
     {
+      "version": "0.14.1",
+      "class": "breakfix",
+      "breaking": false,
+      "url": "https://github.com/boxmunge/boxmunge/releases/tag/v0.14.1"
+    },
+    {
       "version": "0.14.0",
       "class": "breakfix",
       "breaking": false,
