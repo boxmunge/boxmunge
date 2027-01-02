@@ -89,7 +89,7 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   assert.doesNotMatch(t, /class="tbl-x tall"/, 'short tables are not boxed');
   assert.match(t, /<td class="nw">prod<\/td><td class="nw">uat\.studio\.g\.dog<\/td>/, 'short words and hostnames never wrap mid-word');
   assert.match(t, /<td class="idc"><span class="id">641cd3e2b4580565<\/span><\/td>/, 'hex values are ids');
-  assert.match(t, /data-tip="2027-02-28T16:24:18.000Z">28 Feb 2027 16:24</, 'epoch ms');
+  assert.match(t, /data-tip="2027-02-28T16:24:18.000Z">28 Feb (2027 )?16:24</, 'epoch ms (the year shows only in another year; stamp() above pins that)');
   assert.match(t, /data-tip="2026-12-18T17:54:19.000Z"/, 'epoch seconds');
   assert.equal((t.match(/<td class="nw">–<\/td>/g) || []).length, 2, 'a zero or missing time shows a dash');
   assert.match(t, /<td class="txt"><span class="clamp" data-tip="unreachable: dial tcp 194\.164\.17\.99:443: connect: connection refused">/, 'long text clamps with the full text on hover');
