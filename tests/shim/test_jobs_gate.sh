@@ -166,12 +166,12 @@ expect 0 "An upgrade is waiting for running jobs; skipping" "check-probation ski
     || fail "count $(cat "$BOXMUNGE_ROOT/upgrade-root/lock-skips"), calls: $(cat "$BOXMUNGE_ROOT/calls" 2>/dev/null)"
 echo $(( $(date +%s) - 3700 )) > "$BOXMUNGE_ROOT/upgrade-root/jobs-wait"
 PATH="$BUSYLOCK:$PATH" run_shim check-probation
-expect 0 "skipping (12 in a row: upgrade.lock is held)" "a stale wait record does not hide a held lock"
+expect 0 "upgrade.lock is held (an upgrade or a self-test is running); the probation check waits for its next turn (12 in a row)" "a stale wait record does not hide a held lock"
 [[ "$(cat "$BOXMUNGE_ROOT/calls" 2>/dev/null)" == *"bm_log error check-probation could not take upgrade.lock 12 times"* ]] \
     && pass "the held lock alerts as usual" || fail "no alert: $(cat "$BOXMUNGE_ROOT/calls" 2>/dev/null)"
 echo $(( $(date +%s) + 600 )) > "$BOXMUNGE_ROOT/upgrade-root/jobs-wait"
 PATH="$BUSYLOCK:$PATH" run_shim check-probation
-expect 0 "skipping (13 in a row: upgrade.lock is held)" "a future-dated wait record does not hide a held lock"
+expect 0 "upgrade.lock is held (an upgrade or a self-test is running); the probation check waits for its next turn (13 in a row)" "a future-dated wait record does not hide a held lock"
 drop_root
 
 # The wait is a test knob, never zero or less.

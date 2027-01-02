@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from boxmunge_cli.confirming import have_terminal
@@ -30,6 +31,7 @@ from boxmunge_cli.server_setup.release import (
     fetch_verified_installer,
 )
 from boxmunge_cli.server_setup.remote import Target, default_known_hosts
+from boxmunge_cli.server_setup.trust_ip import choose_trusted_ip
 from boxmunge_cli.server_setup.version_check_notice import NOTICE
 from boxmunge_cli.server_setup.ssh_key import SSHKeyError, detect_ssh_key
 
@@ -44,6 +46,8 @@ def installer_args(setup_args: ServerSetupArgs, hostname: str, ssh_key: str) -> 
             "--ssh-key", ssh_key, "--ssh-port", str(setup_args.boxmunge_ssh_port)]
     if setup_args.email is not None:   # for a release that still needs it
         args += ["--email", setup_args.email]
+    if setup_args.trust_ip is not None:
+        args += ["--trust-ip", setup_args.trust_ip]
     for flag, enabled in (("--no-aide", setup_args.no_aide),
                           ("--no-crowdsec", setup_args.no_crowdsec),
                           ("--no-auto-updates", setup_args.no_auto_updates),
@@ -172,6 +176,8 @@ def _preflight_and_install(target: Target, setup_args: ServerSetupArgs, ssh_key:
         return 1
     if needs_sudo is None:
         return 1
+
+    setup_args = replace(setup_args, trust_ip=choose_trusted_ip(target, setup_args, installer))
 
     print(f"\nInstalling boxmunge on {setup_args.hostname}...")
     exit_code = _run_install(target, needs_sudo, setup_args, ssh_key, installer)

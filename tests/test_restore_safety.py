@@ -62,7 +62,7 @@ class Box:
         self.decrypt_error: Exception | None = None
         self.dump_rc = 0
         self.start_error: Exception | None = None
-        self.inspect_out = "running healthy"
+        self.inspect_out = "running healthy 0"
         self.restore_error: Exception | None = None
         self.restore_rc = 0
         self.up_kwargs: list[dict] = []
@@ -140,7 +140,7 @@ def box(paths: BoxPaths, monkeypatch: pytest.MonkeyPatch):
     FakeSystemContainer(paths, handler=b.age).install(monkeypatch)
     with patch("boxmunge.commands.restore.subprocess.run", side_effect=b.docker_run), \
          patch("boxmunge.service_exec.run_bounded", side_effect=b.docker_run), \
-         patch("boxmunge.commands.restore.time.sleep"), \
+         patch("boxmunge.restore_core.time.sleep"), \
          patch("boxmunge.commands.restore.clear_probation_if_active"), \
          patch("boxmunge.commands.restore.compose_down",
                side_effect=lambda *a, **k: b.events.append("down")), \
@@ -241,7 +241,7 @@ class TestAlwaysRestarted:
         ("restore_error", PermissionError(13, "Permission denied")),
         ("restore_error", subprocess.TimeoutExpired(["docker"], 600)),
         ("restore_rc", 1),
-        ("inspect_out", "running starting"),
+        ("inspect_out", "running starting 0"),
     ])
     def test_failure_after_stop_restarts_prod(self, box, attr, value, capsys):
         setattr(box, attr, value)

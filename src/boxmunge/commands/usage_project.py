@@ -52,9 +52,15 @@ Usage: boxmunge health [--json]
 
 Run platform-wide health checks. Read-only.""",
     "self-test": """\
-Usage: boxmunge self-test [--json]
+Usage: boxmunge self-test [--json] [--scheduled]
 
-Deploy the canary project and verify the platform end to end.""",
+Deploy a small built-in project, back it up, wipe it and restore it, then
+remove it. Your own projects are not touched. It also runs by itself every
+week; `self_test: {weekly: false}` in boxmunge.yml turns that off.
+
+  --json       print the result as JSON
+  --scheduled  the weekly timer's run, as root: skips during an upgrade or
+               before a reboot, tries again, and alerts on failure""",
     "handshake": """\
 Usage: boxmunge handshake
 
@@ -152,10 +158,12 @@ a fix instead. Operator-only: run it as root, as boxmunge-server.""",
     "staging-teardown-all": """\
 Usage: boxmunge staging-teardown-all --reason platform-rollback
 
-Tear down every project's staged release and alert to re-stage it. Run by
-the upgrade shim before a platform rollback swaps back (an older release
-does not know the staged slot); a failure is alerted with that project's
-manual commands and never blocks the rollback. Operator-only: run as root.""",
+Prepare the box for the release a platform rollback goes back to. Run by
+the upgrade shim before it swaps back. It writes the plugin access and the
+owner's keys in the form a release before 0.14.1 reads, then tears down
+every project's staged release and alerts to re-stage it (an older release
+does not know the staged slot). A failure is alerted, for a project with its
+manual commands, and never blocks the rollback. Operator-only: run as root.""",
     "rollback": """\
 Usage: boxmunge rollback <project> [--yes] [--leave-realm] [--allow-security-regression --reason TEXT]
 
@@ -346,6 +354,28 @@ Usage: boxmunge test-restore <project> [snapshot] [--allow-unsigned] [--trust-ke
 Check a snapshot (if none is given, as restore picks it) as restore does,
 and that it decrypts. Restores nothing. Exit 3 when it is refused; the
 flags are restore's, for this run only.""",
+    "rehearse": """\
+Usage: boxmunge rehearse <project> [--snapshot <name>]
+       boxmunge rehearse schedule [on|off [<project>]]
+       boxmunge rehearse --scheduled
+
+Fetch the project's newest off-site backup (or the one named), restore it
+into a separate copy of the project and run the project's smoke tests and
+container health checks there. The copy has its own empty volumes and
+networks with no way out, publishes nothing, and is removed afterwards. The
+live project is only read. Each check is listed, with what the run did not
+show; an app without a smoke test is only shown to restore. Takes up to 30
+minutes; one runs at a time.
+
+Exit 0: passed. 1: the backup did not restore or check out, or is missing
+off-site. 75: nothing was shown either way (short of disk or memory, an
+upgrade, or the run could not be made).
+
+One project is rehearsed each week when an off-site backup is set up.
+'schedule' shows whether that is on and whose turn is next; 'schedule off'
+turns it off, and 'schedule off <project>' for that project alone: its turn
+is skipped and health gives no warning about it, but says it is off. It can
+still be rehearsed by hand. --scheduled is for the timer.""",
     "caddy-status": """\
 Usage: boxmunge caddy-status [--json]
 

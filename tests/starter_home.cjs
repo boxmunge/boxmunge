@@ -156,6 +156,16 @@ const needs = W.needs({status: {projects: [{project: 'billing', status: 'quarant
 assert.deepEqual(Array.from(needs, n => n.why), ['Known-exploited flaw · deploy a fixed release', 'Health check fails · see logs', 'Database refused · 8 h ago']);
 assert.match(needs[2].tip, /Check the database is running/); assert.doesNotMatch(JSON.stringify(needs), /pg_dump/);
 
+// Access requests: a number, and a link to the sign-in host only
+const askedSnap = n => ({...snapWith([]), health: {checks: [], access_requests_waiting: n}});
+assert.equal(W.needs(askedSnap(1))[0].title, '1 access request is waiting');
+assert.equal(W.needs(askedSnap(3))[0].title, '3 access requests are waiting'); assert.ok(W.needs(askedSnap(3))[0].approvals);
+assert.equal(W.needs(askedSnap(null))[0].title, 'Access requests cannot be read');
+for (const n of [0, undefined]) assert.equal(W.needs(askedSnap(n)).length, 0);
+assert.equal(H.approvalsHref({auth_origin: 'https://auth.example.com'}), 'https://auth.example.com/approvals');
+for (const ui of [null, {auth_origin: null}, {auth_origin: 'javascript:1'}, {auth_origin: 'https://a.example/x'}, {fixture: true, auth_origin: 'https://auth.example.com'}])
+  assert.equal(H.approvalsHref(ui), null);
+
 // Check details through the state glossary
 assert.equal(W.checkDetail('lifecycle', 'quarantined: billing (CVE-2026-32003); paused: blog'), 'billing offline; blog paused.');
 assert.doesNotMatch(W.checkDetail('project-containers', 'All 2 checked project(s) have running containers (2 blocked — see `lifecycle`)'), /blocked|lifecycle|`/);
@@ -224,6 +234,38 @@ const REAL = [
   ['audit-log', 'rotation in progress: the monthly rotation is switching to a new log for a moment; run `health` again'],
   ['sshd-hardening', "/etc/ssh/sshd_config.d/00-boxmunge.conf differs from the copy this release ships: re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it"],
   ['sshd-hardening', "/etc/ssh/sshd_config.d/00-boxmunge.conf is missing: re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it"],
+  ["sshd-deploy-env", "`/usr/sbin/sshd -T` did not answer for deploy within 30s, so deploy's effective settings could not be checked. `sudo sshd -t` names a config error",
+    "The deploy login's SSH settings could not be checked."],
+  ["sshd-deploy-env", "sshd reads deploy's keys from .ssh/authorized_keys, not /etc/boxmunge/ssh/deploy.keys /opt/boxmunge/env-active/project.keys: keys added or revoked in the access file change nothing while this is so",
+    "SSH reads the deploy login's keys from another file, so adding or revoking a key changes nothing."],
+  ["sshd-hardening", "/etc/ssh/sshd_config.d/00-boxmunge.conf differs from the copy this release ships, but sshd still enforces every setting this release needs. This is expected after a rollback from a later release; to install this release's copy: re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it",
+    "The box's SSH security settings differ from what this release ships, but everything it needs is in force."],
+  ["sshd-hardening", "/etc/ssh/sshd_config.d/00-boxmunge.conf differs from the copy this release ships, and sshd does not enforce deploy: X11Forwarding no: re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it",
+    "The box's SSH security settings were changed, and some that boxmunge needs are not in force."],
+  ["sshd-hardening", "/etc/ssh/sshd_config.d/00-boxmunge.conf differs from the copy this release ships, and `sshd -T` failed for deploy (bad option): re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it",
+    "The box's SSH security settings were changed, and what is in force could not be checked."],
+  ["sshd-hardening", "/etc/ssh/sshd_config.d/00-boxmunge.conf differs from the copy this release ships, and `/usr/sbin/sshd -T` did not answer for deploy within 30s: re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it",
+    "The box's SSH security settings were changed, and what is in force could not be checked."],
+  ["deploy-keys", "sshd takes deploy's keys from the access store, and they are up to date",
+    "The deploy login's keys are up to date."],
+  ["deploy-keys", "sshd does not take deploy's keys from the access store: exposeauthinfo is no, not yes. Remove the setting that changes it (`sudo sshd -T` shows the result), or re-run the installer as root",
+    "SSH does not use the keys boxmunge manages for the deploy login."],
+  ["deploy-keys", "sshd could not be asked where deploy's keys are: bad option. `sudo sshd -t` names a config error",
+    "Where SSH reads the deploy login's keys could not be checked."],
+  ["deploy-keys", "/etc/boxmunge/ssh/deploy.keys lacks 1 of the keys in force. Render them again with `sudo boxmunge-server access render`",
+    "The deploy login's key files do not match the access list."],
+  ["deploy-keys", "/etc/boxmunge/ssh/deploy.keys still has 2 that are not in force. Render them again with `sudo boxmunge-server access render`",
+    "The deploy login's key files do not match the access list."],
+  ["deploy-keys", "/etc/boxmunge/ssh/deploy.keys cannot be used: no such file. Render them again with `sudo boxmunge-server access render`",
+    "The deploy login's key files do not match the access list."],
+  ["deploy-keys", "deploy's keys could not be compared with the access file: bad version",
+    "The deploy login's keys could not be compared with the access list."],
+  ["deploy-keys", "/home/deploy/.ssh/authorized_keys is not read since 0.14.1, and has a line that cannot be imported: line 3",
+    "The deploy login's old key file has a line that cannot be imported."],
+  ["deploy-keys", "/home/deploy/.ssh/authorized_keys is not read since 0.14.1, and has keys that are not enrolled (line 2); import with `sudo boxmunge-server access import-keys`",
+    "The deploy login's old key file has keys that do not work until they are imported."],
+  ["deploy-keys", "/home/deploy/.ssh/authorized_keys is not read since 0.14.1: a key removed from it still works until it is revoked: k-1 (laptop)",
+    "A key removed from the deploy login's old key file still works until it is revoked."],
   ['upgrade-slot', '/opt/boxmunge/env-active points at /tmp/x, not env-a or env-b: the upgrade shim refuses to run until it is repaired'],
   ['upgrade-slot', "/opt/boxmunge/upgrade-state/active-slot holds 'c', not a or b: every upgrade and check-probation refuses it; put it back as supervisor: echo a | sudo tee /opt/boxmunge/upgrade-state/active-slot"],
   ['upgrade-slot', "/opt/boxmunge/upgrade-state/active-slot says 'b' but env-active points at env-a: every upgrade and check-probation refuses to guess which venv is live. env-active is root's and is the live slot; unless an upgrade is running, put it back as supervisor: echo a | sudo tee /opt/boxmunge/upgrade-state/active-slot"],

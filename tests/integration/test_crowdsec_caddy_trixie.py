@@ -171,7 +171,8 @@ def test_caddy_access_lines_reach_crowdsec_through_docker(caddy, crowdsec, tmp_p
     result = _sh(crowdsec, "bash /crowdsec-acquis.sh", check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     # The first setup crowdsec.sh deferred: the hub index, the collections, the registration.
-    assert "CrowdSec: install the crowdsecurity/caddy collection: done" in result.stdout
+    installed = "CrowdSec: install the crowdsecurity/caddy collection: done" in result.stdout
+    assert installed, f"the step said:\n{result.stdout}\n{result.stderr}"
     assert _sh(crowdsec, "test -e /etc/crowdsec/collections/caddy.yaml", check=False).returncode == 0
     assert f"CrowdSec tails {caddy} and parses its access log" in result.stdout
     assert "CrowdSec reads sshd's journal and parses its failed logins" in result.stdout

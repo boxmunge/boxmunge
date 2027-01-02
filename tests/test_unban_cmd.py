@@ -7,6 +7,7 @@ import subprocess
 
 import pytest
 
+from boxmunge import crowdsec_decisions
 from boxmunge.commands import unban_cmd as cmd
 
 IP = "203.0.113.7"
@@ -37,7 +38,7 @@ def _run_returning(monkeypatch, stderr="", returncode=0, calls=None, listing="nu
         if argv[2] == "list":
             return subprocess.CompletedProcess(argv, 0, listing, "")
         return subprocess.CompletedProcess(argv, returncode, "", stderr)
-    monkeypatch.setattr(cmd.subprocess, "run", fake)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", fake)
 
 
 def _fails(args, capsys, code=1):
@@ -83,7 +84,7 @@ def test_unparseable_shows_stdout_too(root, monkeypatch, capsys):
         if argv[2] == "list":
             return subprocess.CompletedProcess(argv, 0, "null", "")
         return subprocess.CompletedProcess(argv, 0, "out-text", "err-text")
-    monkeypatch.setattr(cmd.subprocess, "run", fake)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", fake)
     err = _fails([IP], capsys)
     assert "out-text" in err and "err-text" in err
 
@@ -153,14 +154,14 @@ def test_list_failure_and_garbage_are_errors_and_nothing_is_deleted(root, monkey
 def test_cscli_missing(root, monkeypatch, capsys):
     def boom(argv, **kw):
         raise FileNotFoundError("cscli")
-    monkeypatch.setattr(cmd.subprocess, "run", boom)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", boom)
     assert "not found" in _fails([IP], capsys)
 
 
 def test_cscli_timeout(root, monkeypatch, capsys):
     def boom(argv, **kw):
         raise subprocess.TimeoutExpired(argv, 30)
-    monkeypatch.setattr(cmd.subprocess, "run", boom)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", boom)
     assert "timed out" in _fails([IP], capsys)
 
 
@@ -170,3 +171,53 @@ def test_registered_and_listed():
     from boxmunge.commands.usage import USAGE
     assert COMMANDS["unban"] is cmd.cmd_unban
     assert "unban" in USAGE and "unban <ip>" in HELP_TEXT
+
+
+def _api(monkeypatch, *codes):
+    """cscli's exit codes, one per poll; the last repeats. The polls made."""
+    left, polls = list(codes), []
+
+    def fake(argv, **kw):
+        polls.append(argv)
+        code = left.pop(0) if len(left) > 1 else left[0]
+        return subprocess.CompletedProcess(argv, code, "null", "connection refused" if code else "")
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", fake)
+    return polls
+
+
+def test_wait_for_api_is_not_taken_in_by_the_old_engine(monkeypatch):
+    """It answers once or twice, goes away, and comes back: only steady answers count."""
+    polls = _api(monkeypatch, 0, 0, 1, 1, 0)
+    slept = []
+    crowdsec_decisions.wait_for_api(sleep=slept.append, clock=lambda: 0.0)
+    assert len(polls) == len(slept) == 4 + crowdsec_decisions.STEADY
+
+
+def test_wait_for_api_gives_up_saying_why(monkeypatch):
+    now = [0.0]
+    _api(monkeypatch, 1)
+    with pytest.raises(crowdsec_decisions.DecisionError, match="did not come back.*refused"):
+        crowdsec_decisions.wait_for_api(sleep=lambda s: now.__setitem__(0, now[0] + s),
+                                        clock=lambda: now[0])
+    assert now[0] <= crowdsec_decisions.WAIT
+
+
+def test_wait_for_api_ends_on_time_when_every_answer_hangs(monkeypatch):
+    now = [0.0]
+
+    def hang(argv, *, timeout, **kw):
+        now[0] += timeout
+        raise subprocess.TimeoutExpired(argv, timeout)
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run", hang)
+    with pytest.raises(crowdsec_decisions.DecisionError, match="timed out"):
+        crowdsec_decisions.wait_for_api(sleep=lambda s: now.__setitem__(0, now[0] + s),
+                                        clock=lambda: now[0])
+    assert now[0] <= crowdsec_decisions.WAIT
+
+
+@pytest.mark.parametrize(("state", "is_stopped"), [
+    ("inactive", True), ("active", False), ("failed", False), ("activating", False)])
+def test_only_a_unit_left_stopped_is_stopped(monkeypatch, state, is_stopped):
+    monkeypatch.setattr(crowdsec_decisions.subprocess, "run",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, 3, state + "\n", ""))
+    assert crowdsec_decisions.stopped() is is_stopped

@@ -33,14 +33,15 @@ KEY = b"s" * 32
 
 
 def consent(paths, entries):
-    """Write the root-held consent document as the fixture's root user."""
-    doc = {"version": 1, "entries": {
-        project: {plugin: {"tier": tier, "origin": "test operator"}
-                  for plugin, tier in plugins.items()}
-        for project, plugins in entries.items()}}
-    path = paths.config / "plugin-access.yml"
-    path.write_text(yaml.safe_dump(doc))
-    path.chmod(0o644)
+    """Make exactly these consent tiers the root-held ones, as the fixture's root user."""
+    from boxmunge.plugin_access import BoxConsent
+    held = BoxConsent.create_empty(paths).entries
+    for project, plugins in held.items():
+        for plugin in plugins:
+            BoxConsent.remove(paths, project, plugin)
+    for project, plugins in entries.items():
+        for plugin, tier in plugins.items():
+            BoxConsent.add(paths, project, plugin, tier, "test operator")
 
 
 @pytest.fixture

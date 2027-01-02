@@ -135,7 +135,10 @@ def _claim(paths: BoxPaths, project: str, failing: list[str]) -> str | None:
             return f"the last retry's record cannot be read: {e}"
         if cooldown is not None:
             left, last = cooldown
-            return (f"Caddy's certificates were retried on this box (for {last}) less "
+            # A project key may read this, so another project is not named;
+            # the operations log names it for the owner.
+            whose = project if last == project else "another project"
+            return (f"Caddy's certificates were retried on this box (for {whose}) less "
                     f"than {int(COOLDOWN.total_seconds() // 60)} minutes ago; the next "
                     f"retry is allowed in {math.ceil(left.total_seconds() / 60)} minute(s). "
                     f"Each retry gives every name on the box without a certificate an "

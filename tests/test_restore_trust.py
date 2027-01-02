@@ -14,9 +14,12 @@ from boxmunge.commands.restore import cmd_restore, run_restore
 from boxmunge.commands.test_restore_cmd import cmd_test_restore, run_test_restore
 from boxmunge.mcp_server import call_tool
 from boxmunge.snapshot_trust import EXIT_REFUSED, TrustOptions
+from boxmunge.upgrade_state import write_probation
 from tests.fake_system_container import FakeSystemContainer, fake_age
 from tests.snapshot_signing_helpers import foreign_key, sign_snapshot
 from tests.test_commands.test_restore_cmd import _setup_project
+
+pytestmark = pytest.mark.usefixtures("owner_session")
 
 P = "myapp"
 SIGNED = "myapp-2026-03-29T020000.tar.gz.age"   # _setup_project's, signed
@@ -91,6 +94,19 @@ def test_restore_locked_refuses_before_writing_or_stopping_anything(box, capsys)
         assert restore.restore_locked(P, box, UNSIGNED) == EXIT_REFUSED
     for step in (probation, sweep, inner):
         step.assert_not_called()
+
+
+@pytest.mark.parametrize("canary", [False, True])
+def test_a_restore_ends_probation_unless_it_is_the_self_tests(box, canary):
+    box.upgrade_state.mkdir(parents=True, exist_ok=True)
+    write_probation(box, "0.14.1", "a")
+    before = box.probation.read_bytes()
+    with patch.object(restore, "_run_restore_inner", return_value=0) as inner:
+        assert run_restore(P, box, yes=True, canary=canary) == 0
+    inner.assert_called_once()
+    assert box.probation.exists() is canary
+    if canary:
+        assert box.probation.read_bytes() == before
 
 
 def test_restore_cli_passes_the_flags_for_this_run(box):

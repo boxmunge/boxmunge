@@ -24,13 +24,15 @@ def cmd_project_add(args: list[str]) -> None:
     name = parsed.positional[0]
     paths = BoxPaths()
     try:
-        add_project(name, paths)
+        enrolled = add_project(name, paths)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(2)
     log_operation("project-add", "Project registered", paths, project=name)
     print(f"Project '{name}' registered.")
     print_project_name_reuse_notices(paths, name)
+    if not enrolled:
+        sys.exit(1)
 
 
 def _git_suffix(name: str, paths: BoxPaths) -> str:
@@ -49,12 +51,18 @@ def cmd_project_list(args: list[str]) -> None:
     except ProjectRegistryError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
-    if as_json:
-        print(json.dumps({"projects": projects}))
-        return
-    if not projects:
+    if not projects and not as_json:
         print("No projects registered. Use 'project-add <name>' to register one.")
         return
+    if not print_projects(projects, paths, as_json):
+        sys.exit(1)
+
+
+def print_projects(projects: list[str], paths: BoxPaths, as_json: bool) -> bool:
+    """The names as project-list shows them. False when a record was unreadable."""
+    if as_json:
+        print(json.dumps({"projects": projects}))
+        return True
     failed = False
     for name in projects:
         try:
@@ -63,5 +71,4 @@ def cmd_project_list(args: list[str]) -> None:
             print(name)
             print(f"ERROR: {name}: {e}", file=sys.stderr)
             failed = True
-    if failed:
-        sys.exit(1)
+    return not failed

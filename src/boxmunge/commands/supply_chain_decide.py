@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any, Callable, NoReturn
 
 from boxmunge.commands import supply_chain_trust as trust_args
 from boxmunge.commands.argv import parse_args, require_project_name, usage_error
-from boxmunge.fs_walk import running_as_root
 
 if TYPE_CHECKING:
     from boxmunge.api.principal import Principal
@@ -143,21 +142,18 @@ def run_decision(name: str, params: dict[str, Any], paths: BoxPaths,
     return invoke_and_follow(name, params, paths, principal, command=command)
 
 
-def run_decision_as_agent(name: str, params: dict[str, Any], paths: BoxPaths,
-                          agent: str) -> int:
-    """run_decision as the agent *agent* (the MCP tools' route, which keeps
-    mcp_tools out of boxmunge.api)."""
-    from boxmunge.api.principal import Principal
-    return run_decision(name, params, paths, Principal.agent(agent))
+def run_decision_over_mcp(name: str, params: dict[str, Any], paths: BoxPaths) -> int:
+    """run_decision as whoever makes this MCP call (the MCP tools' route,
+    which keeps mcp_tools out of boxmunge.api)."""
+    from boxmunge.access.caller import mcp_principal
+    return run_decision(name, params, paths, mcp_principal(paths))
 
 
 def run_verb(verb: str, args: list[str]) -> NoReturn:
-    """`supply-chain <verb> <args>` from the CLI, as the operator."""
-    from boxmunge.api.principal import Principal
+    """`supply-chain <verb> <args>` from the CLI, as whoever runs it."""
+    from boxmunge.commands.action_call import session_principal
     from boxmunge.paths import BoxPaths
     params = DECISION_VERBS[verb].params(verb, args)
-    # The deploy shell's caller is the operator, an agent using the deploy key
-    # included: the agent principal exists on MCP only (run_decision_as_agent).
-    principal = Principal.operator("supervisor" if running_as_root() else "ssh")
+    paths = BoxPaths()
     command = " ".join(shlex.quote(a) for a in [COMMAND, verb, *args])
-    sys.exit(run_decision(action_of(verb, args), params, BoxPaths(), principal, command))
+    sys.exit(run_decision(action_of(verb, args), params, paths, session_principal(paths), command))

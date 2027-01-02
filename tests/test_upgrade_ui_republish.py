@@ -29,6 +29,7 @@ def test_republish_failure_completes_upgrade_but_fails_explicit_heal(
     monkeypatch.setattr("boxmunge.log.log_error", lambda *a: logged.append(a))
     monkeypatch.setattr("boxmunge.notify.notify", lambda *a, **kw: alerts.append(a))
     monkeypatch.setattr(upgrade_cmd, "create_stash", lambda p: SimpleNamespace(path=p.root / "stash"))
+    monkeypatch.setattr("boxmunge.access.migration.upgrade_access", lambda *a: None)
     monkeypatch.setattr(upgrade_cmd, "_migrate_regenerate_reload", lambda *a: (
         ManifestMigration(), Regeneration(), Exclusions()))
     monkeypatch.setattr(upgrade_cmd, "_restart", lambda *a: Restart())

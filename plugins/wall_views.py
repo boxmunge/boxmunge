@@ -31,12 +31,13 @@ GENERIC_CHECK = 'Platform check'
 CHECK_LABELS = {label: tuple(names.split()) for label, names in {
     'Firewall': 'ufw crowdsec-firewall crowdsec-bouncer',
     'Intrusion blocking': 'crowdsec crowdsec-online crowdsec-sshd',
-    'Login protection': 'fail2ban',
+    'Login protection': 'fail2ban trusted-addresses',
     'File integrity': 'aide',
-    'SSH settings': 'sshd-hardening sshd-deploy-env',
+    'SSH settings': 'sshd-hardening sshd-deploy-env deploy-keys',
     'Audit log': 'audit-log auditd operational-log recent-errors',
     'Certificates': 'certificates',
-    'Backups': 'backup-freshness backup-signing offsite-backup offsite-retention retention-bounds retention-holds age-key',
+    'Backups': 'backup-freshness backup-signing offsite-backup offsite-retention retention-bounds retention-holds age-key '
+               'recovery-rehearsal',
     'Containers': 'docker docker-userns docker-patching system-container project-containers build-userns '
                   'security-profiles container-updates',
     'Web server': 'caddy cdn-trust reserved-hosts ipv6-edge identity',
@@ -45,7 +46,7 @@ CHECK_LABELS = {label: tuple(names.split()) for label, names in {
     'Projects': 'lifecycle config-drift registry overlay-regen',
     'Vulnerability scanning': 'cve-scan kev-watch cve-hardening autofix-queue',
     'Updates': 'platform-updates upgrade-probation upgrade-slot auto-updates',
-    'Host settings': 'permissions host-config platform-files service-users build-account sysctl swap',
+    'Host settings': 'permissions host-config platform-files service-users build-account sysctl swap disk-space',
     'Background jobs': 'jobs-runner timers',
     'Alerts': 'alerts',
     'Self-test': 'self-test',

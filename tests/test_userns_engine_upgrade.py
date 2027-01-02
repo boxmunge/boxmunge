@@ -121,7 +121,7 @@ def test_upgrade_final_checks_are_printed_for_the_upgrade_alert(paths, monkeypat
     from boxmunge.userns import steps
     monkeypatch.setattr("boxmunge.commands.check_all.run_check_all", lambda p, **kw: 2)
     monkeypatch.setattr("boxmunge.commands.security_actions.cmd_security_scan", lambda a, p: 0)
-    monkeypatch.setattr("boxmunge.commands.self_test_cmd.run_self_test", lambda p: 1)
+    monkeypatch.setattr("boxmunge.commands.self_test_cmd.run_self_test", lambda p, **_: 1)
     monkeypatch.setattr(steps, "crowdsec_tails_caddy", lambda: "CrowdSec is not reading caddy")
     monkeypatch.setattr(steps, "notify", lambda *a, **kw: pytest.fail("the shim alerts"))
     j = Journal(FORWARD, "applied", S)

@@ -51,7 +51,7 @@ def sent():
 
 def _skipped(version="0.3.6", cls="security"):
     return {"action": "blocklisted", "version": version, "class": cls, "source": "endpoint",
-            "manual": None, "current_version": "0.3.5", "blocked": None}
+            "manual": None, "track": None, "current_version": "0.3.5", "blocked": None}
 
 
 def _log(paths) -> list[dict]:
@@ -100,6 +100,29 @@ def test_the_alert_repeats_at_most_daily_per_version(box, sent):
     assert len(sent) == 3
 
 
+def test_a_stored_time_later_than_now_is_due(box, sent):
+    record_blocklisted(box, _skipped(), now=NOW + timedelta(days=400))
+    record_blocklisted(box, _skipped(), now=NOW)
+    record_blocklisted(box, _skipped(), now=NOW + timedelta(hours=1))
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("action", ["blocklisted", "upgrade"])
+@patch("os.execvp")
+@patch("boxmunge.upgrade_discovery.discover_update")
+def test_a_failure_here_never_stops_the_run(mock_discover, mock_exec, box, capsys, action):
+    result = {**_skipped(), "action": action, "url": "https://example.com"}
+    mock_discover.return_value = result
+    with patch("boxmunge.blocklisted_update.record_blocklisted", side_effect=OSError("disk full")), \
+            patch("boxmunge.blocked_update.record_blocked") as blocked, \
+            patch("boxmunge.manual_update.record_manual") as manual:
+        run_auto_update(box)
+    assert mock_exec.called == (action == "upgrade") and manual.called == (action == "blocklisted")
+    blocked.assert_called_once()
+    assert "blocklist holds back: disk full" in capsys.readouterr().err
+    assert any(e["level"] == "error" and "disk full" in e["msg"] for e in _log(box))
+
+
 def test_an_undelivered_alert_is_retried(box):
     with patch("boxmunge.blocklisted_update.notify", return_value=False) as notify:
         record_blocklisted(box, _skipped(), now=NOW)
@@ -110,7 +133,7 @@ def test_an_undelivered_alert_is_retried(box):
 def test_a_check_that_skips_nothing_clears_the_health_warning(box, sent):
     record_blocklisted(box, _skipped(), now=NOW)
     record_blocklisted(box, {"action": "up_to_date", "current_version": "0.3.5",
-                             "blocked": None, "manual": None, "source": "endpoint"}, now=NOW)
+                             "blocked": None, "manual": None, "track": None, "source": "endpoint"}, now=NOW)
     assert check_platform_updates(box).status == "ok"
 
 

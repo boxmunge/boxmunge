@@ -96,6 +96,16 @@ def test_one_verify_per_package_and_shared_directories(dpkg) -> None:
     assert [c for c in dpkg["calls"] if c[0] == "--verify"] == [("--verify", "apparmor-utils")]
 
 
+def test_a_directory_where_a_package_ships_a_file_is_refused(dpkg) -> None:
+    replaced, conf, shared = (str(dpkg["etc"] / n) for n in ("audit", "audit/rules.d", "apparmor"))
+    os.mkdir(conf, 0o755)
+    dpkg["owners"] = {replaced: "base-files", conf: "auditd", shared: "apparmor, apparmor-utils"}
+    dpkg["ship"]("base-files", replaced)
+    dpkg["ship"]("auditd", conffiles=[conf])
+    dpkg["ship"]("apparmor-utils", f"{shared}/easyprof.conf")
+    assert mod.unmodified([replaced, conf, shared]) == {shared}
+
+
 def test_a_conffile_is_recorded_through_the_conffiles_list(dpkg) -> None:
     conf = str(dpkg["etc"] / "apparmor/logprof.conf")
     dpkg["owners"] = {conf: "apparmor-utils"}

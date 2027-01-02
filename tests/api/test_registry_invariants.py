@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from boxmunge import cli
+from boxmunge.access.presets import PRESETS
 from boxmunge.api.actions import build_registry
 from boxmunge.api.dev.fixture_host import FixtureHost
 from boxmunge.api.jobs import JobStore
@@ -56,8 +57,47 @@ GOVERN_DECISIONS = {"supply_chain.skip_cooldown", "supply_chain.accept_drift",
 GOVERN_JOBS = {"project.recover", "project.abandon_install"} | GOVERN_DECISIONS
 # Host-wide: no project, so no job and no project lock; supervisor_only, inline.
 GOVERN_HOST = {"supply_chain.trust_host", "supply_chain.untrust_host"}
+# The key that calls asks about itself; the approval is the supervisor's.
+ACCESS_READS = {"access.whoami", "access.requests"}
+ACCESS_ACTIONS = ACCESS_READS | {"access.request", "access.approve"}
 GOVERN_IDENTITY = {f"identity.{n}" for n in ("realms", "status", "rotate_secret", "invite", "members",
                                               "disable", "enable", "reinvite")}
+
+
+# Every action and what it touches. A new action is added here with its scope;
+# "box" is the owner's and is the answer when in doubt.
+SCOPES = {
+    "project": {
+        "project.get", "project.health", "project.logs", "project.tls_log", "project.stage",
+        "project.unstage", "project.promote", "project.deploy", "project.rollback",
+        "project.pause", "project.resume", "project.backup", "project.restore",
+        "project.certs_retry", "project.rescan", "project.rehearse", "project.recover", "project.abandon_install",
+        "backups.list", "security.project", "supply_chain.project", "supply_chain.approve",
+        "supply_chain.pin", "supply_chain.unpin", "supply_chain.untrust", "supply_chain.trust",
+        "supply_chain.skip_cooldown", "supply_chain.accept_drift", "identity.status",
+        "identity.rotate_secret", "app.catalog", "app.data", "app.action"},
+    "filtered": {
+        "status.get", "projects.list", "jobs.list", "job.get", "job.events", "oplog.query",
+        "security.summary", "supply_chain.summary", "domains.list", "domain.lookup",
+        "inbox.list", "platform.info", *ACCESS_READS, "access.request"},
+    "box": WALL_ACTIONS | WALL_READS | THEME_READS | SETTINGS_WRITES | SETTINGS_READS
+    | SETTINGS_SESSION | GOVERN_HOST | {
+        "appearance.get", "appearance.set", "health.get", "metrics.get", "schedule.get",
+        "sessions.end", "shield.get", "traffic.get", "usage.get", "identity.realms",
+        "identity.members", "identity.invite", "identity.enable", "identity.disable",
+        "identity.reinvite", "access.approve"},
+}
+
+
+def test_every_action_has_its_scope() -> None:
+    declared = {scope: {a.name for a in REGISTRY.actions() if a.scope == scope} for scope in SCOPES}
+    assert declared == SCOPES
+
+
+def test_a_preset_allows_no_box_action() -> None:
+    for preset in PRESETS.values():
+        assert not {a.name for a in REGISTRY.actions()
+                    if a.scope == "box" and preset.allows_action(a.name)}
 
 
 def _subschemas(schema: dict, path: str = "$"):
@@ -72,10 +112,10 @@ def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
         PHASE_A_ACTIONS | THEME_READS | WALL_ACTIONS | WALL_READS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS
         | GOVERN_JOBS | GOVERN_HOST | GOVERN_IDENTITY | SETTINGS_WRITES | SETTINGS_READS | SETTINGS_SESSION
-        | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set"})
+        | ACCESS_ACTIONS | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set", "project.rehearse"})
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
     assert {a.name for a in observe} == (PHASE_A_ACTIONS | THEME_READS | WALL_READS | SETTINGS_READS
-                                         | {"app.catalog", "app.data"})
+                                         | ACCESS_READS | {"app.catalog", "app.data"})
     assert all(a.kinds == frozenset({PrincipalKind.PLUGIN}) for a in observe
                if a.name in WALL_READS | SETTINGS_READS)
     assert not any(a.job or a.locks for a in observe if not a.name.startswith("app."))
@@ -88,9 +128,10 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
     assert {a.name for a in operate} == (RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | WALL_ACTIONS
                                          | SETTINGS_WRITES | SETTINGS_SESSION
-                                         | {"app.action", "sessions.end", "appearance.set"})
+                                         | {"app.action", "sessions.end", "appearance.set", "access.request",
+                                            "project.rehearse"})
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
-    assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST | GOVERN_IDENTITY
+    assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST | GOVERN_IDENTITY | {"access.approve"}
     for action in operate + govern:
         if action.name in WALL_ACTIONS | SETTINGS_WRITES | SETTINGS_SESSION | {"app.action", "sessions.end", "appearance.set"}:
             assert action.kinds == frozenset({PrincipalKind.PLUGIN})
@@ -101,6 +142,11 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
         if action.name in WALL_ACTIONS | SETTINGS_WRITES:
             from boxmunge.api.risk import Risk
             assert not action.job and action.locks == () and action.risk is Risk.HIGH
+            continue
+        if action.name in ACCESS_ACTIONS:
+            # Inline: the request store and the access file have locks of their own.
+            assert (action.job, action.locks) == (False, ()), action.name
+            assert action.supervisor_only is (action.name == "access.approve"), action.name
             continue
         if action.name in SETTINGS_SESSION:
             # A test alert with the saved keys: inline, the login session only.
@@ -117,6 +163,11 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
             # Root mutates its private session store under that store's lock.
             # A pinned random session id has no project and cannot be rebound.
             assert action.job and action.locks == () and action.risk is not None
+            continue
+        if action.name == "project.rehearse":
+            # Reads the live project only: the run takes the project lock itself,
+            # while it copies, so a deploy never waits half an hour for it.
+            assert (action.job, action.locks, action.resolve) == (True, (), None)
             continue
         if action.name in GOVERN_IDENTITY:
             # Inline calls to the root identity helper over SSH; the project lock only

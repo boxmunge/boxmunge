@@ -18,6 +18,7 @@ def _action(name: str = "thing.get", tier: Tier = Tier.OBSERVE, **overrides) -> 
         "handler": lambda params, ctx: {"ok": True},
     }
     fields.update(overrides)
+    fields.setdefault("scope", "project" if "project" in fields.get("locks", ()) else "box")
     return Action(**fields)
 
 
@@ -40,6 +41,11 @@ def test_registered_actions_are_listed_by_name() -> None:
     ({"params": STRING}, "params schema must be an object"),
     ({"locks": ("host",)}, "unknown lock(s): host"),
     ({"locks": ("project",)}, "project lock needs a required 'project' parameter"),
+    ({"scope": "everywhere"}, "scope must be one of box, filtered, project"),
+    ({"scope": None}, "scope must be one of box, filtered, project"),
+    ({"scope": "project"}, "project scope needs a required 'project' parameter"),
+    ({"scope": "box", "locks": ("project",), "params": obj({"project": STRING})},
+     "the project lock needs project scope"),
     ({"agent_allowed": True}, "agent_allowed applies to govern actions only"),
 ])
 def test_definitions_that_break_a_rule_are_refused(overrides, message) -> None:
@@ -92,7 +98,7 @@ def test_catalog_entry_exposes_only_the_public_fields() -> None:
 
 def test_result_of_action_is_refused_outside_a_job_records_result() -> None:
     registry = Registry()
-    action = Action(name="thing.get", tier=Tier.OBSERVE, summary="Test.",
+    action = Action(name="thing.get", tier=Tier.OBSERVE, scope="box", summary="Test.",
                     params=obj({"result": RESULT_OF_ACTION}, optional=("result",)),
                     result=obj({}), handler=lambda params, ctx: {})
     with pytest.raises(RegistryError, match="x-result-of-action is allowed only"):
@@ -102,7 +108,7 @@ def test_result_of_action_is_refused_outside_a_job_records_result() -> None:
 def test_result_of_action_is_refused_in_params() -> None:
     """Callers never send job records; only results may carry the keyword."""
     registry = Registry()
-    action = Action(name="thing.get", tier=Tier.OBSERVE, summary="Test.",
+    action = Action(name="thing.get", tier=Tier.OBSERVE, scope="box", summary="Test.",
                     params=obj({"action": STRING, "result": RESULT_OF_ACTION},
                                optional=("action", "result")),
                     result=obj({}), handler=lambda params, ctx: {})

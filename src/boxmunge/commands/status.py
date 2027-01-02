@@ -253,14 +253,14 @@ def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return shown
 
 
-def run_status(paths: BoxPaths, as_json: bool = False) -> int:
-    """Show status dashboard for all projects.
+def run_status(paths: BoxPaths, as_json: bool = False, projects: tuple[str, ...] | None = None) -> int:
+    """Show status dashboard for all projects, or for *projects* only.
 
     A project whose state files cannot be read gets an ERROR row (and an
     ERROR line on stderr); the rest of the dashboard still renders. Returns
     1 if any project failed, else 0.
     """
-    snapshot = collect_status(paths)
+    snapshot = collect_status(paths, projects=projects)
     if not snapshot.projects_dir_exists:
         print("No projects directory found.")
         return 0
@@ -279,6 +279,7 @@ def run_status(paths: BoxPaths, as_json: bool = False) -> int:
         print(json.dumps(rows, indent=2))
     else:
         _print_table(rows)
+        _print_rehearsals(paths, projects)
 
     # A supply-chain fault leaves the row's state, but is a failure too: a
     # script must not read an unreadable ledger or config as healthy.
@@ -376,6 +377,14 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
     _print_open_installs(rows)
     _print_autofix(rows)
     _print_supply_chain_errors(rows)
+
+
+def _print_rehearsals(paths: BoxPaths, projects: tuple[str, ...] | None) -> None:
+    from boxmunge.health_checks.recovery import summary
+    shown = summary(paths, projects=projects)
+    if shown is not None:
+        mark = "WARNING: " if shown.status == "warn" else ""
+        print(f"\nRecovery rehearsal: {mark}{shown.detail}")
 
 
 def _print_git_manifests(rows: list[dict[str, Any]]) -> None:

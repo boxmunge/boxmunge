@@ -25,6 +25,7 @@ TOLERANT = {
     ("identity/backup_store.py", "_read"):
         LATER + "test_a_record_with_a_later_key_is_read_and_its_known_keys_are_required",
     ("identity/offbox_ship.py", "_ship_copy"): LATER + "test_ticks_and_a_restore_run_with_later_keys_everywhere",
+    ("read_json", "paths"): LATER + "test_the_sign_in_alert_record_keeps_later_keys",
     ("read_json", "STATE"): LATER + "test_the_state_keeps_later_keys",
     ("read_json", "SKIPPED"): LATER + "test_a_skipped_ticks_record_keeps_later_keys",
     ("read_json", "SWITCHES"): LATER + "test_the_switch_records_keep_later_keys",

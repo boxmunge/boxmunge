@@ -9,7 +9,8 @@ scenario table through both and fails if they ever disagree.
 The rule: a security (or break-fix) candidate is the newest release of that
 class newer than the box, with the box's major version, and with no breaking
 release in (box, candidate], the candidate included. ``find_blocked`` names
-the newest security or break-fix release that rule excludes, and why.
+the newest security release that rule excludes, and why; when it excludes the
+newest release, ``latest_track`` names the track that one is on.
 
 On GitHub a release's class and breaking flag come from markers in its title
 or notes: ``[security]``, ``[breakfix]`` and ``[breaking]``. The release
@@ -140,6 +141,22 @@ def block_reason(releases: list[dict[str, Any]], current: str,
     return {"breaking_release": first["version"]}
 
 
+def reason_problem(reason: Any) -> str | None:
+    """What is wrong with a block reason read from outside; None if it is one."""
+    if not isinstance(reason, dict) or len(reason) != 1:
+        return "must name exactly one cause"
+    if "breaking_release" in reason:
+        cause = reason["breaking_release"]
+        if not isinstance(cause, str) or not VERSION_RE.fullmatch(cause):
+            return "breaking_release is not X.Y.Z"
+    elif "major" in reason:
+        if type(reason["major"]) is not int:
+            return "major is not an integer"
+    else:
+        return "names a cause this box does not know"
+    return None
+
+
 def select(releases: list[dict[str, Any]], current: str,
            mode: str) -> dict[str, Any] | None:
     """The release ``mode`` would install: {version, url, class} or None.
@@ -161,13 +178,14 @@ def select(releases: list[dict[str, Any]], current: str,
 
 
 def find_blocked(releases: list[dict[str, Any]], current: str) -> dict[str, Any] | None:
-    """The newest security or break-fix release newer than ``current`` that
-    auto-update may not install, as {version, url, class, reason}; else None.
+    """The newest security release newer than ``current`` that auto-update
+    may not install, as {version, url, class, reason}, whatever ordinary
+    releases follow it; else None.
 
-    Reachability only shrinks as versions rise, so when the newest such
+    Reachability only shrinks as versions rise, so when the newest security
     release is reachable, every older one is too.
     """
-    newest = _newest(releases, lambda r: r["class"] in AUTO_CLASSES
+    newest = _newest(releases, lambda r: r["class"] == "security"
                      and newer(r["version"], current))
     if newest is None:
         return None
@@ -176,6 +194,21 @@ def find_blocked(releases: list[dict[str, Any]], current: str) -> dict[str, Any]
         return None
     return {"version": newest["version"], "url": newest["url"],
             "class": newest["class"], "reason": reason}
+
+
+def latest_track(releases: list[dict[str, Any]], current: str) -> dict[str, Any] | None:
+    """The newer track the newest release is on, when auto-update may not
+    move ``current`` to it: ``{"major": N}``, or ``{"breaking_release": V}``
+    naming the newest breaking release up to it (``block_reason`` names the
+    oldest). None when it may, or when nothing is newer."""
+    latest = select(releases, current, "latest")
+    if latest is None:
+        return None
+    reason = block_reason(releases, current, latest["version"])
+    if reason is None or "major" in reason:
+        return reason
+    newest = _newest(releases, lambda r: r["breaking"])
+    return {"breaking_release": newest["version"]}
 
 
 def withhold(offers: dict[str, dict[str, Any] | None],
@@ -216,4 +249,5 @@ def github_check_response(releases: list[dict[str, Any]], current: str) -> dict[
     offers, held = withhold({mode: select(releases, current, mode) for mode in MODES},
                             marked.__contains__)
     return {**offers, "blocked": find_blocked(releases, current),
+            "latest_track": latest_track(releases, current),
             "held": [{"version": v, "reason": GITHUB_HOLD_REASON} for v in held]}

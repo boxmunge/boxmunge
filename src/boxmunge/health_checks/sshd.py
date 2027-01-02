@@ -38,8 +38,11 @@ FORWARDING = ("X11Forwarding no", "AllowTcpForwarding no",
               "AllowStreamLocalForwarding no", "AllowAgentForwarding no",
               "PermitTunnel no", "GatewayPorts no")
 SESSION = ("PermitUserEnvironment no",)
+# The files rendered from the access store (access/keys_file.py), and no other.
+KEY_FILES = "/etc/boxmunge/ssh/deploy.keys /opt/boxmunge/env-active/project.keys"
 DEPLOY_ONLY = ("DisableForwarding yes", "PermitUserRC no",
-               "ForceCommand /opt/boxmunge/bin/boxmunge-shell")
+               "ForceCommand /opt/boxmunge/bin/boxmunge-shell", "ExposeAuthInfo yes",
+               f"AuthorizedKeysFile {KEY_FILES}", "AuthorizedKeysCommand none")
 DEPLOY_ACCEPTENV = ("COLORTERM", "LANG", "LC_*", "NO_COLOR")
 DEPLOY_FORCECOMMAND = "/opt/boxmunge/bin/boxmunge-shell"
 INSTALLED = Path("/etc/ssh/sshd_config.d/00-boxmunge.conf")
@@ -68,7 +71,8 @@ def check_sshd_hardening(installed: Path = INSTALLED, run=subprocess.run) -> Hea
     try:
         missing = _ineffective(run)
     except _SshdFailed as e:
-        return HealthCheck(NAME, "error", f"{differs}, and {e}: {_FIX}")
+        return HealthCheck(NAME, "warn" if isinstance(e, _SshdSilent) else "error",
+                           f"{differs}, and {e}: {_FIX}")
     if missing:
         return HealthCheck(NAME, "error",
                            f"{differs}, and sshd does not enforce {'; '.join(missing)}: {_FIX}")
@@ -82,10 +86,19 @@ class _SshdFailed(Exception):
     pass
 
 
+class _SshdSilent(_SshdFailed):
+    """No answer at all, on a busy box say: it tells nothing about the settings, so it only warns."""
+
+
 def _effective(run, user: str) -> list[str]:
     """sshd's effective settings for `user`, one lower-cased line each."""
-    result = run([SSHD, "-T", "-C", f"user={user},host=localhost,addr=127.0.0.1"],
-                 capture_output=True, text=True, check=False, timeout=30)
+    try:
+        result = run([SSHD, "-T", "-C", f"user={user},host=localhost,addr=127.0.0.1"],
+                     capture_output=True, text=True, check=False, timeout=30)
+    except subprocess.TimeoutExpired as e:
+        raise _SshdSilent(f"`{SSHD} -T` did not answer for {user} within {e.timeout:g}s") from e
+    except OSError as e:
+        raise _SshdSilent(f"`{SSHD} -T` could not be run for {user} ({e})") from e
     if result.returncode != 0:
         raise _SshdFailed(f"`sshd -T` failed for {user} "
                           f"({result.stderr.strip() or result.returncode})")
@@ -109,33 +122,28 @@ def _accepted(lines: list[str]) -> list[str]:
 
 
 def _keys_note(lines: list[str]) -> str | None:
-    """A warning when sshd does not read deploy's own authorized_keys file."""
-    files = [line.split(" ")[1:] for line in lines if line.startswith("authorizedkeysfile ")]
-    if not files:
+    """A warning when sshd reads deploy's keys from anywhere but KEY_FILES."""
+    read = [line.split(" ", 1)[1] for line in lines if line.startswith("authorizedkeysfile ")]
+    if not read or read[0] == KEY_FILES:
         return None
-    home = pwd.getpwnam("deploy").pw_dir
-    own = os.path.normpath(f"{home}/.ssh/authorized_keys")
-    read = files[0]
-    for name in read:
-        path = name.replace("%h", home).replace("%u", "deploy").replace("%%", "%")
-        if os.path.normpath(path if path.startswith("/") else f"{home}/{path}") == own:
-            return None
-    return (f"sshd reads deploy's keys from {', '.join(read)}, not {own}: keys added to "
-            f"{own} are not used while this is so")
+    try:
+        pwd.getpwnam("deploy")
+    except KeyError:
+        return None
+    return (f"sshd reads deploy's keys from {read[0]}, not {KEY_FILES}: keys added or revoked "
+            f"in the access file change nothing while this is so")
 
 
 def check_sshd_deploy_env(run=subprocess.run) -> HealthCheck:
     if os.geteuid() != 0:
         return HealthCheck(ENV_NAME, "skip",
                            "needs root to ask sshd; root's health timer checks it")
-    result = run([SSHD, "-T", "-C", "user=deploy,host=localhost,addr=127.0.0.1"],
-                 capture_output=True, text=True, check=False, timeout=30)
-    if result.returncode != 0:  # it could not tell: no sign of a widened setting
+    try:
+        lines = _effective(run, "deploy")
+    except _SshdFailed as e:  # it could not tell: no sign of a widened setting
         return HealthCheck(ENV_NAME, "warn",
-                           f"`sshd -T` failed ({result.stderr.strip() or result.returncode}), "
-                           f"so deploy's effective settings could not be checked. "
+                           f"{e}, so deploy's effective settings could not be checked. "
                            f"`sudo sshd -t` names a config error; otherwise {_FIX}")
-    lines = result.stdout.splitlines()
     accepted = _accepted(lines)
     problems = []
     if tuple(accepted) != DEPLOY_ACCEPTENV:

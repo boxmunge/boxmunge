@@ -17,6 +17,7 @@ from boxmunge.config import ConfigError
 from boxmunge.cve.quarantine import QuarantineError
 from boxmunge.log import log_error
 from boxmunge.manifest import ManifestError
+from boxmunge.name_clash import told
 from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.state import StateError
 
@@ -39,7 +40,7 @@ def report_project_failure(
     component: str, project: str, error: Exception, paths: BoxPaths,
 ) -> None:
     """Report one project's failure on stderr and in the operational log."""
-    print(f"ERROR: {component}: {project}: {error}", file=sys.stderr)
+    print(f"ERROR: {component}: {project}: {told(error)}", file=sys.stderr)
     log_error(
         component, f"project could not be processed: {error}",
         paths, project=project,

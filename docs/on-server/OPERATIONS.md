@@ -408,20 +408,38 @@ client takes longer than that to send its request headers.
 
 ### CrowdSec settings: allowlist and 401/403 tuning
 
-Addresses never banned for what CrowdSec detects on this box (your office, a monitor) go in
-`boxmunge.yml` (default: none). The allowlist covers every scenario, SSH brute force included, so
-keep it to your own addresses. It is a parser whitelist: it does not stop decisions CrowdSec pulls
-from its central API (community blocklist, once this box is registered with it: see "CrowdSec and its servers") or that someone adds with
-`cscli decisions add`, and it does not lift a ban already in place (see "Locked out"):
+Addresses this box never bans by itself (your office, a monitor) are one list, followed by both
+CrowdSec and fail2ban (default: none). `server-setup` offers to put the address you connect from on
+it (`--trust-ip <ip>` without a terminal). On a box already running, as supervisor:
+
+```
+sudo boxmunge-server trust-ip add 203.0.113.7      # also lifts a ban already on it
+sudo boxmunge-server trust-ip list
+sudo boxmunge-server trust-ip remove 203.0.113.7
+```
+
+Add only an address that is yours: everyone behind it is exempt, so not a VPN, a jump host or a
+cafe. A home address can change; then remove the old one and add the new. fail2ban gets the list in
+`/etc/fail2ban/jail.d/zz-boxmunge-trusted.local`, for `[DEFAULT]` and each enabled jail, together
+with the `ignoreip` each already had. Run `trust-ip apply` after changing an `ignoreip`, or enabling
+a jail that sets its own. If fail2ban
+would lose an address that way, nothing is changed and the error names the jail.
+
+`trust-ip` keeps the list in `boxmunge.yml`, where you can also edit it by hand, for a range say. It
+covers every CrowdSec scenario, SSH brute force included. For CrowdSec it is a parser whitelist: it
+does not stop decisions CrowdSec pulls from its central API (community blocklist, once this box is
+registered with it: see "CrowdSec and its servers") or that someone adds with `cscli decisions add`.
+An edit by hand does not lift a ban already in place (`trust-ip add` does; see "Locked out"):
 
 ```yaml
 crowdsec:
   allowlist: ["203.0.113.7", "2001:db8::/48"]
 ```
 
-Single addresses or ranges, nothing shorter than /16 (IPv4) or /32 (IPv6). Run
-`sudo boxmunge-server _crowdsec-apply` (install and upgrade run it too, when CrowdSec is
-installed). Entries with host bits set (`203.0.113.7/16`) are refused. It writes
+Single addresses or ranges, nothing shorter than /16 (IPv4) or /32 (IPv6). After an edit by hand,
+run `sudo boxmunge-server trust-ip apply` (install and upgrade run it too). If the block has comments
+inside, `trust-ip add` and `remove` leave it alone and ask you to edit it by hand. Entries with host
+bits set (`203.0.113.7/16`) are refused. For CrowdSec, `apply` writes
 `/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml` (removed when you remove the
 `crowdsec` block; an empty `allowlist: []` is refused) and, whatever the list, tunes the generic
 brute-force rule for `POST` requests answered 401 or 403 from one address: the bucket holds 30
@@ -429,7 +447,7 @@ failures and drains one every 10 seconds, so a burst of more than 30 trips it (C
 capacity is 5), and the ban is 10 minutes instead of 4 hours. It does this with a boxmunge-owned
 file in place of the hub's `http-generic-bf.yaml` symlink and a marked block at the top of
 `/etc/crowdsec/profiles.yaml`. CrowdSec is reloaded (`systemctl try-reload-or-restart`, so a stopped
-daemon is started) only if something changed. `profiles.yaml` is a dpkg conffile: a Debian CrowdSec
+daemon stays stopped and reads the files when it starts) only if something changed. `profiles.yaml` is a dpkg conffile: a Debian CrowdSec
 update that ships a changed one is held by unattended-upgrades at the conffile prompt. When you
 resolve it by accepting the packaged version, boxmunge's block is gone: run
 `sudo boxmunge-server _crowdsec-apply` again. As a result `cscli collections list` shows
@@ -706,6 +724,13 @@ Two behaviour changes in 0.11.0:
   cannot tell them from the app's own files, and a code copy may hold what an operator put there;
 - `stage` refuses a service that mounts the whole project directory (`.:/app`), which staging and
   production cannot each have a copy of. Mount the subdirectories the service needs instead.
+
+After `prod-deploy`, `promote`, `rollback`, `stage`, `resume` and `recover`, boxmunge waits for the app
+before it judges the smoke test: about 90 s at most for containers that declare a `healthcheck`, then, while the
+smoke test fails and some service has none, retries for about 60 s. A container that has exited for good or
+reports unhealthy ends the wait at once, and one that keeps restarting for 30 s does too; the smoke test then runs once, and a passing
+result still passes, with a warning that names the service (PROJECT_CONVENTIONS.md, "When the smoke test
+runs after a start").
 
 Each environment mounts its own release's `boxmunge-scripts/`: production's smoke checks run the
 project directory's, staging's the staged release's, so a smoke check that only the staged release
@@ -1069,6 +1094,7 @@ The `gate` check runs when UI setup has recorded `config/ui.json`. Without that
 record it skips, including during upgrade probation: the gate sources installed
 on every box do not require a running gate. With the UI configured, a missing,
 stopped or restarting `boxmunge-gate` is an error.
+If Docker was stopped and started by hand and the gate's unit is enabled but down, root's health check starts it again every 5 minutes, three tries per release (not during boot, while Docker is down or an upgrade or `ui` command runs, or for a gate that is disabled or masked, as after `ui teardown`; a plain `systemctl stop boxmunge-gate` is undone by the next tick); once the tries are used up the row gives `sudo systemctl restart boxmunge-gate.service`.
 
 Run health checks for every registered project:
 
@@ -2004,7 +2030,7 @@ names the fix. What a snapshot that cannot be signed does to the operation that 
 | `restore` (its safety snapshot), `data chown`, `pause` | stops before it starts or stops anything, as any failure of that snapshot does |
 | `container-update` and autofix (the pre-update snapshot) | that project's update is aborted, as for any failed pre-update backup: fix the signer, then the next run updates it |
 | `prod-deploy` (the pre-deploy snapshot) | the deploy continues without a data snapshot, as for any failed pre-deploy backup, but loudly: `WARN: Pre-deploy backup NOT taken: the backup signer is not available (...). Fix: ...`. It is recorded as a failed backup (`backup-freshness` reports it until a good backup) and alerted at once. A rollback of that deploy cannot restore data |
-| a full `boxmunge upgrade` | the self-test, whose canary backup needs the signer, is skipped with a warning naming the fix; the upgrade goes on. A signing problem never fails or rolls back an upgrade |
+| a platform upgrade | goes on. `boxmunge upgrade` run directly, not through the upgrade shim, skips its self-test, whose canary backup needs the signer, with a warning naming the fix. A signing problem never fails or rolls back an upgrade |
 
 A snapshot and its signature are one unit: retention prunes them together, `backup-sync` copies
 both, and `project-delete` removes both.
@@ -2084,7 +2110,7 @@ file the same lifecycle rule.
 | The signer cannot sign when a backup starts | the backup fails before it dumps anything; `backup-all` alerts. The pre-deploy snapshot of `prod-deploy` is skipped with a loud warning, and the deploy goes on (table above) |
 | Signing fails after the dump | nothing is published; the temp files are removed; the backup fails with the cause |
 | `restore`, `test-restore` or `rollback` finds no signature, an untrusted key, or altered contents | refused before anything is stopped or changed, with exit code 3 (the cause and fix in "Restore refusals") |
-| A full `upgrade` and the signer | the self-test is skipped with a warning; a signing problem never fails or rolls back an upgrade |
+| A platform upgrade and the signer | it goes on (`boxmunge upgrade` run directly, not through the upgrade shim, skips its self-test with a warning); a signing problem never fails or rolls back an upgrade |
 | Adoption cannot sign a project's snapshots at the upgrade | they are recorded and retried by `check-all`; the upgrade goes on |
 | `backup-signing` health check finds a problem | a warning (never an error): no rollback of a release on probation |
 
@@ -2254,6 +2280,116 @@ region = eu-west-1
 
 Then set `backup_remote: offsite:<bucket>/<this box's path>` in `boxmunge.yml`, with `backup_remote_max_age` (for example `35d`) or `backup_remote_lifecycle: external`, and run `backup-sync` to check it. The directory is mounted read-only into the `boxmunge-system` container, so edits take effect on the next sync without a restart. Backends that rewrite their config to refresh OAuth tokens cannot save the refreshed token there; prefer static-key backends (S3, B2 and similar).
 
+### Recovery rehearsal
+
+`rehearse <project>` restores the project's off-site backup into a separate copy of the project,
+runs the app's own checks on it, records the result and removes the copy. The running project is
+only read. Once `backup_remote` is set this also happens by itself: every Thursday (13:30, up to an
+hour later) `boxmunge-rehearsal.timer` takes one project, the one that has waited longest.
+`rehearse schedule off` stops the weekly run, `rehearse schedule on` starts it again, and
+`rehearse schedule` shows which project is next.
+A project that keeps no backups (`type: none`) has no turn, and a new one waits for its first backup.
+A plugin with data has no turn either, and `rehearse <plugin>` is skipped: its data is backed up, but a rehearsal
+needs the `restore_command` an app's manifest has.
+
+`rehearse schedule off <project>` leaves one project out of the weekly run, and `on <project>`
+takes it back in. Use it for a project no rehearsal can pass, because of a file it cannot copy, say, or a
+smoke test that needs another service. The other projects keep their turns. `health` and `status` say
+that it is off, with its last result, and give no warning about it. `rehearse <project>` still works. The
+switch goes when the project is deleted; a new project of the same name starts with it on.
+
+A rehearsal
+
+1. takes the newest snapshot the remote holds (`--snapshot <name>` asks for another), reads it from
+   the remote, never from the box's own `backups/`, and writes nothing there;
+2. checks its signature, decrypts it and reads it to the end;
+3. writes a Compose project of its own, `<project>-rehearsal`: new internal networks and new
+   volumes, no ports, no fixed container names, no proxy, no way out of the box. Files the services
+   read are copied, with their owner and mode; a directory a service writes starts empty. Each
+   service runs the image ID production's tag names at that moment, nothing is pulled or built, and
+   the IDs are in the record. What Docker Compose makes of it is
+   compared with production and staging before anything starts;
+4. starts the backup service on empty data, waits until it is ready (healthy if it has a
+   healthcheck, and listening on a port other services can reach if its image or Compose file
+   exposes one; for up to about two minutes), runs the manifest's `restore_command`, then starts the
+   services that have a smoke test, and those they depend on, afresh on the restored data;
+5. runs each smoke test, and looks at each container's state and healthcheck.
+
+| Result | Meaning | Exit code |
+|---|---|---|
+| passed | the snapshot restored and every check passed. Without a smoke test the result says that only the restore was shown | 0 |
+| failed | the snapshot could not be opened, the restore command failed, or a check failed on the restored data; the check is named | 1 |
+| missing | the remote holds no backup, or not the newest one this box copied there | 1 |
+| deferred | too little free disk or memory; nothing was started | 75 |
+| skipped | an upgrade is running or in its trial period, a user-namespace migration is open, or nothing has been copied off-site yet | 75 |
+| could not run | nothing was shown either way: the remote could not be reached or the newest snapshot is still being copied to it, an image is gone from the box, Docker has no free address range for the copy, the copy could not be made separate, free disk fell below 2 GB during the run, 30 minutes passed, or the run was interrupted | 75 |
+
+A `--snapshot` name the remote does not hold is refused, with exit code 2: nothing is run or
+recorded, and `health` gives no warning about it.
+
+A newest snapshot without its signature on the remote counts as still being copied while
+`backup-sync` runs, and until the snapshot is 6 hours old. After that it is a failure. An older
+snapshot is never used in its place.
+
+If Docker has no free address range, remove networks nothing uses (`docker network ls`), or give it
+more with `default-address-pools` in `/etc/docker/daemon.json`.
+
+Only a run of the newest backup off-site counts for `health`: its pass moves the date of the last
+pass, and its failure, or a missing backup, stands until the newest passes. What an older one does
+(`--snapshot <name>`) says nothing about the newest, so a run of it only gives its own result.
+
+Each result also lists what it did not show: the copy has no way out, so nothing the app does with
+other services was tried; data the backup does not hold started empty; the version
+running now was used, even for a backup from before the last deploy; signing in through the box's
+identity service was not tried. A smoke test that needs another service, on the internet or in
+another project, therefore fails in a rehearsal; `rehearse schedule off <project>` keeps such a
+project out of the weekly run.
+
+A project is refused, by the name of the setting, when a separate copy cannot have what it uses:
+host namespaces, devices, `privileged`, a mount from outside the project's directory, a single
+file that a service writes, `network_mode: host`, or more than 256 MB of files to copy. That is
+"could not run", not a failure of the backup.
+
+So is a file or directory a service reads that belongs to another user and is private to that user
+or its group (mode 0600 or 0640, say): `deploy`, which runs the rehearsal, cannot read it or cannot
+give the copy the same owner. The result names the file. Every rehearsal of that project ends this
+way until it changes, and `health` warns from the second. Files a bundle ships are not affected, as
+each deploy installs them as `deploy`'s; it takes one put on the box by hand, or written earlier by
+a container. Either
+
+- for a password, a key, or any file that holds one, set the value with `secrets set` and let the
+  app read it from its environment. An app that insists on a private file of its own can make one
+  from that value when it starts; or
+- only for a file with nothing secret in it, ship it in the bundle, readable by everyone, and mount
+  it from there read-only.
+
+If the file must stay as it is, `rehearse schedule off <project>` leaves the project out of the
+weekly run.
+
+A rehearsal runs one at a time, and makes way for an upgrade within seconds. Its own process has low
+CPU and disk priority; its containers have a low share of the CPU, but write to disk like any other.
+It starts only with free disk of three times the snapshot plus 3 GB, and is stopped as soon as the
+disk of `/opt/boxmunge` or Docker's data has less than 2 GB free. It
+holds the project's lock only while it copies settings, not while it restores. Everything it makes
+carries a label of its own, and only what has that label and belongs to `<project>-rehearsal` is
+removed. What a power cut or a kill
+leaves is removed by the next health check or rehearsal.
+
+`health` reports it under `recovery-rehearsal`, and `status` in one line; a project key's `status`
+covers its own projects only. It is a warning at most: when a project's newest backup failed its last
+rehearsal or was missing, when two rehearsals in a row showed nothing, when none has passed for 21
+days (a week more for each further project) while the weekly run is on, or when a record is damaged.
+A weekly run that fails also sends one alert for as long as it keeps failing,
+and one when it passes again. The alert says whether the backup could not be restored, or was
+restored and the app's checks then failed in the copy. What the app prints is kept and sent without
+the values of the project's environment and secrets: those of six characters or more, and those of
+three to five, as whole words, when the variable's name contains `PASS`, `SECRET`, `TOKEN` or `KEY`,
+or the value comes from a Compose secret or is the password in a URL.
+
+The records are in `state/recovery/<project>.json`. If one is damaged, `health` names the file, and
+that project is not rehearsed until you remove it; the next rehearsal writes it again. The other
+projects keep their turns.
+
 ### Restoring
 
 Restore from the most recent backup (it names the snapshot, who signed it and when it was taken,
@@ -2283,6 +2419,10 @@ non-empty, a gzip stream must decompress to the end, and a tar archive must list
 safety snapshot of the current data, named `myapp-<timestamp>-prerestore.tar.gz.age` (the three newest are kept). If either
 step fails, production is left running and untouched. Only then does it stop the project, restore
 the data (the `restore_command` is limited to 10 minutes), and start every service again. The
+`restore_command` runs once the backup service is ready: healthy if it has a healthcheck, and
+listening on a port other services can reach if it exposes one. A database on an empty volume first
+sets itself up on a temporary server, and `restore` waits for the real one. A service that exposes a
+port but opens none is restored into after about two minutes, and the output says so. The
 backup service, which ran the `restore_command`, is recreated rather than left running, so an
 application that holds its data open (SQLite, say) starts over on the restored files. The
 services are started again whether the restore succeeded or failed. When it fails, the error names
@@ -2319,6 +2459,9 @@ test-restore myapp myapp-2026-03-30T020000-nightly.tar.gz.age
 ```
 
 #### Restore refusals
+
+A plugin's own data (`/data`) is backed up like a project's, but there is no command yet that puts it
+back: `restore <plugin>` stops with "No backup configuration found in manifest" and changes nothing.
 
 A refused snapshot stops `restore` (and `test-restore`) with exit code 3, before anything is
 stopped or restored (altered contents are found as age reads them; what it decrypted is
@@ -2484,7 +2627,8 @@ and staging containers and the images boxmunge built for them, the Caddy site co
 Caddy), every piece of per-project state (health, deploy, pause and quarantine markers, CVE scan
 state, staging state, container-update state, alert records, and the supply-chain ledger, decisions
 and in-progress update record), and the project directory
-(including its local backups). It then removes the name from the allowlist. A project later created
+(including its local backups). It then removes the name from the allowlist. It also ends the access
+that project keys and plugins had to the project. A project later created
 with the same name starts clean of that state, not paused or quarantined. Off-site copies made by
 `backup-sync` are kept; `project-delete` records the deletion, so with `backup_remote_max_age` set
 the nightly sync expires each of them, newest included, once it is older than the limit (see
@@ -2763,7 +2907,8 @@ A platform upgrade and jobs never overlap:
   for running jobs to finish`; if they are still running then, it installs nothing and stops (see
   UPGRADING.md).
 - A job queued just as an upgrade started stays queued and runs after the upgrade, once, on the new
-  code: the runner restarts on the installed release before starting it.
+  code: the runner restarts on the installed release before starting it. The upgrade to 0.14.1 is an
+  exception: a job you had queued over SSH fails without running anything. Run it again.
 
 ---
 
@@ -3195,8 +3340,8 @@ client or script that retries instantly on a 401 instead of backing off.
    `sudo cscli decisions delete --range <range>` command to run if you mean to lift the whole
    range. If boxmunge cannot run, first aid: `sudo cscli decisions delete --ip <ip>` (this
    lifts range bans too).
-4. Stop it recurring for an address you control: add it to `crowdsec.allowlist` in `boxmunge.yml`
-   (see "CrowdSec settings") and run `sudo boxmunge-server _crowdsec-apply`. If boxmunge cannot
+4. Stop it recurring for an address you control: `sudo boxmunge-server trust-ip add <ip>`. It lifts
+   the ban too, so it can replace step 3, and it covers fail2ban as well (see "CrowdSec settings"). If boxmunge cannot
    run, first aid: create `/etc/crowdsec/parsers/s02-enrich/my-allowlist.yaml` (not
    `boxmunge-operator-allowlist.yaml`, which `_crowdsec-apply` overwrites) containing
 
@@ -3439,37 +3584,40 @@ without a new error clears it.
 | `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | nothing to run for a setting not applied yet: the daily log-retention run (04:30) applies it; for a source it cannot bound, fix what the detail names and that run applies it. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-holds` | a preservation hold is open (the detail names each id, box or project, and its age; never its reason), one has gone 90 days since it was started or last renewed (`NOT RENEWED IN 90 DAYS`; root's health timer also sends a Pushover alert, priority 0, at most once a day per hold), or the holds record cannot be read, so the log retention run prunes nothing (alerted the same way). Warning only; run as deploy, the check is skipped (the record is root's) | renew the hold if it is still needed (`sudo boxmunge-server hold renew <id>`) or end it (`sudo boxmunge-server hold end <id>`); for an unreadable record, the detail names the problem. See [Preservation holds](#preservation-holds) |
-| `platform-updates` | a security or non-breaking release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
+| `platform-updates` | a security release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A newer release track, or an ordinary release that needs a manual upgrade, is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
 | `platform-files` | something root runs is no longer root's alone: `/opt/boxmunge` itself, `bin/` or anything under it, or anything in the venv slots `env-a` and `env-b` (walked without following links) is owned by another user or writable by group or other; `env-active` is not root's link to `env-a` or `env-b`; or deploy's sudo rule, `/etc/sudoers.d/boxmunge-deploy`, is missing, a link, not root's mode 0440, or lacks its `Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path=...` line (warning, never an error, so it cannot roll an upgrade back; deploy's own `health` skips it, since only root can read the sudo rule) | boxmunge never makes these writable to anyone but root, so first find out what did. Then the supervisor user puts it back as the detail says: `sudo chown -R root:root <path>` and `sudo chmod -R go-w <path>` (for a single file, without `-R`), `sudo chmod 0440` for the sudo rule, or `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` to rewrite the rule |
 | `backup-signing` | the backup signer cannot sign, deploy's sudo rule lacks its entry, snapshots still wait to be adopted after an upgrade, or a project's newest snapshot has no signature file (a warning only, never an upgrade rollback; skipped in the deploy shell) | the detail names the fix; see "Health check: `backup-signing`" under [Signed backups](#signed-backups) |
 | `docker-userns` | During the soak, ok with its deadline and automatic commit if healthy; past 48 hours, warns with the reason automatic commit is blocked. Docker does not remap user namespaces yet, remaps them with another identity, or a source cannot be read on a box boxmunge has not remapped (warning; deploys go on); or the record or `daemon.json` claims boxmunge's remap and a source disagrees, or a remapped box's `caddy/Caddyfile` is not a world-readable regular file (error, alerted once a day) | see [User-namespace remapping](#user-namespace-remapping) |
-| `self-test` | a self-test left its directory and marker (`projects/boxmunge-selftest/.self-test-canary`) more than 30 minutes ago, because it was interrupted (warning only, never an error) | run `boxmunge self-test` as root: it clears the leftover directory, containers and state, then runs as usual |
+| `self-test` | shows when the self-test last passed. Warns (never an error) when the last backup or restore of the built-in test project went wrong and no run has passed since; when it could not run three times in a row; when none has passed for 21 days while the weekly run is on; when its stored result, `state/self-test.json`, cannot be read; or when an interrupted run left its marker (`projects/boxmunge-selftest/.self-test-canary`) more than 30 minutes ago. A box that has not reached its first weekly run is ok | run `boxmunge self-test`: it clears what an interrupted run left, then runs as usual and stores a new result. For a result that cannot be read, remove the file the detail names. See [Proving Backup/Restore Works](#proving-backuprestore-works) |
 | `security-profiles` | a service runs with `profile: off` | review the reason in its manifest |
 | `service-users` | a deployed project's services have no recorded user yet (its next deploy decides them, and refuses an undeclared root registry image) | `doctor` lists the lines to add; see [Service Users After an Upgrade](#service-users-after-an-upgrade) |
 | `registry` | a registered project's directory is gone but its deploy, scan or health state is not (a removal that did not finish); a name never deployed is ok | the supervisor user runs `sudo boxmunge-server project-forget <project>` |
-| `sshd-hardening`, `sshd-deploy-env` | `00-boxmunge.conf` is missing, or `sshd -T` shows a setting the installer proves not in force, a later setting widening what deploy accepts, or deploy's sessions not forced through the restricted shell (error; `sshd-deploy-env` needs root); the file differs but sshd enforces everything, or sshd reads deploy's keys from another file (warning); `sshd -T` itself fails or times out (warning) | the supervisor user re-runs the installer, or removes the widening setting; `sudo sshd -t` names a config error |
+| `sshd-hardening`, `sshd-deploy-env` | `00-boxmunge.conf` is missing, or `sshd -T` shows a setting the installer proves not in force, a later setting widening what deploy accepts, or deploy's sessions not forced through the restricted shell (error; `sshd-deploy-env` needs root); the file differs but sshd enforces everything, or sshd reads deploy's keys from another file (warning); `sshd -T` itself fails: an error in `sshd-hardening` when the file differs, a warning otherwise; `sshd -T` does not answer in time or cannot be started (warning) | the supervisor user re-runs the installer, or removes the widening setting; `sudo sshd -t` names a config error |
 | `operational-log` | the active log file's first line is not a log entry, which stops all logging | move the file aside (see [Reading Logs](#reading-logs)) |
 | `audit-log` | `logs/audit.jsonl` is missing, a link or not a plain file, or has lost its append-only attribute on a host that supports it, (error: every audited call is refused, or the log can be rewritten); `logs/` left closed by a rotation or seal that was stopped, which it gives back (warning); on a host recorded as unable to set the attribute, a warning naming the reason; while the monthly rotation switches to a new log, a warning (`rotation in progress`) | the supervisor user runs `sudo boxmunge-server _audit-seal`; see [The action audit log](#the-action-audit-log) |
 | `jobs-runner` | the job runner's path unit, `boxmunge-jobs.path`, is not active, so no queued job starts (error: install enables it). The detail gives its result; `unit-start-limit-hit` means the runner failed to start 20 times in 10 minutes and systemd stopped starting it. A warning when a job has been queued for more than 10 minutes without starting, or a record in `state/jobs/queue/` cannot be read | the supervisor user runs `sudo systemctl reset-failed boxmunge-jobs.path boxmunge-jobs.service && sudo systemctl start boxmunge-jobs.path`, then `journalctl -u boxmunge-jobs.service` says why the runner failed |
 | `cve-scan` | a deployed project has not been scanned for 36 hours, was never scanned, or its last scan was incomplete. Deploys do not record a scan here (the deploy guard checks the release's images before it starts), so a project deployed since its last scan keeps that scan's result until the nightly scan; an incomplete scan made before the project's last deploy or start is reported as `the last scan predates the last deploy or start (...)`, followed by `and was incomplete then (...)` for any reason that is not a missing container: a missing container may be fixed by that start, so it is not repeated | the nightly scan clears it, or `security scan <project>` now; see `agent-help cve` |
-| `kev-watch` | the KEV watch has not run for 75 minutes (or its timer is installed and it has never run), its record cannot be read, or a known-exploited source that is turned on (the EU list, VulnCheck) is stale or was never fetched | the supervisor user runs `systemctl status boxmunge-kev-watch.timer`; for a source, `log --component cve-scan` names its error. See `agent-help cve`, "Known-exploited sources" |
+| `kev-watch` | the KEV watch has not run for 75 minutes (or its timer is installed and it has never run), its record cannot be read, or a known-exploited source that is turned on (the EU list, VulnCheck) is stale or was never fetched, or CISA's catalog went stale while the box waited to take a list with CVEs missing | the supervisor user runs `systemctl status boxmunge-kev-watch.timer`; for a source, the row says why its list was not refreshed and what to do, or when the box settles it by itself. See `agent-help cve`, "Known-exploited sources" |
 | `cve-hardening` | under posture `strict` or `paranoid`, a finding will quarantine from 0.12 because a compose-only service lacks `read_only: true` (or the manifest adds `cap_add` / `no_new_privileges: false`); not quarantined now | add `read_only: true` in compose.yml, or declare the service in the manifest; to accept the risk instead, suppress the CVE after review or choose `security.posture: balanced` (KEV-only quarantine); `security <project>` names it |
 | `autofix-queue` | an urgent autofix has waited 2 hours since it was found without starting (the autofix unit does not start, or another operation keeps holding the project), or a queue entry cannot be read | the supervisor user runs `journalctl -u boxmunge-autofix` and `systemctl start boxmunge-autofix.service`; `log --component autofix` says why. The scans have stopped holding the quarantine back |
-| `ufw`, `crowdsec`, `aide`, `auditd`, `sysctl` | a host hardening component is off or misconfigured; `crowdsec` also warns while active when systemd has restarted it after a failure (its memory bound killing it among the causes; the count clears when it is restarted by hand) | `doctor`, then the supervisor user; `journalctl -u crowdsec` |
+| `ufw`, `crowdsec`, `aide`, `auditd`, `sysctl` | a host hardening component is off or misconfigured; `crowdsec` also warns while active when systemd has restarted it after a failure (its memory bound killing it among the causes; the count clears when it is restarted by hand); `aide` also warns when a new box's first database was not built (while it is being built the row is OK) | `doctor`, then the supervisor user; `journalctl -u crowdsec`; for a first AIDE database, `sudo boxmunge-server _aide-rebaseline`, after the command the row names if a part of AIDE is missing |
 | `auditd` (`audit-rules.service failed to load the audit rules`) | auditd is down because its rules did not load. A Debian 13 box installed by an earlier release is in this state from the install: the rules watch `/opt/boxmunge/bin`, which that installer created only after loading them. The installer now loads them after creating `/opt/boxmunge` and stops with the units' status if auditd does not run with them; only when `auditctl -s` finds the kernel's audit subsystem unusable does it warn and carry on | `journalctl -u audit-rules` says why; once the cause is gone (on such a box it already is), the supervisor user runs `sudo systemctl restart audit-rules auditd`. A reboot also starts both |
 | `crowdsec-bouncer` | `crowdsec-firewall-bouncer` is not active, so CrowdSec's bans do not reach the firewall, or (as root) no firewall bouncer registered with CrowdSec has pulled its decisions (warning; skipped on a box without CrowdSec) | the supervisor user runs `sudo systemctl status crowdsec-firewall-bouncer` and `sudo cscli bouncers list`, then re-runs the installer, which registers it if CrowdSec refuses its key and checks it pulls |
 | `crowdsec-firewall` | nftables table `crowdsec` or `crowdsec6` is not loaded, or does not drop CrowdSec's bans on both the input and the forward hook, so a banned address can still reach the host or the ports Docker publishes (warning; needs root) | the supervisor user runs `sudo nft list chains` and `sudo systemctl status crowdsec-firewall-bouncer`, then re-runs the installer, which loads the tables and checks a ban reaches them |
 | `crowdsec-online` | the installer's hub step has steps pending because CrowdSec's servers refused or could not be reached (the detail names them, the last error and when the next attempt is allowed; needs root), or the box is not yet registered with CrowdSec's central API and no attempt is recorded (needs root), or `crowdsec.service` is failed or waiting to be restarted after a crash (warning; skipped on a box without CrowdSec) | for pending steps nothing: the next `install.sh` run after the time shown retries (an upgrade, or the supervisor user re-running the installer); see [CrowdSec and its servers](#crowdsec-and-its-servers). For the unit, `sudo journalctl -u crowdsec`, then `sudo systemctl restart crowdsec` |
 | `crowdsec-sshd` | `/etc/crowdsec/parsers/s01-boxmunge/sshd-session.yaml` is missing, so CrowdSec's SSH scenarios see no failed login (OpenSSH logs them as `sshd-session`) (warning) | the supervisor user re-runs the installer, which writes it and checks a failed login reaches `crowdsecurity/ssh-bf` |
 | `fail2ban` | fail2ban's sshd jail is not running, so nothing bans repeated SSH login failures (warning; needs root). A jail you turned off in `jail.local` stays off: the installer says so, and this warns | the supervisor user runs `sudo journalctl -u fail2ban`, then re-runs the installer, which puts the jail on the systemd journal and checks it runs |
+| `trusted-addresses` | fail2ban or CrowdSec does not follow the `crowdsec.allowlist` in `boxmunge.yml`, usually after a change that did not finish or an edit by hand (warning): `sudo boxmunge-server trust-ip apply`. With nothing on the list it is ok and says how to add your address |
+| `disk-space` | the filesystem holding `/opt/boxmunge`, the one holding Docker's data or (when it exists on a filesystem of its own) the one holding `/var/lib/containerd` has under 5 GB free (warning) or under 1 GB (error), or its free space could not be read (warning). Under 1 GB is a warning while an upgrade is on probation, because going back to the previous release frees nothing | see [Disk space](#disk-space) |
 | `swap` | no swap is on (warning; skipped with `swap: {managed: false}`) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
 | `build-userns` | the kernel refuses unprivileged user namespaces, which each project's rootless build worker needs, so every build would fail (warning; Debian 13 allows them by default) | set the named value back in `/etc/sysctl.d/` and run `sudo sysctl --system` |
 | `build-account` | the system account `boxmunge-build`, which every project's build worker runs as, is missing or unusable, so every build would fail; or, on a box that does not remap, another account's subordinate ids or id fall in the account's reserved block of build-step ids (warning) | do what the detail says; for a missing account, run the release's `install.sh` again (every upgrade does) |
+| `recovery-rehearsal` | a project's newest off-site backup did not pass its last rehearsal or is missing from the remote, a rehearsal record is damaged, two rehearsals in a row showed nothing, none has passed for weeks while the weekly run is on, or a copy is not cleared up yet (warning) | see [Recovery rehearsal](#recovery-rehearsal); `rehearse <project>` tries again, `rehearse schedule off <project>` leaves a project out |
 | `auto-updates` | OS security updates are not being fetched or installed | see [OS security updates](#os-security-updates) |
 | `docker-patching` | Docker is held for manual patching (`host_patching.docker: manual`) and an update is pending; the last window run failed or was rolled back; or an update has been pending for more than 2 nights (the window kept being deferred). The detail also names a newer Engine major when one is available | see [Docker patching](#docker-patching) |
-| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch, log-retention, userns-commit) is inactive (warning); or `boxmunge-userns-commit.service` failed (error) | for an inactive timer, the supervisor user runs `systemctl enable --now <timer>`; for a failed commit, inspect `journalctl -u boxmunge-userns-commit.service`, fix the cause, then retry the service |
+| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch, log-retention, userns-commit, rehearsal, self-test) is inactive (warning); or `boxmunge-userns-commit.service` failed (error) | for an inactive timer, the supervisor user runs `systemctl enable --now <timer>`; for a failed commit, inspect `journalctl -u boxmunge-userns-commit.service`, fix the cause, then retry the service |
 
 Because an error during probation that was not there before the upgrade rolls it back, only three
 things report an error. One is a
@@ -3880,6 +4028,29 @@ channels; with none configured, `alerts` warns as above (see [Alert channels](#a
 
 `alerts` also warns when `boxmunge.yml` cannot be loaded at all, or `pushover` is not a mapping:
 no alert can be sent until that is corrected. A wrong value in any other setting stops no alert.
+
+### Sign-in alert
+
+When the identity service, or one of its realms, stops serving sign-ins, root's five-minute check
+sends an alert, so you need not run `health` to find out. It names the realm's sign-in host and
+its projects, says since when, and gives the same fix as the `identity` row. It alerts when two
+checks in a row, at least four minutes apart, find the problem (four when the service or a realm is still
+starting, a restart of the unit is under way, or a realm's restore is finishing; for that last case the
+alert says to let the restore finish if it is still running). For a start-up, the alert says that sign-in
+*may* be down: a realm whose data is up to date is served meanwhile. It says the same of a realm whose
+data the service can't check just now; if sign-in then does go down, it alerts after two more
+checks in a row (four while the unit restarts), so a restart you make meanwhile sends nothing. It repeats at most once a day while the
+problem lasts, and sends one "Sign-in works again" notice when it ends; if the problem comes back
+before that notice was delivered, it alerts again after two checks. When the service comes back and a
+realm is still down, the service's notice waits until that realm has been told, and names only the
+realms that serve. A Docker that does not answer counts as the service being down.
+A realm that is refused because the service can't read its records counts as down too, even if the
+service calls it ready: the alert names the file or directory. See "Records the identity service
+can't read" in IDENTITY.md.
+Several problems found together make one alert. Nothing is sent while a restore or an image switch
+works, or when you turned the identity unit off. Like the other alerts, it counts as sent only when
+a channel delivered it. Root keeps its counts in `upgrade-root/identity-signin.json`; if that file
+is damaged, the check says so and names `sudo rm` for it.
 
 ### Retention settings in boxmunge.yml
 
@@ -4293,6 +4464,40 @@ No log line, alert, error or API message quotes a setting's value, since the fil
 each names the setting, what it must be, and the kind of thing found (`found a string`). Correct
 the file as the supervisor user; nothing needs restarting.
 
+### Disk space
+
+`health` (`disk-space`) and `doctor` look at the filesystem holding `/opt/boxmunge`, the one
+holding Docker's data and, when `/var/lib/containerd` is a filesystem of its own, that one, each named once when they are the same. Under 5 GB free is a warning, under
+1 GB an error. The five-minute health run also sends an alert: one when a disk gets low, and one a
+day while it has under 1 GB. Docker's directory is closed to `deploy`, so its row there is
+root's, up to five minutes old.
+
+What to do in the deploy shell, most useful first:
+
+1. `unstage <project>` for staging copies you have finished with: their containers and images go.
+2. `project-delete <project>` for a project you no longer need, with its build worker and cache.
+3. Lower `backup.retention` in the manifest of a project with large local backups; the older
+   copies go after its next backup.
+
+Each project's build cache is cut back to 5 GB after every build on its own.
+
+Before 0.12.6 projects were built with Docker's own builder, which kept up to tens of GB of cache
+they no longer use. In the week after an upgrade to 0.14.1, the nightly maintenance run clears what
+nothing has used for 7 days from it, then never again. It prints and logs what it freed; a night
+that fails is logged and tried again the next. The cache of a `docker build` you run by hand is in
+the same builder, so anything of yours unused for that long goes too, and your next such build takes
+longer.
+
+The base images builds need are pulled by boxmunge, by digest. From 0.14.1 it records each one it
+pulls that the box did not have (`state/base-pulls/`), and the nightly maintenance run removes a
+recorded one when no build has used it for 7 days, no container uses it, running or stopped, and
+no deployed, earlier or staged release, autofix, plugin or platform record names it. Each removal is
+printed and logged. An image that was already on the box, or that has a tag, is never removed. To
+keep one boxmunge pulled, give it a tag (`docker tag`). A base needed again later is pulled again.
+
+If none of this is enough, the disk is too small for what the box runs: ask your provider for a
+larger one.
+
 ### Swap
 
 Every install and upgrade makes sure the host has swap (`bootstrap/swap.sh`), so a burst of memory
@@ -4503,11 +4708,60 @@ signature does not check out (see "Restore refusals").
 
 ## Proving Backup/Restore Works
 
-Run the self-test (deploys a canary, exercises backup/restore, tears down):
+The self-test deploys a small project built into boxmunge (`boxmunge-selftest`, a web app and a
+PostgreSQL database), backs it up, wipes its database, restores it, checks the rows came back,
+and removes it again. It proves that this box's backup and restore work. It does not read or
+restore your own projects' backups: `test-restore <project>` checks that one of those decrypts.
+
+It runs by itself every week, on Tuesday between 13:30 and 14:30 (server time), at the end of a
+user-namespace migration, and whenever you ask:
 
 ```
 self-test
 ```
+
+That shows the pipeline works. To show that a project's own off-site backup restores, use
+`rehearse <project>` (see [Recovery rehearsal](#recovery-rehearsal)).
+
+A platform upgrade (`upgrade`, or auto-update) does not run it: to check a new release at once, run
+it yourself. You can do that during probation, and it does not end it. Only `boxmunge upgrade`
+called directly, not through the upgrade shim, runs one of its own. One run goes at a time; a second
+says one is already running. Each run ends in one of three ways:
+
+| Result | Meaning | What you get |
+|---|---|---|
+| passed | the rows came back | `health` shows the date |
+| the backup or restore went wrong (`restore_failed`) | the backup or the restore step failed, or rows were missing | `health` warns until a run passes; a weekly run alerts at once |
+| the test could not run (`could_not_run`) | something before or around them failed: the backup signer, disk space (1 GB is needed), port 19876, pulling or building the images, starting the project, a disk that filled up during the backup, another self-test still running, the clean-up | a weekly run tries three times, ten minutes apart, then alerts; `health` warns after three in a row |
+
+An alert for the same failure a week later says it is still failing, and the next pass sends one
+notice. `self-test --json` has the result as `outcome`; the last one is kept in
+`state/self-test.json`.
+
+The weekly run is skipped, with the reason kept for `health`, while an upgrade is running or in
+probation, while a user-namespace migration is open, or when a reboot is due within 90 minutes. A
+`boxmunge upgrade` or rollback you start does not wait for it: it stops the weekly run, says so, and
+goes on, and that week's run counts as skipped. Stopping it usually takes seconds; a run that has
+not stopped after 90 seconds is killed, so the wait is about two minutes at most, and the next
+health tick or self-test removes what it left. `repair-deps` and the user-namespace commands of
+`boxmunge-upgrade` do the same. The auto-update timer waits instead. A week missed because the box
+was off is not made up at boot. A run that was killed is cleared up by the next health tick, within
+about five minutes. A weekly attempt is stopped after 10 minutes and counts as one that could not
+run. A weekly run still going after 80 minutes, or one the box ran out of memory for, is stopped,
+and that tick alerts that the self-test could not run, or that backup or restore failed if the run
+had already found that (again at each tick until a channel takes it, for 24 hours). A run that had
+already passed sends no alert, and neither does one stopped with `systemctl stop` or by a shutdown.
+
+To turn the weekly run off, the supervisor user adds this to `/opt/boxmunge/config/boxmunge.yml`:
+
+```yaml
+self_test:
+  weekly: false
+```
+
+The timer stays on and does nothing. Use the setting rather than `systemctl disable`: an upgrade
+turns every boxmunge timer back on, and `health` warns about one that is off. The weekly run's
+output is in `journalctl -u boxmunge-self-test`.
 
 ## Upgrading the Platform
 
@@ -4560,8 +4814,8 @@ lines, but never a breaking release: a 0.10.3 box takes security release
 0.11.2 automatically only if neither 0.11.0, 0.11.1 nor 0.11.2 is breaking.
 They never cross a major version.
 
-When a security or non-breaking release exists that auto-update cannot install
-for that reason, the box does not fall behind quietly:
+When a security release exists that auto-update cannot install for that reason,
+the box does not fall behind quietly:
 
 - auto-update logs it as a warning on every run (`log --component auto-update`)
   and sends a priority-1 Pushover alert, for example: "Security release 0.11.2
@@ -4582,14 +4836,34 @@ run `upgrade`. The state behind both lives in
 The blocked-update alert also says: "Ask your agent to run `upgrade-howto`, then
 `upgrade-check --version X`, for what each project needs."
 
-When the newest release is one auto-update will not install and it is not a
-blocked security or non-breaking release (a historical feature release such
-as 0.12.0, or a non-breaking release on a box with `auto_update.breakfix:
-false`), auto-update says so once per version with one low-priority alert
-(never a priority-1): "0.12.0 is available and needs a manual upgrade: ask your
-agent to run `upgrade-howto`". An alert Pushover did not accept is retried on
-the next run. `health` keeps `platform-updates` as it was and appends the same
-sentence to the detail until the release is installed. The state lives in
+An ordinary release out of reach is not a fault, and is said quietly. Every
+release after a breaking one (or in a new major version) is on a newer
+release track, which only a manual upgrade reaches:
+
+- auto-update sends one low-priority alert when such a track opens, then a
+  reminder at most every 30 days while the box stays behind it. Further ordinary
+  releases on that track send nothing; the next breaking release opens a new
+  track, with a notice of its own. Once the box's own track has no newer release
+  left to install, the alert says: "This box's release track has no newer release
+  it can install by itself. The newest track starts with the breaking release
+  0.13.0 (newest release: 0.14.0). Automatic updates never cross a breaking
+  release, so moving to it is a manual upgrade: ask your agent to run
+  `upgrade-howto`". A run that installs an update leaves the notice to the next
+  run.
+- `health` keeps `platform-updates` `OK` and adds the same sentence to its
+  detail until the box is on that track.
+
+A security release on the newer track still gets the daily priority-1 alert
+above, whatever ordinary releases follow it.
+
+When the newest release is not on a newer track but auto-update will not install
+it (a non-breaking release on a box with `auto_update.breakfix: false`),
+auto-update says so once per version, also at low priority: "0.13.8 is available
+and needs a manual upgrade: ask your agent to run `upgrade-howto`". `health` adds
+that sentence too, with its status unchanged.
+
+An alert that no channel accepted is retried on the next run. The state lives in
+`/opt/boxmunge/state/platform-update-track.json` and
 `/opt/boxmunge/state/platform-manual-update.json`.
 
 To take security releases only (no automatic non-breaking releases), set this in
@@ -4825,7 +5099,20 @@ blocklist it, so auto-update retries; a second one does. Promotion and `clear-bl
 count. Interrupted before the swap, the previous release simply stays live. A rollback that is
 itself interrupted is finished by the next health-timer run.
 
-Before a rollback swaps back, the release being rolled back from tears down every project's
+Before a rollback to a release before 0.14.1 swaps back, the release being rolled back from
+writes that release's files from the access now in force: plugin access, and the owner's keys
+in `~deploy/.ssh/authorized_keys`. What you revoked stays revoked. Project keys are removed and
+one alert says how many; issue them again after the next upgrade. sshd stops taking project keys
+as soon as the older release is live, even if this step did not finish, and takes the owner's as
+before. If the files cannot be
+written, an alert says so and plugins have no access on the older release until you grant it
+again with `sudo boxmunge-server plugin access add`. `force-target` to such a release does the
+same, but refuses before it starts when the files cannot be written. It also installs the older
+release's own login shell, which knows no project keys: a connection one of them still has open
+then gets the ordinary deploy shell, for every project. The last lines of the downgrade say so and
+give the command that closes deploy's connections: `sudo loginctl terminate-user deploy`.
+
+Before a rollback swaps back, the release being rolled back from also tears down every project's
 staged release (`boxmunge-server staging-teardown-all --reason platform-rollback`, run by the
 shim; an older release does not know `.releases/staged/`) and sends one high-priority alert
 per project: "staged release discarded by the platform rollback; re-stage it". A staged release
@@ -4855,9 +5142,13 @@ the upgrade stays resumed. Nor are the users records: a service you gave to a ne
 `data chown` after the upgrade keeps running as that user. If either the restore or the re-apply fails, you get a "ROLLBACK
 PARTIAL" alert and the shim exits 2; inspect the box as `supervisor`.
 
-Probation ends early, promoting the upgrade, when you deploy, roll back, restore (a project
-or, with `identity restore`, a realm), or run `backup` yourself. Timer-driven work (the nightly
-`backup-all`, container-update's pre-update backup, self-test) does not end it, so container-update keeps waiting until
+Probation ends early, promoting the upgrade, when you deploy, promote, roll back, restore (a
+project or, with `identity restore`, a realm), or run `backup` yourself. A project key's
+`prod-deploy`, `promote` or `rollback` ends it too; its `backup`
+does not. A `prod-deploy` ends it as it starts, before its last checks of the bundle and images, so
+one that is refused there has already ended it. A release refused earlier, for needing your review,
+and a `--dry-run` do not. Timer-driven work (the nightly `backup-all`, container-update's
+pre-update backup, self-test) does not end it, so container-update keeps waiting until
 probation is over. If the deploy user cannot read `probation.json`, the command warns and
 carries on; the probation then ends when it expires, or when the supervisor user removes the
 file.
@@ -5148,9 +5439,168 @@ step incident playbook see `agent-help cve-incident`.
 
 ---
 
+## Delegating a project
+
+You can give an agent, or anyone else, a key for one project. Your own keys (owner keys) cover
+the whole box; a project key covers the projects you name.
+
+A project key is scoped for every request the key makes: the restricted shell, MCP and the action
+API each check its project on the server. It cannot run a host hook, change the project's governed
+policy, or act on another project, even if it names one.
+
+That is a rule about requests. Code that already runs as the deploy account is not limited by it,
+and a key with `maintain` can run its own code in its project's containers, because deploying code
+is what it is for. [What a project key's scope covers](TRUST_MODEL.md#what-a-project-keys-scope-covers)
+has the detail.
+
+### Give someone a key
+
+Deploy the project once yourself first. Its first release sets the project's policy, so a project
+key cannot make it.
+
+The simplest way is from your own machine, with the `boxmunge` client. It makes the key pair there
+and sends only the public key:
+
+```bash
+boxmunge access add myapp --label "myapp agent" --new --expires 90d
+```
+
+It prints where the private key is. That file has no passphrase: hand it over by a private channel.
+If the other side already has a key pair, use the public key it gives you, here or in the deploy
+shell:
+
+```
+access add myapp --label "myapp agent" --public-key "ssh-ed25519 AAAA..."
+```
+
+- `--observe` makes the key read-only. Without it, the key gets `maintain`.
+- `--expires` takes days or hours (`30d`, `12h`) or a date (`2027-03-31`, to the end of that day,
+  UTC). Without it, the key lasts until you end it.
+
+The key signs in like yours, as `deploy` on the same port, over SSH, `scp` or MCP. For MCP, add
+`"-i", "/path/to/key"` to the `args` shown in [Agent Access via MCP](#agent-access-via-mcp);
+`mcp-serve` then offers only the tools that key may use.
+
+### What the key may do
+
+| | `observe` | `maintain` |
+|---|---|---|
+| Read status, logs, domains, jobs, the backup list, and image and scan results | yes | yes |
+| Upload, stage, promote, deploy, and undo the last deploy | no | yes |
+| Pause, resume, back up | no | yes |
+| Hold, release and approve images; end the project's trust in an image signer; run a scan | no | yes |
+| Read and set the project's secrets; replace its sign-in secret | no | yes |
+| Move a service's data into a named volume, or change who owns it | no | yes |
+| Test and rehearse a backup | no | yes |
+
+`access whoami`, run with the key, says what each of these covers. Some effects are easy to miss:
+
+- `check` runs the project's smoke tests in its containers, for `observe` too.
+- A scan can take the project offline, as the nightly one can.
+- Undoing a deploy also puts the project's data back to just before it.
+- `data adopt` stops the service while it copies the data. `data chown` leaves the service stopped
+  until the next deploy.
+- `identity rotate-secret --revoke-sessions` signs out everyone who is signed in to the project.
+
+These stay with you: `restore`, `recover`, `diff`, `doctor`, `health`, adding or deleting a project,
+upgrades, plugins, trusting an image signer, and the flags that set a check aside, such as
+`--allow-security-regression` and `prod-deploy --no-snapshot`.
+
+A key sees jobs and `log` entries only from the time its project was enrolled in the access file. For
+a project that was on the box before 0.14.1, that is the time of the upgrade. The backup list and
+`logs` (what the containers print) are not cut off this way.
+
+### Releases that need you
+
+Before a project key's `stage`, `promote`, `prod-deploy` or `rollback` runs, boxmunge compares the
+release with the one you installed. The key can change code, images, environment and the other
+settings that belong to the app. It is refused, with "needs an SSH review", when the release:
+
+- changes any manifest field except `ref`;
+- changes a Compose setting outside the app's own, for example ports, volumes, networks or resource
+  limits, or adds or removes a service;
+- changes `caddy.override.conf`;
+- has a `pre_deploy` hook that runs on the host, or replaces a release that has one;
+- is the project's first; or
+- is a rollback of a git project.
+
+The refusal names the settings that differ, never their values, and changes nothing. Review the
+release, then run the same command with an owner key.
+
+- **A release that fails part-way.** It leaves the install open, and the key can start no other
+  release until you close it: run `prod-deploy myapp` again to finish it, or
+  `prod-deploy myapp --abandon` (see
+  [An interrupted or failed install](#an-interrupted-or-failed-install)).
+- **A large bundle.** The check unpacks the bundle and holds the project's lock while it does. Until
+  it is done, other commands on that project answer "Another operation is in progress".
+- **`--redeploy`.** `prod-deploy myapp --redeploy` works for a `maintain` key in the shell and over
+  MCP. The same thing as a job (`job run project.deploy` with `redeploy`) is refused.
+- **After a platform upgrade.** A project key's deploy, promote or rollback ends the 6-hour
+  probation, as yours does; its backup does not (see
+  [Upgrading the Platform](#upgrading-the-platform)). If you want the whole six hours, ask whoever
+  holds the key to wait.
+
+### Requests and approval
+
+Any key can ask you for more. Nothing changes until you approve it:
+
+```
+access request project otherapp --observe
+access request key myapp --label "CI" --public-key "ssh-ed25519 AAAA..."
+access request plugin my-dashboard --project myapp --level observe
+access requests
+```
+
+boxmunge sends you a notice, at most one an hour for each key holder, and the dashboard says how
+many requests are waiting. Approve or turn down in one of two places:
+
+- **In the browser.** Open `/approvals` on your sign-in host and use a passkey that may approve
+  access (see [UI passkeys](#ui-passkeys)).
+- **In the terminal**, as the supervisor user. This works without the dashboard. It shows the
+  request in full and asks you to type a word:
+
+  ```bash
+  sudo boxmunge-server access approve ID
+  sudo boxmunge-server access approve ID --deny
+  ```
+
+No key can approve a request, yours included, because an agent may be holding it. An owner key can
+still use `access add` and `access revoke` directly. If anyone's access changes while you are
+looking at a request, the approval is refused: read the request again.
+
+A request lasts 7 days. At most 64 wait on the box, and 16 for one key holder, however many keys they
+have. Requests are not part of any backup, and no restore or rollback changes them.
+
+### End a key
+
+```
+access whoami
+access revoke cr_... --reason "contract ended"
+```
+
+With an owner key, `access whoami` lists every key and its id. `cr_` ends one key, `pr_` a holder
+with all its keys, and `gr_` a holder's access to one project. Whoever holds the key
+sees the reason the next time they use it. If a job they had queued is refused because of the
+revocation, the job's error repeats the reason, and a plugin with platform read access can read that too. Put
+nothing private in it.
+
+The key is revoked at the next request. An SSH connection that is open stays open but can do nothing
+new. A command or job that is already running finishes; a queued job is refused when it starts. The
+end date works the same way. `access add ... --reinstate` brings back a key you revoked.
+
+Revoking a key does not undo what it did. If you no longer trust whoever held a `maintain` key,
+change the project's secrets too, since the key could read them, and deploy a release you know.
+
+### When the project is deleted
+
+`project-delete` ends all access to the project: that of every project key and of every plugin. A key
+that had no other project can then do nothing. A new project with the same name starts with no
+access, so give it again.
+
 ## Agent Access via MCP
 
-Configure your AI agent (Claude Code, Cursor, etc.) to use boxmunge via MCP:
+Configure your AI agent (Claude Code, Cursor, etc.) to use boxmunge via MCP. To give it one project
+only, use a project key (see [Delegating a project](#delegating-a-project)):
 
 ```json
 {
@@ -5167,8 +5617,8 @@ The agent discovers the tools automatically: `prod_deploy`, `stage`, `promote`, 
 `rollback`, `check`, `backup`, `restore`, `validate`, `secrets`, `upgrade`, `self_test`, `health`,
 `log`, `status`, `inbox`, `agent_help`, `project_add`, `project_delete`, `project_list`,
 `handshake`, `domains`, `domain`, `tls_log`, `certs` (`certs retry`), `supply_chain` (the
-view), `supply_chain_pin`, `supply_chain_unpin`, `supply_chain_approve`, `supply_chain_trust`
-and `supply_chain_untrust`. The deploy shell's other commands (`prod-deploy --abandon`, `data`,
+view), `supply_chain_pin`, `supply_chain_unpin`, `supply_chain_approve`, `supply_chain_trust`,
+`supply_chain_untrust`, `access_whoami`, `access_request` and `access_requests`. The deploy shell's other commands (`prod-deploy --abandon`, `data`,
 `pause`, `resume`, `recover`, `security`, `logs`, ...) are not MCP tools, nor are `supply-chain
 skip-cooldown`, `accept-drift` and the `--host` forms of `trust` and `untrust`.
 
@@ -5214,8 +5664,9 @@ New jobs submitted by a non-operator carry immutable admission evidence beside t
 `state/jobs/<id>.admission.json`. It is synced before the job can run. A worker that cannot read or
 match it fails the job without executing its handler. Inspect the failure with `job show <id>`,
 then submit the action again over SSH; do not edit or reconstruct the evidence by hand. Old queued
-agent jobs without evidence fail closed after upgrade and need resubmission. Operator jobs keep
-their existing behavior. Job retention also removes old orphan evidence. On downgrade to 0.12,
+agent jobs without evidence fail closed after upgrade and need resubmission. Jobs from an owner key
+carry no evidence. One that was still queued under an `operator:` id when the box was upgraded to
+0.14.1 fails with "Run it again. Nothing was run.": start it again. Job retention also removes old orphan evidence. On downgrade to 0.12,
 plugin job records keep their readable format but are refused by the old worker.
 
 ## Enable the optional UI
@@ -5252,7 +5703,7 @@ already be recorded, as it is after `server-setup`.
 **The dashboard sees every project.** A first enable (no starter installed
 yet) gives the dashboard view (observe) access to every project, including
 projects added later, through root's existing `"*"` entry in
-`config/plugin-access.yml` (origin `ui enable`). View access includes each
+`config/access.yml` (origin `ui enable`). View access includes each
 project's status, health and app data (the box policy's `app_data` default);
 only logs and security findings are sensitive reads that need separate grants.
 A later `ui enable` never puts back a `"*"` entry you removed and never replaces
@@ -5372,6 +5823,30 @@ starter installation can complete.
 To change the passkey host, remove every key first, run
 `sudo boxmunge-server ui auth-host set auth.example.com`, and enroll again.
 The new host needs valid DNS and HTTPS before browser enrollment can work.
+
+### A passkey that approves access
+
+Every enrolled passkey signs in and approves dashboard actions. Approving a
+request for access on the sign-in host's `/approvals` page (see
+[Requests and approval](#requests-and-approval)) takes a passkey that you have
+chosen for it as the supervisor user. Do this once per box:
+
+```bash
+boxmunge ui passkeys list
+sudo boxmunge-server ui passkeys approver ID
+```
+
+A passkey enrolled with `sudo boxmunge-server ui enroll` may approve access from
+the start. Without such a passkey, approve in the terminal with
+`sudo boxmunge-server access approve ID`.
+
+### Passkey changes once a project key exists
+
+While a project key is in force on the box, `ui enroll`, `ui enrollment` and
+`ui passkeys remove` through the deploy account are refused, with owner keys too.
+The refusal prints the command to use, for example
+`sudo boxmunge-server ui enroll`. `ui passkeys list` still works. When the last project key is revoked or expires, the deploy shell takes
+these commands again.
 
 ## Plugin installation
 
@@ -5513,7 +5988,7 @@ sudo boxmunge-server plugin access add ops-dashboard --project '*' --level manag
 
 This names the plugin and covers current and future projects. A project
 manifest's plugin wildcard instead accepts observe only; `operate` and `manage`
-are refused. Root entries are stored with origins in `config/plugin-access.yml`.
+are refused. Root entries are stored with origins in `config/access.yml`.
 Deployment publishes root-held `config/plugin-consent/<project>.json`; rollback
 restores the restored release's consent. Editing a live manifest without
 redeployment does not change exposure.
@@ -5528,7 +6003,7 @@ sudo boxmunge-server plugin access security ops-dashboard on
 sudo boxmunge-server plugin access security ops-dashboard off
 ```
 
-The root flags live in `config/plugin-root-flags.yml`. Logs maps to
+The root flags live in `config/access.yml` too. Logs maps to
 `project.logs`, security to `security.project`. The security flag covers the
 `/v1/security/*` views (sessions, passkeys, sign-ins, audit log, shield),
 `security.summary`, `supply_chain.summary`, `supply_chain.project` and ending
@@ -5557,12 +6032,9 @@ plugin/project. Manage also refuses former operations such as stage, promote,
 unstage, rescan, certs retry and recovery. Migration notices name these narrower
 permissions and skipped grants on nonexistent projects.
 
-Migration completion is recorded in root-owned `state/plugin-access-migrated`.
-Every upgrade refreshes project snapshots; individual publication failures warn
-and continue. Deleting box consent does not rerun grant migration. Grants
-changed under 0.13.0 after rollback are not re-migrated on re-upgrade; changed
-legacy grants produce a warning. Before rolling back to 0.13.0, remove source
-plugins. New first-install registrations carry only a self-named observe
+That migration ran on the way to 0.13.1, and its completion is recorded in
+root-owned `state/plugin-access-migrated`. Every upgrade refreshes project
+snapshots; individual publication failures warn and continue. New first-install registrations carry only a self-named observe
 placeholder for 0.13.0 readers. Plugin/project namespace separation means that
 placeholder grants no real project; a new install does not gain legacy
 all-project access. Existing registrations retain their legacy fields for
@@ -5570,11 +6042,206 @@ downgrade.
 
 Removal clears root box entries and flags and lists remaining project manifest
 references; deploy those projects to remove them. New installs report existing
-consent for a reused name. Project deletion clears its snapshot, box entries and
-sensitive flags. An absent/corrupt box-consent file denies all plugin access;
-missing project snapshots instead remove only manifest consent and warn. Repair
-state as root; messages name the missing layer. Never widen policy or add manage
+consent for a reused name. Deleting a project clears its snapshot and ends the
+access every plugin has to it; if you use the name again, grant it again. An
+absent or damaged access file denies all plugin access; missing project
+snapshots instead remove only manifest consent and warn. Repair state as root;
+messages name the missing layer. Never widen policy or add manage
 just to silence a sensitive-read refusal.
+
+### The access file
+
+From 0.14.1, root keeps plugin access and the owner's SSH keys in
+`config/access.yml`. The upgrade moves the entries of `config/plugin-access.yml`
+and `config/plugin-root-flags.yml` there with the same meaning, and leaves a copy
+of both files in `state/migrations/`. The commands above work as before. Do not
+edit the file by hand.
+
+The file holds at most 256 KiB. New projects are enrolled in it up to 80% of
+that, roughly 1,600 projects, so that there is always room for keys and grants.
+Removing works at any size. Projects, keys or grants may be what fills it; remove
+what you no longer need, a project with `project-delete`. A project that was not
+enrolled runs as usual, but no project key can be given access to it. The upgrade
+keeps to the same 80%, except that a project named by existing plugin access is
+always moved with it. It says how many projects it left out and goes on.
+
+If the upgrade says that `config/plugin-access.yml` does not exist while plugins
+are installed, put the file back. If it is lost, make it again, owned by
+`root:deploy` with mode 0644, with these two lines, then give each plugin its
+access again with `plugin access add` and repeat the upgrade:
+
+```yaml
+version: 1
+entries: {}
+```
+
+Every grant and key you remove is also recorded in
+`/var/lib/boxmunge/access/access-tombstones.jsonl`, which only ever grows. A
+removed grant stays removed when an older `access.yml` is put back. Neither file
+is in a stash, a project backup or the off-box backup copy, and no restore
+touches them.
+
+A rollback to 0.14.0 writes the two older files again from what is granted at
+that moment, so what you removed after the upgrade stays removed. If they cannot
+be written, 0.14.0 gives plugins no box-level access, and you grant it again
+there with `plugin access add`.
+
+`health` reports a damaged access file or tombstone file, and
+one with the wrong owner or mode, and names the command to run. To repair the
+tombstone file:
+
+```console
+sudo boxmunge-server access verify --repair
+```
+
+It shows how many entries are intact, recovered and lost, and everything that
+will be active afterwards. Check that list: a removal that was lost cannot be
+seen from the file, so remove again what should not be there. It then asks you
+to type `repair`, and keeps the damaged file beside the new one.
+
+If a rollback could not write the older files and you then gave access on 0.14.0,
+the next upgrade takes what 0.14.0 has and replaces `access.yml`. It says so when
+the replaced file held more: access and keys that only it held are not carried
+over, so give them again.
+
+#### What the daily file report says about access
+
+AIDE compares the box's files with its database once a day and reports what
+changed. A new box builds that database in the background once the installer has
+finished, and a daily check that comes due meanwhile waits for it.
+
+An upgrade that changes the rules or adds files rebuilds the database once, unless something
+other than boxmunge's own files, unmodified package files, logs, apt's lists and downloads and what a restart clears has
+changed since it was made. (apt trusts its lists from one update to the next, so the daily report still
+names every change to them.) A refusal is usual on a box that has been running for a while: an update that Debian
+installed by itself, such as a new kernel, is enough. The `aide`
+row in `health` then says so. Look through the report (`/var/log/aide/aide.log`), and if all
+of it is expected, take the box as it is now as the new starting point:
+
+    sudo aideinit -y -f
+
+Issuing or ending a key shows up in the next report as a change to
+`access.yml` and to the files sshd reads keys from (`/etc/boxmunge/ssh/deploy.keys`
+and the release's `project.keys`), which is expected.
+For `access-tombstones.jsonl` and `requests.jsonl` in `/var/lib/boxmunge/access`,
+which change in everyday use, it reports a change of owner, mode or links, but not
+of content, size or time, nor that the file is new.
+
+#### Which SSH keys deploy accepts
+
+From 0.14.1, sshd reads deploy's keys from files that boxmunge writes from the access file.
+It does not read `~deploy/.ssh/authorized_keys` any more. The upgrade enrols the keys in that
+file as the owner's. To add a key of yours later, add its line to that file and run
+`sudo boxmunge-server access import-keys`. Taking a line out does not end a key that is enrolled;
+`sudo boxmunge-server access revoke ID` does, and `health` names the ID.
+
+The upgrade stops, with sshd's settings as they were and your current release still live, when it
+cannot carry every key over:
+
+- **A key line has options**, whichever they are: `from=`, `command=`, `restrict`, `no-pty` and so on.
+  For `from=`, see the next heading. Without its options the key becomes an ordinary owner key, for
+  the whole box. If `command=` or `restrict` kept a key to one task, take the line out instead, and
+  give its holder a project key after the upgrade (see [Delegating a project](#delegating-a-project)).
+- **A key is damaged or of a type boxmunge does not take.** It takes `ssh-ed25519`, `ssh-rsa`,
+  `ecdsa-sha2-nistp256`, `-nistp384` and `-nistp521`, `sk-ssh-ed25519@openssh.com` and
+  `sk-ecdsa-sha2-nistp256@openssh.com`. Replace or remove the line.
+- **deploy has no SSH key.** Put your public key in `~deploy/.ssh/authorized_keys`.
+- **`~deploy/.ssh/authorized_keys` is not a plain file**: it or a directory above it is a symbolic
+  link, or it has a second hard link. Put a plain file in its place.
+- **sshd also reads another file for deploy**, and that file has any line besides blank ones and
+  comments, or is a link. Move the keys you still use to `~deploy/.ssh/authorized_keys`, and remove
+  the file. A file that is missing or empty is fine.
+- **sshd asks a command for deploy's keys** (`AuthorizedKeysCommand`). Move the keys in the same way,
+  and remove the setting for deploy.
+- **sshd cannot say what its settings are.** `sudo sshd -t` names the line to correct.
+- **A line holds a key that you revoked, or that is a project key.** This can only happen on a box
+  that ran 0.14.1 before. Remove the line.
+
+To see where sshd reads deploy's keys, run this before the upgrade, as the supervisor user:
+
+```sh
+sudo sshd -T -C user=deploy,host=localhost,addr=127.0.0.1 | grep -E '^authorizedkeys(file|command) '
+```
+
+With Debian's own settings it prints these two lines:
+
+```text
+authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2
+authorizedkeyscommand none
+```
+
+`.ssh/authorized_keys2` in deploy's home is then the only other file to look at.
+
+An upgrade that stops here puts the version on the box's blocklist, and auto-update does not try it
+again. How you hear of it:
+
+- **An automatic upgrade** sends an alert at once, to the alert channels you configured. It gives the
+  reason, for example the line of the key file, and the commands to run once you have corrected it.
+  With no channel configured, no alert is sent. The reason is also in
+  `sudo journalctl -u boxmunge-auto-update`.
+- **An upgrade you run in a terminal** prints the reason there and sends no alert.
+
+Until you act, the `platform-updates` line of `health` warns from the next update check on (within
+about 4 hours). It says only that `install.sh` failed. Correct the cause, then run these from the
+deploy shell, or from your own machine with `boxmunge remote` in front of each:
+
+```
+upgrade --clear-blocklist 0.14.1
+upgrade
+```
+
+After the upgrade:
+
+- The owner's keys are in `/etc/boxmunge/ssh/deploy.keys`.
+- Project keys are in `project.keys` inside the live release's own directory. A release before
+  0.14.1 has no such file, so after a rollback to one, only the owner's keys can sign in.
+
+A connection that was open during the upgrade cannot say which key opened it. Close it and
+connect again if boxmunge asks for that. A deploy session needs a key, so
+`su` or `sudo` to deploy from another account opens none. `sudo -u deploy boxmunge-server …` is
+refused for the same reason by the commands that ask who is calling, such as `access`, `job`, `ui`
+and `identity`. Connect over SSH as deploy, or run the command as root with
+`sudo boxmunge-server …`. The `deploy-keys` line of `health` warns when sshd's
+settings, these files or `~deploy/.ssh/authorized_keys` no longer match the access file.
+`sudo boxmunge-server access render` writes the files again.
+
+#### Limiting the addresses deploy signs in from
+
+The upgrade refuses a line in deploy's `authorized_keys` that has options, such as
+`from="..."`. sshd can keep an address limit instead. It then covers every sign-in
+as deploy, with any key, so list every address that any of them needs, CI included.
+Do this before you remove the option from the key line.
+
+1. As the supervisor user, make `/etc/ssh/sshd_config.d/10-deploy-address.conf`
+   (leave `00-boxmunge.conf` alone, boxmunge rewrites it):
+
+   ```text
+   Match User deploy Address *,!203.0.113.0/24
+       DenyUsers deploy
+   ```
+
+   Replace `203.0.113.0/24`. It is an address range for documentation, and as
+   written the rule refuses everyone. Put a `!` before each address or range, with
+   commas and no spaces. If you use IPv6, list that too:
+   `*,!198.51.100.7,!2001:db8::/32`. These are examples as well.
+   A host name pattern, such as `from="*.example.com"`, cannot be written as an
+   `Address` rule. Use the addresses instead.
+2. Run `sudo sshd -t`. It finds mistakes in the form, but not a wrong address.
+3. Test the effect, before the reload:
+
+   ```sh
+   sudo sshd -T -C user=deploy,host=x,addr=YOUR.IP | grep -i denyusers
+   ```
+
+   For each address that you allow, it must print nothing. For one that you do not
+   allow, it must print `denyusers deploy`.
+4. Keep the session you have open, and run `sudo systemctl reload ssh`.
+5. Sign in as deploy from a second terminal before you close the first. If that
+   fails, the supervisor user can still sign in: the rule names only deploy.
+   Correct or remove the file, and reload again.
+
+Then remove the option from the key line. If the upgrade has already stopped on it, run
+`upgrade --clear-blocklist 0.14.1` and then `upgrade` from the deploy shell.
 
 ## Fetch edited plugin layouts over SSH
 

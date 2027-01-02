@@ -3,11 +3,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from boxmunge.api.ceremonies import Ceremonies
+from boxmunge.api.ceremonies import Ceremonies, binding
 from boxmunge.api.actions import build_registry
 from boxmunge.api.result import ActionError
 from boxmunge.api.principal import Principal
 from boxmunge.api.webauthn import VerificationError, decode
+from tests.access_helpers import OWNER, OWNER_KEY
 from tests.api.software_authenticator import Authenticator
 
 RP = "auth.box.example.com"
@@ -254,3 +255,47 @@ def test_stateless_login_survives_service_restart(setup):
     restarted.complete(challenge["id"], "login", device.response(decode(challenge["publicKey"]["challenge"]), counter=2))
     with pytest.raises(VerificationError, match="already used"):
         service.complete(challenge["id"], "login", {})
+
+
+@pytest.mark.parametrize("asker, principal, via", [
+    (Principal.owner(OWNER, "supervisor", None), OWNER, "supervisor"),
+    (Principal.owner(OWNER, "ssh", OWNER_KEY), OWNER, "ssh"),
+    (Principal.operator("supervisor"), "operator:supervisor", "supervisor"),
+    (Principal.operator("ssh"), "operator:ssh", "ssh"),
+])
+def test_an_enrollment_keeps_the_route_it_was_asked_through(setup, monkeypatch, asker, principal, via):
+    """The owner's id says nothing of the route, so what is stored does."""
+    service, _, _ = setup
+    added = []
+    monkeypatch.setattr(service.keys, "add", lambda who, key, label: added.append(who))
+    asked = service.enrollment(asker, "laptop")
+    stored = service.pending(asked["id"], "enroll")["payload"]
+    assert (stored["principal"], stored["via"], stored["credential"]) == (principal, via, asker.credential)
+    service.complete(asked["id"], "enroll", Authenticator(-7).response(
+        decode(asked["publicKey"]["challenge"]), registering=True), token=asked["token"])
+    assert added == [asker] and added[0].name == via
+
+
+def test_an_enrollment_asked_through_deploy_is_never_the_supervisors(setup):
+    from types import SimpleNamespace
+    from boxmunge.api.root_requests import RootRequests
+    service, _, _ = setup
+    invoker = SimpleNamespace(paths=service.paths, _authorization=SimpleNamespace(ceremonies=service))
+    asked = RootRequests(SimpleNamespace(invoker=invoker, worker_uid=1000)).call(
+        "operator", {"operation": "enroll", "value": "laptop"}, (1234, 1000, 1000))
+    stored = service.pending(asked["id"], "enroll")["payload"]
+    assert (stored["principal"], stored["via"]) == ("operator:ssh", "ssh")
+
+
+def test_an_enrollment_without_a_route_is_not_completed(setup):
+    service, _, _ = setup
+    asked = service.enrollment(Principal.operator(), "laptop")
+    records = service._read()
+    payload = records[asked["id"]]["payload"]
+    del payload["via"]
+    records[asked["id"]]["binding"] = binding(payload)
+    service._write(records)
+    with pytest.raises(VerificationError, match="run ui enroll over SSH again"):
+        service.complete(asked["id"], "enroll", Authenticator(-7).response(
+            decode(asked["publicKey"]["challenge"]), registering=True), token=asked["token"])
+    assert len(service.keys._read()) == 1

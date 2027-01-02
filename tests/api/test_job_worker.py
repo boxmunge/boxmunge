@@ -17,7 +17,7 @@ import pytest
 
 from boxmunge import fileutil
 from boxmunge.lock_file import LockFile
-from boxmunge.api import job_capture, job_failure, job_gate, job_worker, job_writer
+from boxmunge.api import admission, job_capture, job_failure, job_gate, job_worker, job_writer
 from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.job_worker import EX_TEMPFAIL, run_job
 from boxmunge.api.principal import Tier
@@ -57,7 +57,7 @@ class Handler:
 def _registry(handler, *, params=None) -> Registry:
     registry = Registry()
     registry.register(Action(
-        name="project.backup", tier=Tier.OPERATE, summary="Back up a project.",
+        name="project.backup", tier=Tier.OPERATE, scope="project", summary="Back up a project.",
         params=params or obj({"project": PROJECT}), result=obj({"n": INTEGER}),
         handler=handler, locks=("project",), job=True, cli="backup"))
     return registry
@@ -90,9 +90,10 @@ def box(paths, tmp_path, monkeypatch):
     return paths
 
 
-def _publish(paths, params=None, principal: str = "operator:ssh") -> None:
+def _publish(paths, params=None, principal: str = "agent:mcp(mcp-serve)") -> None:
     record = job_writer.new_record(JOB_ID, "project.backup", params or {"project": "myapp"},
                                    principal, "myapp", NOW)
+    admission.write(paths, record, {})
     assert job_writer.publish(paths, record)
 
 
@@ -150,7 +151,7 @@ def test_runs_a_queued_job_to_succeeded_with_log_events_and_outcome_audit(box):
     [outcome] = _outcomes(box)
     assert outcome["outcome"] == "succeeded"
     assert (outcome["job"], outcome["principal"], outcome["action"]) == (
-        JOB_ID, "operator:ssh", "project.backup")
+        JOB_ID, "agent:mcp(mcp-serve)", "project.backup")
     assert outcome["params"] == {"project": "myapp"}
 
 
@@ -473,7 +474,7 @@ def test_run_job_command_exits_with_the_workers_code(paths, monkeypatch):
     monkeypatch.setattr(BoxPaths.__init__, "__defaults__", (paths.root,))
     seen: list[str] = []
     monkeypatch.setattr(job_worker, "run_job",
-                        lambda _paths, job_id, _reg, _host: seen.append(job_id) or EX_TEMPFAIL)
+                        lambda _paths, job_id, _reg, _host, access: seen.append(job_id) or EX_TEMPFAIL)
     assert _main([JOB_ID], monkeypatch) == EX_TEMPFAIL
     assert seen == [JOB_ID]
 
@@ -505,7 +506,7 @@ def test_an_agent_job_whose_action_became_govern_only_is_forbidden(box):
     handler = Handler()
     registry = Registry()
     registry.register(Action(
-        name="project.backup", tier=Tier.GOVERN, summary="Back up a project.",
+        name="project.backup", tier=Tier.GOVERN, scope="project", summary="Back up a project.",
         params=obj({"project": PROJECT}), result=obj({"n": INTEGER}),
         handler=handler, locks=("project",), job=True, cli="backup"))
     record = job_writer.new_record(JOB_ID, "project.backup", {"project": "myapp"},

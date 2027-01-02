@@ -52,7 +52,7 @@ from boxmunge.blocked_update import read_blocked_state
 from boxmunge.commands.security_scan_inputs import project_suppressions_path
 from boxmunge.container_update_targets import TargetStateError, read_target_state
 from boxmunge.cve import (
-    autofix_record, breaker, exploited, fix_grace, kev, kev_enisa, kev_source_history,
+    autofix_record, breaker, exploited, fix_grace, kev, kev_corrections, kev_enisa, kev_source_history,
     kev_watch_state, kev_withdrawals, quarantine, scan_cache, scan_state, suppression_record,
     suppressions,
 )
@@ -66,7 +66,7 @@ from boxmunge.os_update_alert import read_os_update_state
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import read_registry, unfinished_removals
 from boxmunge.project_alerts import alert_state, alert_once
-from boxmunge import blocklisted_update, manual_update, start_alerts
+from boxmunge import blocklisted_update, manual_update, release_track, start_alerts
 from boxmunge.state import StateError, read_state
 from boxmunge.supply_chain.decisions import read_decisions
 from boxmunge.supply_chain.inflight import read_inflight
@@ -369,6 +369,10 @@ READERS = [
     Reader("overlay stamp", lambda p: p.project_compose_override(P),
            "# boxmunge overlay generation 1, written by 0.12.1 (generated)\nservices: {}\n",
            lambda p: overlay_stamp.read_stamp(p, P)),
+    Reader("kev_corrections", lambda p: p.kev_refresh,
+           {"sources": {"https://eu.example/dump": {"missing": {}, "failed": {
+               "at": ISO, "why": "HTTP 503", "refused": False, "advice": "", "cause": ""}, "told": {}}}},
+           lambda p: kev_corrections.last_failure(p, "https://eu.example/dump").why),
     Reader("kev_source_history", lambda p: p.kev_sources,
            {"sources": {"https://cisa.example/kev.json":
                         {"released_at": ISO, "disagreed_runs": 0}}},
@@ -415,6 +419,9 @@ READERS = [
            {"checked_at": ISO, "problems": [], "alerted": None}, read_os_update_state),
     Reader("manual_update", lambda p: p.platform_manual_update,
            {"version": "0.12.0", "alerted_at": ISO}, manual_update.read_manual),
+    Reader("release_track", lambda p: p.platform_update_track,
+           {"reason": {"breaking_release": "0.13.0"}, "version": "0.13.8", "exhausted": True,
+            "notified_at": ISO}, release_track.read_track),
     Reader("discovery", lambda p: p.update_discovery_state,
            {"answered_at": "2000-01-01T00:00:00+00:00", "failing_since": None,
             "last_error": None},

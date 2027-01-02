@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_FILTERED, SCOPE_PROJECT
 from boxmunge.api.actions._common import PROJECT_PARAM, existing_project
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
@@ -80,14 +81,17 @@ def _unreadable_note(unreadable: list[str]) -> str:
             f"(domains.list says why), so this answer may be incomplete.")
 
 
+def no_such_domain(domain: str, note: str = "") -> ActionError:
+    return ActionError(ErrorCode.NOT_FOUND, f"No project on this box serves {domain}.{note}")
+
+
 def _domain_lookup(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     index = collect(ctx.paths)
     domain = normalise(params["domain"])
     matches = lookup(index, domain)
     unreadable = unreadable_projects(index)
     if not matches:
-        raise ActionError(ErrorCode.NOT_FOUND, f"No project on this box serves {domain}."
-                          + _unreadable_note(unreadable))
+        raise no_such_domain(domain, _unreadable_note(unreadable))
     if matches[0].via == WILDCARD and not wildcard_trusted(index):
         # One of those projects may serve it exactly, which beats the wildcard.
         raise ActionError(ErrorCode.CONFLICT,
@@ -184,19 +188,19 @@ TLS_RESULT = obj({
 
 ACTIONS = (
     Action(
-        name="domains.list", tier=Tier.OBSERVE,
+        name="domains.list", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Every domain this box serves, by project, production or staging.",
         params=DOMAINS_PARAMS, result=obj({"projects": arr(PROJECT_DOMAINS)}),
         handler=_domains_list, cli="domains", mcp=True,
     ),
     Action(
-        name="domain.lookup", tier=Tier.OBSERVE,
+        name="domain.lookup", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Which project serves a domain, exactly or through a wildcard host.",
         params=obj({"domain": DOMAIN_PARAM}), result=LOOKUP_RESULT,
         handler=_domain_lookup, cli="domain", mcp=True,
     ),
     Action(
-        name="project.tls_log", tier=Tier.OBSERVE,
+        name="project.tls_log", tier=Tier.OBSERVE, scope=SCOPE_PROJECT,
         summary="Caddy's certificate log entries (obtain, renew, ACME) for one "
                 "project's domains only.",
         params=TLS_PARAMS, result=TLS_RESULT, handler=_tls_log, cli="tls-log", mcp=True,

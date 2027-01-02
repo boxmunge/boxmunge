@@ -48,7 +48,14 @@ def _format_size(size_bytes: int) -> str:
         return f"{size_bytes / (1024 * 1024):.1f} MB"
 
 
-def run_inbox_list(paths: BoxPaths, project_filter: str | None) -> int:
+def _listed(project: str, project_filter: str | None, within: frozenset[str] | None) -> bool:
+    """Whether a bundle of *project* is shown: it matches the project asked
+    for, and is one of *within* (None: every project)."""
+    return (not project_filter or project == project_filter) and (within is None or project in within)
+
+
+def run_inbox_list(paths: BoxPaths, project_filter: str | None,
+                   within: frozenset[str] | None = None) -> int:
     """List bundles in the inbox. Returns 0."""
     bundles: list[tuple[str, str, int]] = []
 
@@ -58,7 +65,7 @@ def run_inbox_list(paths: BoxPaths, project_filter: str | None) -> int:
                 parsed = _parse_bundle_filename(entry.name)
                 if parsed:
                     project, timestamp = parsed
-                    if project_filter and project != project_filter:
+                    if not _listed(project, project_filter, within):
                         continue
                     bundles.append((project, timestamp, entry.stat().st_size))
 
@@ -78,7 +85,8 @@ def run_inbox_list(paths: BoxPaths, project_filter: str | None) -> int:
     return 0
 
 
-def collect_inbox(paths: BoxPaths, project_filter: str | None) -> list[dict[str, object]]:
+def collect_inbox(paths: BoxPaths, project_filter: str | None,
+                  within: frozenset[str] | None = None) -> list[dict[str, object]]:
     """The inbox's bundles, newest first, as `inbox --json` lists them."""
     items: list[dict[str, object]] = []
     if paths.inbox.exists():
@@ -89,7 +97,7 @@ def collect_inbox(paths: BoxPaths, project_filter: str | None) -> list[dict[str,
             if not parsed:
                 continue
             project, _ = parsed
-            if project_filter and project != project_filter:
+            if not _listed(project, project_filter, within):
                 continue
             stat = entry.stat()
             mtime = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
@@ -110,7 +118,8 @@ def _run_inbox_list_json(paths: BoxPaths, project_filter: str | None) -> int:
 
 
 def run_inbox_clean(
-    paths: BoxPaths, project_filter: str | None, yes: bool = False
+    paths: BoxPaths, project_filter: str | None, yes: bool = False,
+    within: frozenset[str] | None = None,
 ) -> int:
     """Remove bundles from the inbox. Returns 0, or 1 when not confirmed."""
     targets: list[Path] = []
@@ -121,7 +130,7 @@ def run_inbox_clean(
                 parsed = _parse_bundle_filename(entry.name)
                 if parsed:
                     project, _ = parsed
-                    if project_filter and project != project_filter:
+                    if not _listed(project, project_filter, within):
                         continue
                     targets.append(entry)
 

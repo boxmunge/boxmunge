@@ -100,6 +100,18 @@ def address_key(value):
         return "unknown"
 
 
+# What a gate page may ask of apid, and which attempt limit it counts against.
+# The Approvals page has a limit for each step, so a list of requests can be
+# worked through in one visit.
+OPERATIONS = {
+    "login.start": "login", "login.complete": "login", "enroll.options": "login", "enroll.complete": "login",
+    "approval.options": "approval", "approval.complete": "approval",
+    **{name: name for name in ("access.open.start", "access.open.complete", "access.list", "access.deny",
+                               "access.approve.options", "access.approve.complete")}}
+WITH_ADDRESS = frozenset({"login.start", "login.complete", "approval.complete", "access.open.start",
+                          "access.open.complete", "access.approve.complete"})
+
+
 class Limits:
     def __init__(self, *, clock=time.monotonic):
         self.clock, self.lock, self.records = clock, threading.Lock(), {}

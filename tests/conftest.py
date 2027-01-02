@@ -76,6 +76,24 @@ def _no_writable_diagnostic_sleep(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_ready_wait_without_docker(request, monkeypatch):
+    """Outside the integration tier a smoke after a start finds no containers
+    to wait for, so it runs once at once and Docker is never asked
+    (tests/test_smoke_ready.py passes its own containers)."""
+    if request.node.get_closest_marker("integration") is None:
+        monkeypatch.setattr("boxmunge.smoke_ready.read_containers", lambda project: [])
+
+
+@pytest.fixture(autouse=True)
+def _enrolment_without_root(monkeypatch):
+    """Registering and deleting a project ask a root helper to enrol it and to end
+    its access: no test runs sudo.
+    tests/test_access_enrolment.py runs the helper's own functions in-process."""
+    for name in ("enrol", "end"):
+        monkeypatch.setattr(f"boxmunge.consent_snapshot_client.{name}", lambda paths, project: True)
+
+
+@pytest.fixture(autouse=True)
 def _autofix_probe_without_docker(request, monkeypatch):
     """Outside the integration tier the scan's urgent-autofix probe (a
     `docker run` in the image) finds the image not patchable. So every test
@@ -103,6 +121,24 @@ def _no_real_nft(request, monkeypatch):
     # Root's other records (root_records: systemctl, journalctl) and CrowdSec's database.
     monkeypatch.setattr("boxmunge.root_records.PATH", "")
     monkeypatch.setattr("boxmunge.firewall_drops.detail_sources.DB", Path("/nonexistent/crowdsec.db"))
+
+
+@pytest.fixture(autouse=True)
+def _roomy_disks(request, monkeypatch):
+    """Outside the integration tier the disk-space check finds plenty of room
+    on one disk, whatever this machine has, and asks no Docker."""
+    if request.node.get_closest_marker("integration"):
+        return
+    monkeypatch.setattr("boxmunge.health_checks.disk_space.docker_root", lambda: "/var/lib/docker")
+    monkeypatch.setattr("boxmunge.health_checks.disk_space._usage", lambda path: (1, 100 * 1024**3))
+
+
+@pytest.fixture(autouse=True)
+def _no_old_build_cache(monkeypatch):
+    """A nightly container update finds the one-time build cache clean-up
+    done; test_old_build_cache.py runs it on a faked docker."""
+    monkeypatch.setattr("boxmunge.commands.container_update_cmd.prune_old_build_cache",
+                        lambda paths: None)
 
 
 @pytest.fixture(autouse=True)
@@ -411,6 +447,29 @@ def tmp_root(tmp_path: Path) -> Path:
 def paths(tmp_root: Path) -> BoxPaths:
     """BoxPaths pointing at a temporary root."""
     return BoxPaths(root=tmp_root)
+
+
+@pytest.fixture
+def owner_session(monkeypatch):
+    """The commands under test run in the owner's SSH session. Only a test that
+    asks for it has an identity: without one, every session is refused."""
+    from boxmunge.access.session import SessionIdentity
+    from tests.access_helpers import OWNER, OWNER_KEY
+
+    def resolve(paths, environ, now, *, via="ssh", client=None):
+        return SessionIdentity(OWNER, "owner", OWNER_KEY, via, "laptop", client, (), {}, None)
+    monkeypatch.setattr("boxmunge.access.caller.resolve_session", resolve)
+    monkeypatch.setattr("boxmunge.access.caller.running_as_root", lambda: False)
+
+
+@pytest.fixture
+def root_session(owner_session, monkeypatch):
+    """The commands under test run as root, on the supervisor's route."""
+    from boxmunge.access.session import SessionIdentity
+    from tests.access_helpers import OWNER
+    root = SessionIdentity(OWNER, "owner", None, "supervisor", "supervisor", None, (), {}, None)
+    monkeypatch.setattr("boxmunge.access.caller.supervisor_session", lambda paths: root)
+    monkeypatch.setattr("boxmunge.access.caller.running_as_root", lambda: True)
 
 
 @pytest.fixture(autouse=True)

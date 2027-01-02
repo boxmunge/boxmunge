@@ -17,11 +17,12 @@ from typing import Any, Callable
 
 from boxmunge.api.admission import canonical, parse
 from boxmunge.api.audit import AuditLog, audit_record
+from boxmunge.api import access_approvers
 from boxmunge.api.param_tiers import param_tier_refusal
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.passkeys import PasskeyStore, _label, _operator
 from boxmunge.api.plans import resolution_lock, require_plugin_plan
-from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
+from boxmunge.api.principal import SUPERVISOR_VIA, Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
 from boxmunge.api.security_ceremony import SECURITY_READS, SETTINGS_OPERATIONS, WALL_OPERATIONS, approval_schema, plan as security_plan
@@ -39,6 +40,15 @@ _FIELDS = {"id", "purpose", "challenge", "expires", "used", "status", "payload",
 
 def binding(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical(payload).encode()).hexdigest()
+
+
+def _enroller(payload: dict[str, Any]) -> Principal:
+    """Who asked for an enrollment, with the route: supervisor, or a session of deploy."""
+    if "via" not in payload:
+        raise VerificationError("This enrollment is from before the last upgrade; run ui enroll over SSH again.")
+    if payload["principal"].startswith("operator:"):
+        return Principal.operator(payload["via"])
+    return Principal.owner(payload["principal"], payload["via"], payload["credential"])
 
 
 class Ceremonies:
@@ -93,7 +103,7 @@ class Ceremonies:
             quotas = {"approve": 128, "enroll": 32}
             if sum(r["purpose"] == purpose for r in records.values()) >= quotas[purpose]:
                 raise VerificationError("This ceremony capacity is busy; wait two minutes and retry.")
-            if purpose == "approve" and sum(r["purpose"] == "approve" and
+            if payload.get("principal", "").startswith("plugin:") and sum(r["purpose"] == "approve" and
                     r["payload"].get("principal") == payload["principal"] for r in records.values()) >= 4:
                 raise VerificationError("Four approvals are pending for this plugin; finish one or wait two minutes.")
             if before_issue is not None:
@@ -119,7 +129,9 @@ class Ceremonies:
         _operator(principal)
         _label(label)
         token = secrets.token_urlsafe(32)
-        record = self._issue("enroll", {"principal": principal.id, "label": label,
+        # The owner's id is the same on every route: the route is kept beside it.
+        record = self._issue("enroll", {"principal": principal.id, "via": principal.name,
+            "credential": principal.credential, "label": label,
             "token_hash": hashlib.sha256(token.encode()).hexdigest()}, 600)
         return {"id": record["id"], "token": token, "publicKey": self.registration_options(record)}
 
@@ -231,9 +243,10 @@ class Ceremonies:
                 challenge = decode(record["challenge"], maximum=32)
                 if purpose == "enroll":
                     key = registration(response, challenge, self.rp_id)
-                    principal = record["payload"]["principal"]
-                    operator = Principal.operator(principal.partition(":")[2])
-                    self.keys.add(operator, key, record["payload"]["label"])
+                    enroller = _enroller(record["payload"])
+                    self.keys.add(enroller, key, record["payload"]["label"])
+                    if enroller.name == SUPERVISOR_VIA:
+                        access_approvers.allow(self.paths, key.credential_id)
                 else:
                     key = self.keys.verify(response, challenge, self.rp_id)
                 if purpose == "approve":

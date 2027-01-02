@@ -44,6 +44,9 @@ DEFAULTS: dict[str, Any] = {
     # HTTP/3 on 443/udp (caddy_digest.render leaves the port out when false,
     # for a box where something else holds UDP 443).
     "http3": {"enabled": True},
+    # The weekly backup, wipe and restore of the built-in canary project
+    # (boxmunge-self-test.timer); with weekly: false the timer's run does nothing.
+    "self_test": {"weekly": True},
     # First-seen cooldown for unattended image changes, in hours (0 = off, max 72).
     "security": {"cooldown_hours": 24},
     # Docker Engine, containerd/runc and the CLI plugins: patched in the
@@ -57,6 +60,7 @@ BOOLEAN_BLOCKS = {
     "version_check": ("enabled", "version_check: {enabled: true}"),
     "swap": ("managed", "swap: {managed: true}"),
     "http3": ("enabled", "http3: {enabled: true}"),
+    "self_test": ("weekly", "self_test: {weekly: true}"),
 }
 
 REQUIRED_FIELDS = ["hostname"]
@@ -184,3 +188,8 @@ def auto_update_breakfix_enabled(config: dict[str, Any]) -> bool:
 def version_check_enabled(config: dict[str, Any]) -> bool:
     """False if boxmunge.yml opts out of the version-check service (validated by load_config)."""
     return config["version_check"]["enabled"]
+
+
+def weekly_self_test_enabled(config: dict[str, Any]) -> bool:
+    """False if boxmunge.yml turns the weekly self-test off (validated by load_config)."""
+    return config["self_test"]["weekly"]

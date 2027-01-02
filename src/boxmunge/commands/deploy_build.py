@@ -30,6 +30,7 @@ import yaml
 
 from boxmunge.compose_build_specs import build_specs, service_contexts
 from boxmunge.docker_run import DockerError, run as _run
+from boxmunge.paths import BoxPaths
 from boxmunge.release_target import DeployRefused, ReleaseTarget
 
 _BUILD_TIMEOUT = 1800
@@ -93,7 +94,7 @@ def _refuse_pulling_contexts(specs: dict[str, dict], local: dict[str, str | None
         raise DeployRefused(problems)
 
 
-def build_services(target: ReleaseTarget, builds: list[str], *, pull: bool,
+def build_services(paths: BoxPaths | None, target: ReleaseTarget, builds: list[str], *, pull: bool,
                    unpinned: frozenset[str]) -> None:
     """Build `builds`; with `pull`, each with an `unpinned` base, but those
     local_base_builds names, with --pull. A base that cannot be read fails
@@ -106,17 +107,17 @@ def build_services(target: ReleaseTarget, builds: list[str], *, pull: bool,
     if pinned:
         print(f"  Building {', '.join(pinned)} on the base digests resolved for this "
               f"release...")
-        _compose_build(target, pinned, pull=False)
+        _compose_build(paths, target, pinned, pull=False)
     if pulled:
         print(f"  Building {', '.join(pulled)} on each untracked base image's current "
               f"registry digest...")
-        _compose_build(target, pulled, pull=True)
+        _compose_build(paths, target, pulled, pull=True)
     if local:
         why = "compose build.pull: false" if pull else "--no-pull"
         print(f"  Building {', '.join(sorted(local))} without --pull ({why}): on the base "
               f"digests resolved for this release, and any base not tracked from this box's "
               f"image store...")
-        _compose_build(target, sorted(local), pull=False)
+        _compose_build(paths, target, sorted(local), pull=False)
 
 
 def _with_dependents(target: ReleaseTarget, unpinned: frozenset[str]) -> frozenset[str]:
@@ -135,12 +136,14 @@ def _with_dependents(target: ReleaseTarget, unpinned: frozenset[str]) -> frozens
     return frozenset(closed)
 
 
-def _compose_build(target: ReleaseTarget, builds: list[str], *, pull: bool) -> None:
+def _compose_build(paths: BoxPaths | None, target: ReleaseTarget, builds: list[str], *,
+                   pull: bool) -> None:
     from boxmunge.project_builder import session
     from boxmunge.build_local_images import compose_contexts
     try:
         with session(target.project) as builder, \
-                compose_contexts(target, pull=pull, builder=builder, services=builds) as command:
+                compose_contexts(target, paths=paths, pull=pull, builder=builder,
+                                 services=builds) as command:
             _run([*command, "build", *(["--pull"] if pull else []), "--", *builds],
                  cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT, builder=builder)
     except DockerError as e:

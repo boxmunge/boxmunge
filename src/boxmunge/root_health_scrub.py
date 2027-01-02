@@ -57,22 +57,32 @@ class ScrubSourceError(Exception):
     """A secret source cannot be read or parsed; no record may be written."""
 
 
-def scrub(detail: str, secrets: frozenset[str]) -> str:
-    """`detail` as one line of plain text of at most MAX_DETAIL characters,
-    with every known secret value and every secret-shaped run replaced."""
+def redact(detail: str, secrets: frozenset[str]) -> str:
+    """`detail` as one line of plain text, with every known secret value and
+    every secret-shaped run replaced."""
     detail = _CONTROL.sub(" ", detail)
     for value in sorted(secrets, key=len, reverse=True):
         detail = detail.replace(value, REDACTED)
     for shape, replacement in _SHAPES:
         detail = shape.sub(replacement, detail)
-    detail = " ".join(detail.split())
+    return " ".join(detail.split())
+
+
+def scrub(detail: str, secrets: frozenset[str]) -> str:
+    """`redact`, cut to at most MAX_DETAIL characters."""
+    detail = redact(detail, secrets)
     return detail if len(detail) <= MAX_DETAIL else detail[:MAX_DETAIL - 1] + "…"
 
 
 def secret_values(paths: BoxPaths) -> frozenset[str]:
     """This box's secret values, each with its encoded forms. A missing
     source holds none; one that cannot be read or parsed raises."""
-    found = _env_values(paths) | _rclone_values(paths) | _config_values(paths)
+    return with_encoded(_env_values(paths) | _rclone_values(paths) | _config_values(paths))
+
+
+def with_encoded(found: set[str]) -> frozenset[str]:
+    """The values long enough to look for, each with its URL-encoded and
+    shell-quoted forms."""
     out: set[str] = set()
     for value in found:
         if len(value) >= MIN_VALUE:

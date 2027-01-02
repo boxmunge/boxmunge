@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """UI-role status screen operations: a session-proof listing and passkey-approved changes."""
+from boxmunge.access.presets import SCOPE_BOX
 from boxmunge.api.principal import PrincipalKind, Tier
 from boxmunge.api.registry import Action
 from boxmunge.api.risk import Risk
@@ -22,7 +23,7 @@ SCREEN = obj({'id': ID, 'label': {'type': 'string'}, 'layout': {'type': 'string'
 LISTING = obj({'walls': {'type': 'array', 'items': SCREEN},
                'support': {'type': 'string', 'enum': ['on', 'denied', 'unset']}})
 PAIRING = obj({'id': ID, 'url': {'type': 'string'}})
-ACTIONS = tuple(Action(name=name, tier=Tier.OPERATE, risk=Risk.HIGH, job=False,
+ACTIONS = tuple(Action(name=name, tier=Tier.OPERATE, scope=SCOPE_BOX, risk=Risk.HIGH, job=False,
     summary=summary, params=params, result=result,
     handler=lambda p, ctx, name=name: execute(name, p, ctx), kinds=frozenset({PrincipalKind.PLUGIN}))
     for name, summary, params, result in (
@@ -35,7 +36,7 @@ ACTIONS = tuple(Action(name=name, tier=Tier.OPERATE, risk=Risk.HIGH, job=False,
          obj({'id': ID}), PAIRING),
         ('walls.end', 'End one or all status screens on this dashboard after a fresh passkey approval.',
          obj({'id': {'type': 'string', 'pattern': '(?:[0-9a-f]{64}|all)'}}), obj({})),
-    )) + (Action(name='walls.list', tier=Tier.OBSERVE, risk=Risk.LOW, job=False,
+    )) + (Action(name='walls.list', tier=Tier.OBSERVE, scope=SCOPE_BOX, risk=Risk.LOW, job=False,
                  summary="List this dashboard's own live status screens using the login session.",
                  params=obj({}), result=LISTING, handler=lambda p, ctx: listing(ctx),
                  kinds=frozenset({PrincipalKind.PLUGIN})),)

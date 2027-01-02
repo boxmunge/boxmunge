@@ -26,6 +26,8 @@ from tests.bundle_helpers import manifest_text, place_bundle
 from tests.test_commands.test_chown_then_deploy import _backups
 from tests.txn_helpers import docker_off, stub_restore
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 V1, V2 = "2026-10-13T090000000000", "2026-10-13T100000000000"
 MANIFEST = manifest_text(backup="postgres")
 BEFORE = datetime(2026, 1, 1, tzinfo=timezone.utc)

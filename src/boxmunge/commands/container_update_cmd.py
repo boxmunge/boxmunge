@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from boxmunge.base_pulls import remove_unused
 from boxmunge.commands.autofix_nightly import (
     after_update, describe, nightly_digest, send_digest_after_error, window_end,
 )
@@ -26,6 +27,7 @@ from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.lock_file import open_root_lock
 from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.notify import notify
+from boxmunge.old_build_cache import prune_old_build_cache
 from boxmunge.pause import pause_incomplete
 from boxmunge.paths import BoxPaths
 from boxmunge.plugin_overlay import PLUGIN_SERVICE
@@ -126,6 +128,31 @@ def _send_trust_notices(paths: BoxPaths) -> None:
                 f"{e}); they stay pending and are sent again next run")
         log_error("container-update", f"Trust notice: {text}", paths)
         print(f"ERROR: {text}", file=sys.stderr)
+
+
+def _tidy(paths: BoxPaths) -> None:
+    """Free disk space earlier releases left in use, container updates on or
+    off. A failure is logged and printed, changes nothing about the run, and
+    is tried again next night."""
+    for what, step in (("old build cache", prune_old_build_cache),
+                       ("unused base images", remove_unused)):
+        try:
+            said = step(paths)
+        except Exception as e:  # noqa: BLE001 - reported, then the run goes on
+            text = f"Tidying the {what} failed; it is tried again next night: {e}"
+            log_error("container-update", text, paths)
+            print(f"ERROR: {text}", file=sys.stderr)
+        else:
+            if said:
+                log_operation("container-update", said, paths)
+                print(said)
+
+
+def _tidy_nightly(paths: BoxPaths, dry_run: bool, only: str | None) -> None:
+    """The tidy, after the updates and the digest so a long first-night prune
+    never eats their window; not for a dry run or a single project."""
+    if not dry_run and only is None:
+        _tidy(paths)
 
 
 def _update_one(paths: BoxPaths, target: UpdateTarget, dry_run: bool) -> dict[str, Any]:
@@ -345,9 +372,12 @@ def run_container_update(
             # started. The failure stays the failure.
             if nightly_until is not None and not run.digested:
                 send_digest_after_error(paths, run.results, e)
+            if isinstance(e, Exception):   # an owner's abort starts no prune
+                _tidy_nightly(paths, dry_run, only)
             raise
         if nightly_until is not None and not run.digested:
             nightly_digest(paths, run.results, run.done, only=only, until=nightly_until)
+        _tidy_nightly(paths, dry_run, only)
         return rc
 
     finally:

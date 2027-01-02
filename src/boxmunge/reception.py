@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from boxmunge.access import caller
+from boxmunge.access.presets import UPLOAD
 from boxmunge.bundle import inspect_bundle
 
 if TYPE_CHECKING:
@@ -48,10 +50,12 @@ def receive_bundle(source_path: Path, paths: BoxPaths) -> Path:
 
     1. Peeks at the manifest to extract the project name.
     2. Generates a timestamped filename: <project>-<ISO8601>.tar.gz
-    3. Moves the bundle to the inbox directory.
+    3. Refuses it when the caller's key does not cover that project.
+    4. Moves the bundle to the inbox directory.
 
     Returns the final path in the inbox.
-    Raises ValueError if the bundle is invalid.
+    Raises ValueError if the bundle is invalid or refused, SessionRefused when
+    the caller has no identity.
     """
     # Reject empty/tiny files that can't be valid tar.gz
     if not source_path.exists():
@@ -77,6 +81,10 @@ def receive_bundle(source_path: Path, paths: BoxPaths) -> Path:
         validate_project_name(project_name, paths=paths)
     except ValueError as e:
         raise ValueError(f"Bundle has invalid project name: {e}") from e
+    # Asked again here, as the upload itself may have taken a while.
+    why = caller.key_project_refusal(paths, UPLOAD, project_name)
+    if why is not None:
+        raise ValueError(why)
 
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%S%f")
     filename = f"{project_name}-{timestamp}.tar.gz"

@@ -15,6 +15,8 @@ from boxmunge.commands import ui_cmd
 from boxmunge.state import StateError
 from tests import test_ui_enable as enable_tests
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 HOST = enable_tests.HOST
 box, published = enable_tests.box, enable_tests.published
 

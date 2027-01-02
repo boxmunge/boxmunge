@@ -290,13 +290,19 @@ def values(secrets: SecretsFile) -> list[str]:
     """Every value in the file, for scrubbing (root_health_scrub): each as
     Compose reads it, and a legacy line's as written, with any surrounding
     quotes removed and without an inline ` #` comment. Raises SecretsFileError."""
-    out: list[str] = []
-    for entry in _parse(secrets.path).values():
+    return [value for _key, value in named_values(secrets)]
+
+
+def named_values(secrets: SecretsFile) -> list[tuple[str, str]]:
+    """`values`, each with its key."""
+    out: list[tuple[str, str]] = []
+    for key, entry in _parse(secrets.path).items():
         if entry.value is not None:
-            out.append(entry.value)
+            out.append((key, entry.value))
             continue
         raw = entry.line.partition("=")[2].strip()
-        out += [raw, raw.strip("'\""), raw.split(" #", 1)[0].strip().strip("'\"")]
+        out += [(key, raw), (key, raw.strip("'\"")),
+                (key, raw.split(" #", 1)[0].strip().strip("'\""))]
     return out
 
 

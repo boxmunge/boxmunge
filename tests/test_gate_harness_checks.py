@@ -306,7 +306,7 @@ def _ran(box, ran=True):
     box.answer_prefix(*prefix, out="Started boxmunge-aide-rebaseline.service\n" if ran else "")
 
 
-@pytest.mark.parametrize("state,expected", [("rebuilt", PASS), ("current", PASS), ("refused", FAIL), ("failed", FAIL)])  # empty examples
+@pytest.mark.parametrize("state,expected", [("rebuilt", PASS), ("current", PASS), ("built", PASS), ("refused", FAIL), ("failed", FAIL)])  # empty examples
 def test_aide_rebaseline(box, state, expected):
     _rebaseline_inactive(box)
     _ran(box)

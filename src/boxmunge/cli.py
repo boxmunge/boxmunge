@@ -34,6 +34,7 @@ from boxmunge.commands.rollback import cmd_rollback
 from boxmunge.commands.stage_cmd import cmd_stage
 from boxmunge.commands.status import cmd_status
 from boxmunge.commands.test_alert import cmd_test_alert
+from boxmunge.commands.rehearse_cmd import cmd_rehearse
 from boxmunge.commands.test_restore_cmd import cmd_test_restore
 from boxmunge.commands.tls_log_cmd import cmd_tls_log
 from boxmunge.commands.diff_cmd import cmd_diff
@@ -65,7 +66,10 @@ from boxmunge.commands.aide_rebaseline_cmd import cmd_aide_rebaseline
 from boxmunge.commands.kev_prime_cmd import cmd_kev_prime
 from boxmunge.commands.hold_cmd import cmd_hold
 from boxmunge.commands.retention_apply_cmd import cmd_retention_apply
+from boxmunge.commands.trust_ip_cmd import cmd_trust_ip
 from boxmunge.commands.unban_cmd import cmd_unban
+from boxmunge.commands.access_cmd import cmd_access
+from boxmunge.commands.access_helper_cmd import cmd_access_helper
 from boxmunge.commands.retention_cmd import cmd_retention
 from boxmunge.commands.grandfather_cmd import cmd_supply_chain_grandfather
 from boxmunge.commands.supply_chain_cmd import cmd_supply_chain
@@ -96,6 +100,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "plugin": cmd_plugin,
     "plugin-consent": cmd_plugin_consent,
     "app-keys": cmd_app_keys,
+    "access-helper": cmd_access_helper,
     "help": cmd_help,
     "agent-help": cmd_agent_help,
     "init-host": cmd_init_host,  # explains that init-host is the shell bootstrap
@@ -125,6 +130,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "tls-log": cmd_tls_log,
     "certs": cmd_certs,
     "test-restore": cmd_test_restore,
+    "rehearse": cmd_rehearse,
     "console": cmd_console,
     "add-git-project": cmd_add_git_project,
     "stage": cmd_stage,
@@ -161,7 +167,9 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_aide-rebaseline": cmd_aide_rebaseline,
     "retention-apply": cmd_retention_apply,
     "hold": cmd_hold,
+    "trust-ip": cmd_trust_ip,
     "unban": cmd_unban,
+    "access": cmd_access,
     "retention": cmd_retention,
     "_run-job": cmd_run_job,
     "job": cmd_job,
@@ -195,7 +203,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
 UNWIND_ON_SIGTERM = frozenset({
     "prod-deploy", "stage", "promote", "unstage", "rollback", "project-delete", "data",
     "add-git-project", "pause", "resume", "recover", "staging-teardown-all",
-    "backup", "backup-all", "restore", "test-restore", "self-test",
+    "backup", "backup-all", "restore", "test-restore", "rehearse", "self-test",
     "check", "check-all", "security", "container-update", "upgrade", "auto-update", "userns",
     "docker-patch",
     "_run-job", "_plugin-runner", "plugin-layouts", "certs", "supply-chain",

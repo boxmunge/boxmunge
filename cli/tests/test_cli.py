@@ -44,7 +44,8 @@ class TestCLI:
                    if isinstance(a, argparse._SubParsersAction))
         expected = {"init", "bundle", "stage", "promote", "prod-deploy",
                     "status", "logs", "mcp-serve", "server-setup",
-                    "secrets", "rollback", "validate", "remote", "ui"}
+                    "secrets", "rollback", "validate", "remote", "ui",
+                    "access"}
         assert expected == set(sub.choices)
 
     def test_help_shows_only_local_commands(self, capsys) -> None:

@@ -18,7 +18,6 @@ def test_peer_access_fixture_uses_consent_for_catalogue(installed, paths, monkey
     grants = app._invoker._authorization.grants
     monkeypatch.setattr("boxmunge.plugin_store.PluginStore",
                         lambda paths: PluginGrants(paths, owner=grants.owner))
-    (paths.config / "plugin-access.yml").unlink()
     setup_access(paths)
     invoker = app._invoker
     grant = invoker._authorization.grants.get("dashboard")

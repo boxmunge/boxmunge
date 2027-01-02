@@ -1,0 +1,14 @@
+[Unit]
+Description=boxmunge deploy SSH keys (write them from the access file)
+# Started once for each approved request, so a run of approvals is not a fault.
+StartLimitIntervalSec=0
+
+[Service]
+# No timer: the gate starts it after an approval and waits for it, because the
+# gate's own unit cannot write in a release slot (access/render_unit.py).
+Type=oneshot
+User=root
+ExecStart=/opt/boxmunge/bin/boxmunge access render
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=30

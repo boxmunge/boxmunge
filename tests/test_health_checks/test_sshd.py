@@ -46,6 +46,7 @@ def test_the_settings_lists_match_the_installer() -> None:
 
     def array(name: str) -> tuple[str, ...]:
         body = re.search(rf"^{name}=\((.*?)\)", script, re.S | re.M).group(1)
+        body = body.replace("${OWNER_KEYS}", re.search(r'^OWNER_KEYS="(.*)"$', script, re.M).group(1))
         return tuple(re.findall(r'"([^"]+)"', body))
     assert sshd.AUTH == array("AUTH")
     assert sshd.FORWARDING == array("FORWARDING")
@@ -104,6 +105,18 @@ def test_sshd_failing_to_run_is_a_warning(as_root) -> None:
     assert result.status == "warn" and "no hostkeys" in result.detail
 
 
+@pytest.mark.parametrize("failure,said", [
+    (subprocess.TimeoutExpired("sshd", 30), "`/usr/sbin/sshd -T` did not answer for deploy within 30s"),
+    (FileNotFoundError(2, "No such file or directory", "/usr/sbin/sshd"), "could not be run for deploy"),
+])
+def test_sshd_that_does_not_answer_is_reported(as_root, later_dropin, failure, said) -> None:
+    def run(*_args, **_kwargs):
+        raise failure
+    env, dropin = check_sshd_deploy_env(run), check_sshd_hardening(later_dropin, run)
+    assert (env.status, dropin.status) == ("warn", "warn")
+    assert said in env.detail and said in dropin.detail
+
+
 def test_without_root_it_is_skipped(monkeypatch) -> None:
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     run, calls = _sshd(_PINNED)
@@ -134,7 +147,7 @@ def _per_user(drop: dict[str, str] | None = None, fail: str | None = None):
 @pytest.fixture
 def later_dropin(tmp_path: Path) -> Path:
     installed = tmp_path / "00-boxmunge.conf"
-    installed.write_text(shipped_dropin() + "AuthorizedKeysFile /etc/boxmunge/ssh/deploy.keys\n")
+    installed.write_text(shipped_dropin() + "# a later release's\n")
     return installed
 
 
@@ -155,6 +168,8 @@ def test_a_differing_file_whose_settings_are_all_enforced_is_a_warning(
     ({"deploy": "forcecommand /opt/boxmunge/bin/boxmunge-shell"},
      "deploy: ForceCommand /opt/boxmunge/bin/boxmunge-shell"),
     ({"deploy": "acceptenv NO_COLOR"}, "deploy: AcceptEnv"),
+    ({"deploy": "exposeauthinfo yes"}, "deploy: ExposeAuthInfo yes"),
+    ({"deploy": f"authorizedkeysfile {sshd.KEY_FILES}"}, "deploy: AuthorizedKeysFile"),
 ])
 def test_a_setting_not_in_force_is_an_error_naming_it(
         as_root, later_dropin, drop, named) -> None:
@@ -200,22 +215,29 @@ def deploy_home(monkeypatch):
                         lambda name: types.SimpleNamespace(pw_dir="/home/deploy"))
 
 
+def test_the_key_files_the_dropin_sets_are_ok(as_root, deploy_home) -> None:
+    (setting,) = re.findall(r"^ +(AuthorizedKeysFile .*)$", shipped_dropin(), re.M)
+    out = _PINNED + setting.replace("AuthorizedKeysFile", "authorizedkeysfile") + "\n"
+    assert check_sshd_deploy_env(_sshd(out)[0]).status == "ok"
+
+
 @pytest.mark.parametrize("keyfile", [
     ".ssh/authorized_keys", ".ssh/authorized_keys .ssh/authorized_keys2",
-    "%h/.ssh/authorized_keys", "/home/deploy/.ssh/authorized_keys",
-    "/etc/boxmunge/ssh/deploy.keys .ssh/authorized_keys",
+    "/etc/boxmunge/ssh/deploy.keys", "/etc/boxmunge/ssh/deploy.keys /etc/boxmunge/ssh/p.keys",
+    f"{sshd.KEY_FILES} .ssh/authorized_keys",
 ])
-def test_deploys_own_key_file_being_read_is_ok(as_root, deploy_home, keyfile) -> None:
+def test_keys_read_from_other_files_are_a_warning(as_root, deploy_home, keyfile) -> None:
     result = check_sshd_deploy_env(_sshd(_PINNED + f"authorizedkeysfile {keyfile}\n")[0])
-    assert result.status == "ok"
-
-
-def test_keys_read_from_another_file_are_a_warning(as_root, deploy_home) -> None:
-    out = _PINNED + "authorizedkeysfile /etc/boxmunge/ssh/deploy.keys /etc/boxmunge/ssh/p.keys\n"
-    result = check_sshd_deploy_env(_sshd(out)[0])
     assert result.status == "warn"
-    assert "/etc/boxmunge/ssh/deploy.keys, /etc/boxmunge/ssh/p.keys" in result.detail
-    assert "keys added to /home/deploy/.ssh/authorized_keys are not used" in result.detail
+    assert f"reads deploy's keys from {keyfile}, not {sshd.KEY_FILES}" in result.detail
+
+
+def test_without_a_deploy_account_nothing_is_said_of_its_keys(as_root, monkeypatch) -> None:
+    def getpwnam(name):
+        raise KeyError(name)
+    monkeypatch.setattr(sshd.pwd, "getpwnam", getpwnam)
+    out = _PINNED + "authorizedkeysfile .ssh/authorized_keys\n"
+    assert check_sshd_deploy_env(_sshd(out)[0]).status == "ok"
 
 
 def test_a_widened_environment_stays_an_error_beside_other_key_files(

@@ -50,11 +50,67 @@ def test_warns_naming_version_and_breaking_release(box):
 
 
 def test_warns_naming_major_version(box):
-    _write(box, _blocked("1.0.1", cls="breakfix", reason={"major": 1}))
+    _write(box, _blocked("1.0.1", reason={"major": 1}))
     check = check_platform_updates(box)
     assert check.status == "warn"
-    assert "Release 1.0.1" in check.detail and "Break-fix" not in check.detail
+    assert "Security release 1.0.1" in check.detail
     assert "major version 1" in check.detail
+
+
+def test_an_ordinary_release_recorded_by_an_older_release_is_ok(box):
+    _write(box, _blocked("0.13.8", cls="breakfix"))
+    check = check_platform_updates(box)
+    assert check.status == "ok" and "no security release out of reach" in check.detail
+
+
+def _track(paths, **fields):
+    paths.platform_update_track.write_text(json.dumps({
+        "reason": {"breaking_release": "0.11.0"}, "version": "0.13.8", "exhausted": True,
+        "notified_at": None, **fields}))
+
+
+def test_a_newer_track_is_ok_with_the_notice_in_the_detail(box):
+    """Whether or not an alert was delivered."""
+    _write(box, None)
+    _track(box)
+    check = check_platform_updates(box)
+    assert check.status == "ok"
+    assert "no security release out of reach" in check.detail
+    assert "no newer release it can install by itself" in check.detail
+    assert "0.13.8" in check.detail and "upgrade-howto" in check.detail
+
+
+def test_a_blocked_security_release_still_warns_beside_a_newer_track(box):
+    _write(box, _blocked())
+    _track(box)
+    check = check_platform_updates(box)
+    assert check.status == "warn"
+    assert "Security release 0.11.2" in check.detail and "0.13.8" in check.detail
+
+
+@pytest.mark.parametrize("installed", ["0.11.0", "0.13.8"])
+def test_the_track_notice_goes_once_the_box_is_on_that_track(box, installed):
+    _track(box)
+    write_installed_version(box, installed, "def5678")
+    assert "0.13.8" not in check_platform_updates(box).detail
+
+
+def test_the_major_track_notice_goes_once_the_box_is_on_that_major(box):
+    _track(box, reason={"major": 1}, version="1.0.2")
+    assert "major version 1" in check_platform_updates(box).detail
+    write_installed_version(box, "1.0.0", "def5678")
+    assert "1.0.2" not in check_platform_updates(box).detail
+
+
+def test_an_unannounced_newest_release_is_not_named(box):
+    _track(box, version=None)
+    assert "track" not in check_platform_updates(box).detail
+
+
+def test_unreadable_track_state_warns(box):
+    box.platform_update_track.write_text("[]")
+    check = check_platform_updates(box)
+    assert check.status == "warn" and "platform-update-track.json" in check.detail
 
 
 def test_never_error(box):

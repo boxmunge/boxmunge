@@ -9,7 +9,9 @@ Dispatch modes:
   --apply     migrate/regen/reload/restart/version-write, adopt the
               snapshots taken before signing, then start the timers (shim
               handles stash, health, rollback)
-  (default)   full five-step flow with stash, self-test, and health check
+  (default)   full five-step flow with stash, self-test, and health check,
+              when run directly. An upgrade through the shim (the deploy
+              shell's `upgrade`, auto-update) uses --apply: no self-test
 """
 
 import subprocess
@@ -20,6 +22,7 @@ from boxmunge.state import StateError
 from boxmunge.backup_adopt import adopt_at_upgrade
 from boxmunge.commands.health_cmd import run_health
 from boxmunge.commands.self_test_cmd import run_self_test
+from boxmunge.self_test_record import UPGRADE
 from boxmunge.commands.upgrade_report import check_upgrade
 from boxmunge.commands.upgrade_steps import (
     ManifestMigration,
@@ -214,6 +217,7 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     try:
         from boxmunge.platform_services import restart
         restart(paths, tolerate_ui_failure=True)
+        _repeat_identity_jobs(paths)    # before the timers: they start a health run
         started, disabled = SystemdTimers().restart_enabled()
     except (ControlError, DockerError, subprocess.TimeoutExpired, OSError, ValueError, StateError) as e:
         return _gate_failed(paths, UpgradeGateError(f"refreshing the platform services and timers failed: {e}"))
@@ -223,6 +227,19 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
         print(f"  WARNING: Not started (not enabled): {', '.join(disabled)}", file=sys.stderr)
     _update_dashboard(paths)
     return 0
+
+
+def _repeat_identity_jobs(paths: BoxPaths) -> None:
+    """An identity gate probe or journal run that failed earlier, run once more
+    now that the services are on this release: the shim's health check comes next
+    and judges what is on record. Never fails the upgrade by itself."""
+    from boxmunge.identity.apply_recheck import repeat_failed
+    try:
+        repeat_failed(paths)
+    except Exception as e:  # noqa: BLE001 -- whatever stays on record, health judges
+        log_error("identity-recheck", f"upgrade could not repeat the failed identity jobs: {e!r}", paths)
+        print(f"  WARNING: the failed identity jobs were not run again ({type(e).__name__}: {e}); "
+              f"the upgrade goes on, and health judges what they recorded", file=sys.stderr)
 
 
 def _without_idle_identity_timers(disabled: list[str]) -> list[str]:
@@ -333,8 +350,8 @@ def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:
     print(f"  Current: {current_version}")
     print(f"  New:     {new_version}\n")
     try:
-        from boxmunge.plugin_grant_migration import upgrade_access
-        upgrade_access(paths, new_version)
+        from boxmunge.access.migration import upgrade_access
+        upgrade_access(paths)
         migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 6)
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
@@ -366,8 +383,8 @@ def _run_full(
         return 1
 
     try:
-        from boxmunge.plugin_grant_migration import upgrade_access
-        upgrade_access(paths, new_version)
+        from boxmunge.access.migration import upgrade_access
+        upgrade_access(paths)
         migrated, regen, excluded = _migrate_regenerate_reload(paths, 2, 5)
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
@@ -385,7 +402,7 @@ def _run_full(
         pass   # said why: a signing problem never fails an upgrade
     else:
         print("\nRunning self-test...")
-        if run_self_test(paths) != 0:
+        if run_self_test(paths, trigger=UPGRADE) != 0:
             return _gate_failed(paths, UpgradeGateError("self-test failed"))
 
     print("\nRunning health check...")
@@ -458,7 +475,8 @@ Flags:
                     report; writes nothing. The shim's pre-flight check.
   --apply           Migrate/regen/reload/restart only. The shim calls this
                     after creating its own stash; do not use directly.
-  --skip-self-test  Skip the post-upgrade self-test step.
+  --skip-self-test  Skip the self-test, which only a direct run without
+                    --apply makes; an upgrade through the shim runs none.
   -h, --help        Show this message.
 """
 

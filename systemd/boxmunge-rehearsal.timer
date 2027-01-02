@@ -1,0 +1,11 @@
+[Unit]
+Description=boxmunge weekly backup rehearsal timer
+
+# No Persistent=: a missed run waits for its next week, so it never starts as
+# the box boots.
+[Timer]
+OnCalendar=Thu *-*-* 13:30:00
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

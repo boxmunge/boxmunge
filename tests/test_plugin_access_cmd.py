@@ -31,9 +31,9 @@ def test_init_preserves_existing_file(paths):
     run(['access', 'init'], paths)
     assert not BoxConsent.load(paths).entries
     BoxConsent.add(paths, 'shop', 'dashboard', 'observe', 'operator')
-    before = (paths.config / 'plugin-access.yml').read_bytes()
+    before = paths.access_file.read_bytes()
     run(['access', 'init'], paths)
-    assert (paths.config / 'plugin-access.yml').read_bytes() == before
+    assert paths.access_file.read_bytes() == before
 
 
 @pytest.mark.parametrize('read,op', [('logs', 'project.logs'), ('security', 'security.project')])
@@ -73,15 +73,14 @@ def test_show_all_sources_and_missing_names(paths, capsys, verb):
     ['security', 'dashboard', 'on'], ['security', 'dashboard', 'off'] ])
 def test_every_mutation_requires_confirmation(paths, monkeypatch, args):
     BoxConsent.create_empty(paths)
-    before = (paths.config / 'plugin-access.yml').read_bytes()
+    before = paths.access_file.read_bytes()
     asked = []
     monkeypatch.setattr('boxmunge.commands.confirm.confirm', lambda *a, **kw: asked.append(a) or False)
     with pytest.raises(SystemExit) as exit_info:
         run(['access', *args], paths)
     assert exit_info.value.code == 1
     assert len(asked) == 1
-    assert (paths.config / 'plugin-access.yml').read_bytes() == before
-    assert not (paths.config / 'plugin-root-flags.yml').exists()
+    assert paths.access_file.read_bytes() == before
 
 
 @pytest.mark.parametrize('args', [ ['add', 'dashboard', '--project', 'shop', '--level', 'root'],
@@ -121,7 +120,7 @@ def test_add_warns_about_missing_names_before_confirmation(paths, monkeypatch, c
     monkeypatch.setattr('boxmunge.commands.confirm.confirm', confirm)
     with pytest.raises(SystemExit):
         run(['access', 'add', 'dashboard', '--project', project, '--level', 'observe'], paths)
-    assert not (paths.config / 'plugin-access.yml').exists()
+    assert not paths.access_file.exists()
 
 
 @pytest.mark.parametrize('args', [['init'], ['add', 'dashboard', '--project', 'shop', '--level', 'manage'],
@@ -139,5 +138,4 @@ def test_no_terminal_exits_nonzero_and_changes_nothing(paths, monkeypatch, capsy
         run(['access', *args], paths)
     assert exit_info.value.code == 1
     assert 'Nothing was changed' in capsys.readouterr().err
-    assert not (paths.config / 'plugin-access.yml').exists()
-    assert not (paths.config / 'plugin-root-flags.yml').exists()
+    assert not paths.access_file.exists()

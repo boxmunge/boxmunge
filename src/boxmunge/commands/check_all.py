@@ -52,7 +52,7 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     A project whose check fails (an unreadable manifest or state file, or
     any other error) is reported on stderr and in the log, and the loop
     carries on with the rest. A host config that cannot be loaded, and a
-    pre-pass (docker-userns, backup alerts, certificates, and as root the
+    pre-pass (docker-userns, disk space, backup alerts, certificates, and as root the
     retry of backup adoptions an upgrade deferred and the root health
     record) that fails, are reported the same way. As root the tick also
     records firewall drops, what they are and the scheduled jobs' states;
@@ -78,6 +78,10 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             worst = max(worst, 1)
         elif userns.status == "error":
             worst = 2
+        # Never the userns soak's: that commit frees disk space.
+        from boxmunge.health_checks.disk_space import alert_disk_space
+        if not _pre_pass(paths, "the disk space alert", lambda: alert_disk_space(paths))[0]:
+            worst = max(worst, 1)
         if not _pre_pass(paths, "the backup alerts", lambda: alert_backups(paths))[0]:
             worst = max(worst, 1)
             soak_bad.append("backup alerts failed")
@@ -97,13 +101,20 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
                 soak_bad.append("backup adoption failed")
             from boxmunge.worker_heal import heal
             # Like the firewall drop record: a failure is logged, and does not fail the tick.
+            from boxmunge.self_test_schedule import alert_time_limit, tick as self_test_tick
+            _pre_pass(paths, "the self-test tidy-up", lambda: self_test_tick(paths))
+            _pre_pass(paths, "the self-test time limit alert", lambda: alert_time_limit(paths))
             _pre_pass(paths, "the dashboard worker heal", lambda: heal(paths))
+            from boxmunge.recovery.schedule import tick as tidy_rehearsals
+            _pre_pass(paths, "the rehearsal tidy-up", lambda: tidy_rehearsals(paths))
             from boxmunge.app_admin_heal import heal as heal_app_admin
             from boxmunge.caddy_ingress_heal import heal as heal_ingress
             from boxmunge.gate_socket_heal import heal as heal_gate_socket
             _pre_pass(paths, "the app admin heal", lambda: heal_app_admin(paths))
             _pre_pass(paths, "the gate socket heal", lambda: heal_gate_socket(paths))
             _pre_pass(paths, "the Caddy ingress heal", lambda: heal_ingress(paths))
+            from boxmunge.access import approving
+            _pre_pass(paths, "the access approval tidy-up", lambda: approving.tick(paths))
             from boxmunge.identity import idp_heal
             _pre_pass(paths, "the identity service heal", lambda: idp_heal.heal(paths))
     projects_dir = paths.projects
@@ -149,6 +160,9 @@ def _finish_tick(paths, read_only, worst, soak_bad):
         _record_scheduled_jobs(paths)
         # After the projects: a slow image pull never delays their checks.
         _update_dashboard(paths)
+        # Also after them: starting the gate can take minutes (a build), so it never delays a project's check.
+        from boxmunge.gate_heal import heal as heal_gate
+        _pre_pass(paths, "the gate heal", lambda: heal_gate(paths))
         # An unclaimed dashboard switches itself off at its deadline (ui_claim).
         from boxmunge.ui_claim import expire
         if not _pre_pass(paths, "the dashboard claim window", lambda: expire(paths))[0]:
@@ -156,6 +170,10 @@ def _finish_tick(paths, read_only, worst, soak_bad):
         from boxmunge.userns.soak_ledger import finish_tick
         if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
             worst = max(worst, 1)
+        # After the heals and the project checks, so it sees what they did and delays neither. Its
+        # failures are logged once a day, like the heals', and do not fail the tick.
+        from boxmunge.identity.signin_alert import tick as signin_tick
+        _pre_pass(paths, "the sign-in alert", lambda: signin_tick(paths))
         # Last, so root's record shows this tick's outcome (a dashboard that
         # just updated, a claim that just expired), not the one before. Every
         # step above runs under _pre_pass and cannot stop it being written.

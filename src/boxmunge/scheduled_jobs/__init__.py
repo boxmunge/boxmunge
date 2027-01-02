@@ -32,11 +32,13 @@ def _ours(name: str, label: str) -> Job:
 JOBS = (
     _ours("backup", "Nightly backups"),
     _ours("backup-sync", "Off-site backup copy"),
+    _ours("rehearsal", "Backup rehearsal"),
     _ours("maintenance", "Security scan and container updates"),
     _ours("kev-watch", "Watch for newly exploited flaws"),
     _ours("auto-update", "boxmunge security updates"),
     _ours("docker-patch", "Docker updates"),
     _ours("log-retention", "Log clean-up"),
+    _ours("self-test", "Weekly backup and restore self-test"),
     _ours("audit-rotate", "Audit log rotation"),
     _ours("userns-commit", "Container isolation switch-over"),
     _ours("identity-journal", "Sign-in service journal and realm backups"),

@@ -66,7 +66,7 @@ def test_builder_variable_cannot_change_the_compose_model(monkeypatch, tmp_path)
     monkeypatch.setattr(local, 'run', lambda *a, **kw: done(json.dumps({'name': 'changed' if kw.get('builder') else 'shop'})))
     target = SimpleNamespace(command=lambda: ['docker', 'compose'], compose=SimpleNamespace(cwd=tmp_path))
     with pytest.raises(DockerError, match='model changes'):
-        with local.compose_contexts(target, pull=False, builder='boxmunge-shop'):
+        with local.compose_contexts(target, paths=None, pull=False, builder='boxmunge-shop'):
             pytest.fail('changed model reached the build')
 
 

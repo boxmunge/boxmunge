@@ -8,9 +8,11 @@ from unittest.mock import patch
 
 import pytest
 
+from boxmunge.access import version1
 from boxmunge.commands.upgrade_cmd import run_upgrade
 from boxmunge.commands.upgrade_report import check_upgrade
 from boxmunge.git_layout import repo_ownership_advice
+from tests.access_helpers import make_key
 from tests.test_commands.test_upgrade_git_manifest import NAME, git_project  # noqa: F401
 
 
@@ -41,10 +43,14 @@ def test_the_dry_run_names_a_repo_deploy_does_not_own(git_project, monkeypatch) 
 @patch("boxmunge.commands.upgrade_cmd.caddy_reload")
 @patch("boxmunge.compose_guard.compose_up")
 def test_the_apply_warns_and_goes_on(_up, _reload, _notify, git_project, monkeypatch,  # noqa: F811
-                                     capsys) -> None:
+                                     tmp_path, capsys) -> None:
     paths, _ = git_project
     repo = paths.project_dir(NAME) / "repo"
     _deploy_is(monkeypatch, repo.stat().st_uid + 1)
+    # A box with a deploy user has its owner's key; the upgrade refuses one without.
+    keys = tmp_path / "authorized_keys"
+    keys.write_text(f"{make_key(1).line} laptop\n")
+    monkeypatch.setattr(version1, "authorized_keys", lambda: keys)
     assert run_upgrade(paths, apply_only=True) == 0
     assert f"chown -R deploy:deploy {repo}" in capsys.readouterr().err
 

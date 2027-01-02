@@ -5,9 +5,12 @@ The deploy state keeps this beside `deployed_at` as `meta`, and the history
 entry a later switch pushes keeps it with the release. Every field is
 additive: a record from before these existed has no `meta` and still loads.
 
-  by        the principal id that asked for it (`operator:ssh`, `agent:mcp(x)`,
-            `plugin:name`): a name, never a credential. None when the caller
-            is not attributed (a run from the deploy shell or the CLI, a timer).
+  by        the principal id that asked for it: a name, never a credential.
+            The owner's runs from the deploy shell or the CLI are `operator:ssh`
+            or `operator:supervisor`, the MCP server's `agent:mcp(x)`, a timer's
+            `timer:unit`. The action API gives its own caller's id. A project
+            key's release has the key's principal id, from its release pin,
+            whichever of these routes ran it. None when nobody is named.
   via       the component that ran it: deploy, promote, rollback, ...
   outcome   "deployed", or "failed" when the release started but did not pass
             its checks.
@@ -27,6 +30,7 @@ from boxmunge.fs_walk import running_as_root
 from boxmunge.git_slot import GitRefError, commit_subject, is_full_sha
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
+from boxmunge.release_pin import requester
 
 OUTCOMES = ("deployed", "failed")
 _BY: ContextVar[str | None] = ContextVar("release_requested_by", default=None)
@@ -75,9 +79,10 @@ def commit_info(paths: BoxPaths, project: str, ref: str, component: str) -> tupl
 
 def build(component: str, rc: int, started: float | None, info: tuple[str | None, str | None] = (None, None)) -> dict[str, Any]:
     """The meta of a switch that ended with exit code `rc`, begun at the
-    monotonic time `started` (None: not timed), for the `info` of commit_info."""
+    monotonic time `started` (None: not timed), for the `info` of commit_info.
+    A release pin's requester comes before the caller's own attribution."""
     commit, change = info
-    return {"by": _BY.get(), "via": component, "outcome": "deployed" if rc == 0 else "failed",
+    return {"by": requester() or _BY.get(), "via": component, "outcome": "deployed" if rc == 0 else "failed",
             "duration_s": None if started is None else max(0, round(time.monotonic() - started)),
             "change": change, "commit": commit}
 

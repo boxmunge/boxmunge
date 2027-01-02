@@ -1,39 +1,60 @@
 # SPDX-License-Identifier: Apache-2.0
 """Upgrade retries, rollback-compatible registrations and operator diagnostics."""
 import copy
+import importlib.util
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
 from boxmunge import plugin_policy, plugin_redeploy  # noqa: F401 (load scanner before lifecycle stubs)
+from boxmunge.access.migration import upgrade_access
 from boxmunge.commands.plugin_cmd import run
 from boxmunge.plugin_access import BoxConsent
-from boxmunge.plugin_consent_snapshot import current_snapshot, publish
+from boxmunge.plugin_consent_snapshot import current_snapshot, publish, publish_all
 from boxmunge.plugin_root_flags import RootFlags
 from boxmunge.state import StateError
 from tests.test_plugin_access_cmd import owner as owner_fixture
 from tests.test_plugin_consent_snapshot import active
-from tests.test_plugin_grant_migration import legacy, migration as migration_fixture, registration
 from tests.test_plugin_lifecycle import install, manager as manager_fixture
 from tests.test_plugin_redeploy import NEW, OLD, REQUEST, runner as runner_fixture
 from tests.test_plugin_supply_chain import scanner as scanner_fixture, source_plugin as source_plugin_fixture, kev
 
 
 owner = owner_fixture
-migration = migration_fixture
 manager = manager_fixture
 runner = runner_fixture
 scanner = scanner_fixture
 source_plugin = source_plugin_fixture
 
 
+def legacy_module(name):
+    """The 0.13.0 reader, kept as a fixture."""
+    path = Path(__file__).parent / 'fixtures/plugin_access_0130' / (name + '.py')
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+legacy = legacy_module('legacy_plugin_grants')
+legacy_map = legacy_module('legacy_plugin_grant_map')
+
+
+def record_notices(paths, *lines):
+    """The record a 0.13.1 migration left on the box."""
+    record = paths.state / 'plugin-access-migrated'
+    record.write_text(yaml.safe_dump({'source_revision': 'absent', 'notices': list(lines)}))
+    record.chmod(0o644)
+
+
 @pytest.mark.parametrize('broken', ['undeployed', 'invalid-plugins', 'reserved', 'mid-switch', 'git-no-ref', 'stray'])
-def test_migration_continues_after_real_project_publish_failure(paths, migration, monkeypatch, broken):
+def test_one_project_without_usable_consent_does_not_stop_the_others(paths, owner, broken):
     active(paths, {'allow': {'dashboard': 'observe'}})
-    registration(paths, {'shop': 'operate'})
     bad = 'boxmunge-legacy' if broken == 'reserved' else 'broken'
     (paths.state / 'projects.txt').write_text(f'{bad}\nshop\n')
     project = paths.project_dir(bad)
@@ -51,55 +72,29 @@ def test_migration_continues_after_real_project_publish_failure(paths, migration
     elif broken == 'stray':
         (project / 'manifest.yml').unlink()
         project.rmdir()
-    monkeypatch.setattr(migration, 'publish', publish)
-    lines = migration.migrate_grants(paths)
+    lines = publish_all(paths)
     warnings = [line for line in lines if line.startswith(f'WARNING: {bad}:')]
     assert warnings and 'snapshot skipped:' in warnings[0]
     assert current_snapshot(paths, 'shop')[1].allow == {'dashboard': 'observe'}
     assert not (paths.config / f'plugin-consent/{bad}.json').exists()
-    assert (paths.state / migration.MARKER).exists()
 
 
-def test_completed_upgrade_republishes_real_snapshot_without_remigrating(paths, migration, monkeypatch):
+def test_a_later_upgrade_republishes_and_leaves_the_access_as_it_is(paths, owner):
     active(paths, {'allow': {'dashboard': 'observe'}})
-    registration(paths, default='operate', security=True)
-    monkeypatch.setattr(migration, 'publish', publish)
-    migration.upgrade_access(paths, '0.13.1')
+    upgrade_access(paths)
+    BoxConsent.add(paths, '*', 'dashboard', 'manage', 'root')
+    RootFlags.set_security(paths, 'dashboard', True)
     BoxConsent.remove(paths, '*', 'dashboard')
     RootFlags.set_security(paths, 'dashboard', False)
     active(paths, {'allow': {'dashboard': 'operate'}}, release='after-rollback')
-    migration.upgrade_access(paths, '0.13.2')
+    upgrade_access(paths)
     assert current_snapshot(paths, 'shop')[0] == 'after-rollback'
     assert current_snapshot(paths, 'shop')[1].allow['dashboard'] == 'operate'
     assert not BoxConsent.load(paths).entries and not RootFlags.load(paths).security
 
 
-def test_legacy_projection_change_warns_by_plugin_without_remigration(paths, migration):
-    registration(paths, {'shop': 'observe'})
-    migration.migrate_grants(paths)
-    marker = yaml.safe_load((paths.state / migration.MARKER).read_text())
-    assert marker['legacy_grants']['dashboard'].startswith('sha256:')
-    entry = registration(paths, {'shop': 'observe'})
-    entry.update(revision='new-revision', phase='failed')
-    (paths.config / 'plugins.yml').write_text(yaml.safe_dump({'plugins': {'dashboard': entry}, 'version': 1}))
-    assert migration.migrate_grants(paths) == []
-    registration(paths, {'shop': 'operate'})
-    lines = migration.migrate_grants(paths)
-    assert any(line.startswith('WARNING: dashboard:') and 'legacy grants changed since migration' in line for line in lines)
-    assert BoxConsent.load(paths).entries['shop']['dashboard'].tier == 'observe'
-    assert migration.migrate_grants(paths) == lines
-
-
-def test_completed_upgrade_still_refuses_unreadable_plugins(paths, migration):
-    migration.migrate_grants(paths)
-    (paths.config / 'plugins.yml').write_text('[')
-    with pytest.raises(StateError):
-        migration.migrate_grants(paths)
-
-
 @pytest.mark.parametrize('kind', ['registry', 'starter', 'source'])
 def test_new_install_legacy_reader_and_rollback_notice(manager, paths, monkeypatch, capsys, kind):
-    from tests.test_plugin_grant_migration import legacy_map
     monkeypatch.setattr(legacy, "registration", legacy_map.registration)
     if kind == 'source':
         from boxmunge import plugin_source
@@ -242,10 +237,11 @@ def test_never_deployed_health_is_informational(paths, owner, monkeypatch):
     assert 'publish shop' not in check.detail
 
 
-def test_resolved_migration_project_warning_disappears(paths, migration, monkeypatch):
+def test_resolved_migration_project_warning_disappears(paths, owner, monkeypatch):
     from boxmunge.health_checks.plugin_access import check_plugin_access
-    registration(paths, {'missing': 'observe'})
-    migration.migrate_grants(paths)
+    BoxConsent.create_empty(paths)
+    record_notices(paths, 'WARNING: dashboard: grant on nonexistent project missing not migrated; '
+                   'add explicit consent after registering the project.')
     monkeypatch.setattr('boxmunge.plugin_store.installed', lambda _: {'dashboard': object()})
     assert 'nonexistent project missing' in check_plugin_access(paths).detail
     (paths.state / 'projects.txt').write_text('missing\n')

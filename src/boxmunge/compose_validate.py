@@ -27,6 +27,7 @@ from boxmunge.compose_own_files import own_file_problems, pre_deploy_files
 from boxmunge.compose_service_rules import namespace_refusals, pull_policy_problem, service_findings
 from boxmunge.git_target import recorded_target
 from boxmunge.log import log_warning
+from boxmunge.name_clash import ToldError
 from boxmunge.paths import BoxPaths
 from boxmunge.project_yaml import home_of, load_project_yaml
 from boxmunge.proxy_names import hostname_problems, routed_services
@@ -42,7 +43,7 @@ from boxmunge.security_overlay import (
 from boxmunge.userns import offset as userns_offset
 
 
-class ComposeSecurityError(Exception):
+class ComposeSecurityError(ToldError):
     """Raised when a user compose.yml declares a key that defeats hardening."""
 
 

@@ -42,6 +42,7 @@ from typing import Any
 
 from boxmunge.commands.argv import Args, usage_error
 from boxmunge.commands.kev_acceptance import accept_at_guard, stale_exit
+from boxmunge.commands.kev_withdrawal import ListsUnreadable, listed_since, since_text
 from boxmunge.commands.quarantine_gate import scan_release_images, start_images
 from boxmunge.commands.security_scan_core import ProjectScan
 from boxmunge.commands.security_scan_inputs import ProjectMeta, ScanTarget, project_meta
@@ -232,7 +233,17 @@ def _problems(paths: BoxPaths, target: ReleaseTarget,
                 "cause and deploy again."], None
     stale = kev.stale_reason(datetime.now(timezone.utc).date())
     cves, exploited = _cve_lines(meta, scan, targets, kev, stale, patched)
-    problems = list(cves)
+    unread = []
+    try:
+        listed = {cve: lists for cve, lists in listed_since(
+                      paths, scan.decisions, accept_unreadable=kev.unreadable is not None).items()
+                  if is_full_kev(lists) or meta.posture is Posture.PARANOID}
+        if listed:
+            cves, exploited = [*cves, f"Found in its images and {since_text(listed)}."], True
+    except ListsUnreadable as e:
+        unread = [f"What is known-exploited now cannot be read: {e}. Deploy again once the "
+                  f"cause is fixed."]
+    problems = [*cves, *unread]
     if not scan.complete:
         problems += [*scan.incomplete_reasons(),
                      "The scan did not cover every image the release would start, so "

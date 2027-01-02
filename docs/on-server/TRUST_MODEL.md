@@ -17,20 +17,31 @@ boxmunge's defences are calibrated against a specific set of attackers. Future e
 
 ### Out of scope (current product)
 
-- **Malicious operators** — whoever holds the `supervisor` key is root by design and fully trusted. The `deploy` key is trusted with every project on the box (single owner), not with the host: it reaches only the restricted shell, whose allowlist is all it can run (see "SSH access" below), and the code a project ships: a bundle's `deploy.pre_deploy` hook runs on the host as deploy, which the docker group makes root-equivalent. Any other way for the deploy key to run something is a security bug.
-- **Malicious agents / MCP tools** — over the deploy shell, an agent using the deploy key is the operator principal (the key is the credential; the shell cannot tell who holds it). Over MCP the caller is `agent:mcp`, a distinct principal: the action API refuses it govern actions and flags (see PLUGIN_API and AGENT_RULES), among them the supply-chain decisions that set the cooldown or the drift check aside (see "Runtime Supply Chain"). That stops an agent from taking those steps through its own tools; it is not a defence against an agent that runs arbitrary code as deploy. A future product evolution may split agent trust from operator trust further. MCP and the shell do take the same privileged paths: MCP `upgrade` uses the shell's sudo route to the upgrade shim, and MCP `restore`/`rollback` require an explicit `confirm: true`.
+- **Malicious operators** — whoever holds the `supervisor` key is root by design and fully trusted. An owner key for `deploy` is trusted with every project on the box (single owner), not with the host: it reaches only the restricted shell, whose allowlist is all it can run (see "SSH access" below), and the code a project ships: a bundle's `deploy.pre_deploy` hook runs on the host as deploy, which the docker group makes root-equivalent. Any other way for an owner key to run something is a security bug. A project key is trusted with the projects it was given, and never runs that hook.
+- **Malicious agents / MCP tools** — a key is the credential, and the server cannot tell who holds it. Give an agent a project key and each of its requests is checked against that key's projects and preset (see "What a project key's scope covers"). An agent that uses an owner key in the deploy shell has the owner's authority. Over MCP with an owner key, the action API refuses govern actions and flags (see PLUGIN_API and AGENT_RULES), among them the supply-chain decisions that set the cooldown or the drift check aside (see "Runtime Supply Chain"). That stops an agent from taking those steps through its own tools; neither rule limits code that runs as the deploy account. MCP and the shell do take the same privileged paths: MCP `upgrade` uses the shell's sudo route to the upgrade shim, and MCP `restore`/`rollback` require an explicit `confirm: true`.
 
 ### Single human operator
 
-The same person holds keys to `deploy` and `supervisor`. There is no per-project access control, no per-tenant credential isolation, no audit of "which operator did this." If you need any of those, boxmunge is the wrong tool.
+The same person holds keys to `deploy` and `supervisor`. They can delegate single projects with project keys, and the action audit log records which key made each call through the action API. A box still has one owner: project keys are for people and agents that the owner chooses to work with, not for hosting tenants who must be kept apart from each other.
 
 ---
 
 ## Single-Owner Model
 
-boxmunge assumes all projects on a box belong to one person or entity. There is no per-project access control and no multi-user IAM.
+boxmunge assumes all projects on a box belong to one person or entity, the owner. An owner key for the `deploy` user can operate on any project, by design. A project key can operate only on the projects the owner gave it. The `supervisor` user has full shell access with sudo.
 
-The `deploy` user can operate on any project — this is by design, not a gap. The `supervisor` user has full shell access with sudo.
+### What a project key's scope covers
+
+A project key is scoped for every request the key makes: the restricted shell, MCP and the action API each check its project on the server. It cannot run a host hook, change the project's governed policy, or act on another project, even if it names one. [Delegating a project](OPERATIONS.md#delegating-a-project) says how to give one and what its presets allow.
+
+The scope is a rule about requests. These are outside it:
+
+- **Code running as the deploy account.** Every key signs in to that one account. It is in the `docker` group, which is root-equivalent, and it can read every project's files and `backup.key`. The restricted shell gives no key a way to run code there; a release's host hook would be one, so a project key's release with a hook is refused.
+- **Code in the project's containers.** A key with `maintain` deploys its own code, which runs with whatever the project's containers can reach. That includes the project's secrets, its volumes and the shared `boxmunge-proxy` network. This is why `maintain` also covers `secrets get`: the key could read them through a release anyway.
+- **A connection that is already open.** A key is revoked at the next request. The connection stays, and a command or job that is running finishes. After a forced downgrade (`force-target`) to a release before 0.14.1, such a connection gets the ordinary deploy shell, for every project, until you close it: [Upgrading the Platform](OPERATIONS.md#upgrading-the-platform) gives the command.
+- **How much of the box it uses.** The box has limits of its own, such as the size of one bundle and how many jobs run at once, but none is counted per key. A key with `maintain` can use up disk space or keep the job queue busy, and every project on the box shares both.
+
+**The record of secret reads.** When a project key reads or lists secrets (`secrets get`, `secrets list`), the action audit log keeps who asked, with which key, for which project and secret name, and how it ended. A refused `secrets` command is recorded too, and so is one with a revoked or expired key. The record holds names only, never a value. A successful `secrets set` or `unset` is not part of it. A read is recorded before it runs, and does not run when it cannot be recorded.
 
 ## What We Isolate
 
@@ -371,10 +382,12 @@ before root's command checks them again: the consent snapshot (`publish` or
 `remove` and one project), app keys (`ensure` and one project), `boxmunge-ui`
 (`enable` and one auth host, `theme install` and one absolute package path,
 which root reads only as files the caller owns, or `theme remove` and one theme
-id) and `boxmunge-docker-patch` (exactly `now`):
+id), `boxmunge-docker-patch` (exactly `now`), `boxmunge-identity` and
+`boxmunge-access` (`request`, `issue` or `revoke`, the calling key's id and one
+JSON object):
 
 ```text
-Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *, /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist *, /opt/boxmunge/bin/boxmunge-backup-sign check, /opt/boxmunge/bin/boxmunge-backup-sign sign *, /opt/boxmunge/bin/boxmunge-consent-snapshot publish *, /opt/boxmunge/bin/boxmunge-consent-snapshot remove *, /opt/boxmunge/bin/boxmunge-app-keys ensure *, /opt/boxmunge/bin/boxmunge-ui enable *, /opt/boxmunge/bin/boxmunge-ui theme install *, /opt/boxmunge/bin/boxmunge-ui theme remove *, /opt/boxmunge/bin/boxmunge-docker-patch now
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *, /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist *, /opt/boxmunge/bin/boxmunge-backup-sign check, /opt/boxmunge/bin/boxmunge-backup-sign sign *, /opt/boxmunge/bin/boxmunge-consent-snapshot publish *, /opt/boxmunge/bin/boxmunge-consent-snapshot remove *, /opt/boxmunge/bin/boxmunge-app-keys ensure *, /opt/boxmunge/bin/boxmunge-identity *, /opt/boxmunge/bin/boxmunge-ui enable *, /opt/boxmunge/bin/boxmunge-ui theme install *, /opt/boxmunge/bin/boxmunge-ui theme remove *, /opt/boxmunge/bin/boxmunge-docker-patch now, /opt/boxmunge/bin/boxmunge-access request *, /opt/boxmunge/bin/boxmunge-access issue *, /opt/boxmunge/bin/boxmunge-access revoke *
 Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 ```
@@ -386,6 +399,16 @@ reset environment and a fixed `PATH`, and `!setenv` refuses caller-set variables
 Variables a sudoers file names in `env_keep` still pass, as they would under Debian's defaults.
 The shim and `install.sh` set `umask 022`, so the venv slots and `bin/` they write are root's and
 not group- or other-writable; `health` (`platform-files`) warns if that, or this rule, drifts.
+
+Through the consent snapshot helper, deploy can enrol a project that is in the
+box's registry, and can end the access of one the registry no longer names,
+with every grant on it. Deploy maintains that registry, so in effect it can end
+the access of any project. It cannot give any access: a grant comes only from
+the owner, through `sudo boxmunge-server plugin access`.
+
+**Root takes the shell's word for which key is calling.** deploy's shell learns the key from sshd, and hands its id to root's `boxmunge-access` helper. Root looks the key up again on every call, and what the call may do follows from its holder. But root cannot check that the id is the key that really signed in. That matters only for code that already runs as the deploy account, which is root-equivalent through the docker group; no command of the restricted shell lets a caller choose the id. Approving a request does not rest on it: that takes the supervisor account, or a passkey that the supervisor account chose.
+
+The process that serves dashboard sign-in and approvals (`boxmunge-apid --gate`, root) may write `state/`, `logs/`, `/var/lib/boxmunge/access` and, in `config/`, the access file and `ui-state/`; its unit makes the other files there read-only for it, and hides the backup key, the backup signing key, the rclone config, host secrets and app keys. This is a second barrier, for the files as they were when the process started: one that root replaces while it runs is covered again when it next starts, and it ends after five idle minutes. It does not write the key files that sshd reads. A separate one-shot unit of root's, `boxmunge-access-render.service`, writes those from the access file.
 
 - `auto` discovers the latest release and upgrades to it.
 - `target <version>` takes exactly one strict-semver argument. It refuses a
@@ -772,8 +795,10 @@ are never applied automatically.
 Automatic updates may move a box to a newer minor line, but only when no
 release between the box's version and the candidate (the candidate
 included) is breaking, and never into a new major version. A box that
-cannot reach a security or non-breaking release for that reason alerts its
-operator and reports a `platform-updates` health warning instead. The
+cannot reach a security release for that reason alerts its operator daily and
+reports a `platform-updates` health warning instead. Ordinary releases it
+cannot reach bring one low-priority notice when the newer track opens and a
+reminder at most every 30 days. The
 version-check circuit breaker can hold a broken release fleet-wide. Only
 the maintainer trips it: the failure reports boxes send are unauthenticated,
 so they never hold a release, and only alert the maintainer. A box

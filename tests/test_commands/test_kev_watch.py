@@ -25,6 +25,8 @@ from boxmunge.health_checks.security import check_kev_watch_freshness
 from boxmunge.state import StateError
 from tests.test_commands.cve_helpers import finding, make_box
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 NOW = datetime(2026, 11, 15, 12, 0, tzinfo=timezone.utc)
 CISA = frozenset({ExploitedSource.CISA})
 

@@ -274,12 +274,19 @@
       facts.push(`<span class="chip"${tip(`Addresses the shield is blocking now. ${sh.attackText} attacks stopped in the last day.`, "Shield")}>${ic("lock")}${esc(sh.banText)}</span>`);
     BM.ui.patch(S.verdict, `<span class="glyph c-${v.tone}">${ic(v.icon)}</span><h1${tip(v.tip)}>${esc(v.text)}</h1><div class="facts">${facts.join("")}</div>`);
   }
+  /** The page where the owner decides on access requests, on the box's sign-in host; null while that is not known. */
+  function approvalsHref(ui) {
+    return ui && !ui.fixture && /^https:\/\/[a-z0-9.-]+$/.test(String(ui.auth_origin)) ? ui.auth_origin + "/approvals" : null;
+  }
   function renderNeeds() {
     const list = BM.store.snap.status ? BM.words.needs(BM.store.snap) : [];
     S.needs.hidden = !list.length;
     BM.ui.patch(S.needs, list.map(n => {
       const body = `${ic(n.icon, "lead")}<span class="txt"><b>${esc(n.title)}</b><span class="why"${tip(n.tip)}>${esc(n.why)}</span></span>`;
       if (n.check) return `<div class="need c-${n.tone}">${body}</div>`;     // a box check has no page of its own
+      const page = n.approvals && approvalsHref(BM.store.ui);
+      if (page) return `<a class="need c-${n.tone}" href="${esc(page)}" target="_blank" rel="noopener noreferrer">${body}<span class="btn sm">Open</span></a>`;
+      if (!n.project && !n.claim) return `<div class="need c-${n.tone}">${body}</div>`;
       const href = n.claim ? BM.router.href(null, "settings") : BM.router.href(n.project);
       return `<a class="need c-${n.tone}" href="${href}">${body}<span class="btn sm">Open</span></a>`;
     }).join(""));
@@ -499,6 +506,7 @@
     net.traffic = BM.cache.peek("/api/traffic") ?? null; net.shield = BM.cache.peek("/api/shield") ?? null;
     net.schedule = BM.cache.peek("/api/schedule") ?? null;
     BM.on("snapshot", () => { if (!visible) { dirty = true; return; } renderVerdict(); renderNeeds(); renderShareColors(); renderShareUsage(false); renderProjects(); renderActivity(); });
+    BM.store.loadUi().then(() => { if (visible) renderNeeds(); else dirty = true; }, () => {});   // for the link to /approvals
     BM.on("metrics", renderMetrics);
     document.addEventListener("visibilitychange", () => { if (visible && !document.hidden) renderMetrics(); });
     BM.on("prefs", () => { if (visible) { renderProjects(); renderShareColors(); renderShareMem(); renderShareUsage(false); } else dirty = true; });
@@ -512,5 +520,5 @@
   }
   function hide() { visible = false; BM.schedule.beat(S.sched, false); clearInterval(refreshTimer); clearTimeout(pendingTimer); clearTimeout(share.retry); }
 
-  BM.home = {init, show, hide, verdict, checksState, checks, traffic, shield, firewall, firewallDetail, jobLine, usage, rateUnit};
+  BM.home = {init, show, hide, verdict, checksState, checks, traffic, shield, firewall, firewallDetail, jobLine, usage, rateUnit, approvalsHref};
 })();

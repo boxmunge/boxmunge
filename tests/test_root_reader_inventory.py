@@ -74,6 +74,13 @@ ELSEWHERE: dict[Site, str] = {
     ("plugin_source.py", "_build_image"): "test_plugin_source.py (bounded image ID in root-held builder output)",
     ("plugin_artifact.py", "_load_runtime_image"): "test_plugin_source.py (bounded config from root-held image export)",
     ("api/appearance.py", "theme_ids"): "test_appearance.py (checked bundled token source; symlink/FIFO refused)",
+    ("base_pulls.py", "_needed"): "test_base_pulls.py (release, autofix, plugin and platform records searched for a digest; a link or unreadable one stops the cleanup)",
+    ("access/migration.py", "_file_v1"): "test_access_version1.py (root's version 1 files, read and checked just before; a link or special file refused)",
+    ("access/migration.py", "_earlier"): "test_access_migration.py (root's last access file)",
+    ("access/downgrade.py", "_put_aside"): "test_access_downgrade.py (root's access file, checked when it was loaded just before)",
+    ("access/keys_file.py", "_held"): "test_access_keys_file.py (root's rendered key files, compared by health)",
+    ("access/keys_install.py", "_require_no_other_source"): "test_access_keys_install.py (key files sshd read before; only whether they hold a key)",
+    ("access/version1.py", "read_keys"): "test_access_version1.py (deploy's authorized_keys; a link refused)",
     ("root_record.py", "read_json"): "test_host_patching.py, test_regen_pending.py",
     ("host_patching.py", "reboot_time"): "test_host_patching.py",
     ("host_patching_carry.py", "carry_over_no_auto_updates"): "test_host_patching.py",
@@ -99,8 +106,11 @@ ELSEWHERE: dict[Site, str] = {
     ("compose_up_steps.py", "sweep_live_scripts"): "test_remaining_raw_reads.py",
     ("health_checks/projects.py", "_drifted"): "test_remaining_raw_reads.py",
     ("project_yaml.py", "read_project_bytes"): "test_remaining_raw_reads.py",
+    ("self_test_schedule.py", "_shutdown_due"): "test_self_test/test_runs.py (a link is refused)",
+    ("self_test_stop.py", "stopped_for_upgrade"): "test_self_test/test_stops.py (a link is refused, and logged)",
     ("secrets.py", "_parse"): "test_remaining_raw_reads.py",
     ("root_health_scrub.py", "_read"): "test_root_health_scrub.py (a linked secrets file raises, so no record is written)",
+    ("recovery/private.py", "_read"): "test_recovery_run.py (a linked env file ends the rehearsal, by name)",
     ("tui/project_detail.py", "_caddy_text"): "test_remaining_raw_reads.py",
 }
 
@@ -162,6 +172,7 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 # rise fails. A lower count is welcome, and the baseline may be lowered to
 # match when convenient.
 RAW_READS: dict[str, int] = {
+    "recovery/budget.py": 2,  # /proc/meminfo and /proc/locks are the kernel's
     "identity/contract_schema.py": 1,  # the vendored contract schemas: package data in the installed code
     "identity/image_pin.py": 2,  # image_source.json and image_pin.json: package data in the installed code
     "identity/seccomp.py": 2,  # the vendored seccomp profiles.json and profiles: package data in the installed code
@@ -171,7 +182,7 @@ RAW_READS: dict[str, int] = {
     "identity/service.py": 2,
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
-    "aide_rebaseline.py": 3,  # /etc/aide/aide.conf, its included files and drop-in are root's: deploy cannot write them
+    "aide_rebaseline.py": 4,  # /proc/stat is the kernel's; /etc/aide/aide.conf, its included files and drop-in are root's: deploy cannot write them
     "aide_packages.py": 2,  # /var/lib/dpkg/info/<pkg>.md5sums and .conffiles are dpkg's (root's): deploy cannot write them
     "crowdsec_acquis.py": 1,  # /etc/crowdsec/acquis.yaml and acquis.d/ are root's: deploy cannot write them
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
@@ -190,7 +201,9 @@ RAW_READS: dict[str, int] = {
     # /opt/boxmunge/caddy/compose.yml: root:deploy 640 in root:deploy 755 caddy/, deploy cannot write either;
     # /etc/docker/daemon.json: root:root 644
     "retention/docker_logs.py": 2,
-    "crowdsec_files.py": 1, "crowdsec_policy.py": 1,  # /etc/crowdsec is root's: deploy cannot write it
+    "crowdsec_files.py": 2, "crowdsec_policy.py": 1,  # /etc/crowdsec is root's: deploy cannot write it
+    "fail2ban_trust.py": 2,  # /etc/fail2ban is root's: deploy cannot write it
+    "health_checks/trusted_addresses.py": 1,  # /etc/crowdsec, as above
     "lock_holder.py": 2,  # /proc/locks and /proc/<pid>/cmdline are kernel files, not deploy-writable
     "health_checks/sshd.py": 2, "health_checks/userns.py": 1,
     "health_checks/host_defences.py": 1,  # /proc/swaps is kernel-owned: deploy cannot write it
@@ -220,6 +233,8 @@ RAW_READS: dict[str, int] = {
     # Writes the build worker's id files into its own new mkdtemp (0700) directory;
     # reads the kernel's /proc/meminfo for the worker's memory cap
     "project_builder.py": 2,
+    # Writes a bundle's private copy into its own new mkdtemp (0700) directory
+    "release_pin.py": 1,
 }
 
 

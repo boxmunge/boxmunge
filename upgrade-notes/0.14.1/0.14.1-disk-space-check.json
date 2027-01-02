@@ -1,0 +1,14 @@
+{
+ "id": "0.14.1-disk-space-check",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Health warns before a disk fills up",
+ "change": "health and doctor report the free space of the filesystem holding /opt/boxmunge and the one holding Docker's data (the disk-space row): a warning under 5 GB free, an error under 1 GB. The five-minute health run also sends an alert when a disk gets low, and one a day while it has under 1 GB. While an upgrade is on probation the row stays a warning, so low disk space alone never rolls an upgrade back.",
+ "verify": "boxmunge health shows a disk-space row with the free space of each filesystem.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#397"
+ ]
+}

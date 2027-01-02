@@ -17,6 +17,15 @@
 # argument for an interactive session), so the slot that is live while an
 # upgrade installs the drop-in, or after a rollback, needs no change. It is
 # written before sshd-hardening.sh installs the drop-in.
+#
+# A slot without project.keys holds a release from before project keys: the one
+# being upgraded, or the one a rollback went back to. sshd then accepts the
+# owner's keys only, but a connection opened earlier with another key can still
+# ask for sessions. So the wrapper admits a session to such a release only if the
+# key that opened it (SSH_USER_AUTH) is in the owner's file, or if sshd is not set
+# to say which key it was, which is before the drop-in first goes in. A
+# session without SSH_CONNECTION did not come through sshd and is not asked: sudo
+# clears that variable, a plain su from an SSH session keeps it.
 cat > "${BOXMUNGE_ROOT}/bin/boxmunge-shell" <<'WRAPPER'
 #!/bin/sh
 if [ "$#" -eq 2 ] && [ "$1" = "-c" ] && [ "$2" = /opt/boxmunge/bin/boxmunge-shell ]; then
@@ -24,6 +33,36 @@ if [ "$#" -eq 2 ] && [ "$1" = "-c" ] && [ "$2" = /opt/boxmunge/bin/boxmunge-shel
         set -- -c "$SSH_ORIGINAL_COMMAND"
     else
         set --
+    fi
+fi
+owner_key() {
+    [ -n "${SSH_USER_AUTH-}" ] && [ -f "$SSH_USER_AUTH" ] || return 1
+    read -r method kind key rest < "$SSH_USER_AUTH" || [ -n "$method" ] || return 1
+    [ "$method" = publickey ] && [ -n "$key" ] && [ -z "$rest" ] || return 1
+    while read -r options type body id || [ -n "$options" ]; do
+        case "$options" in "#"*) continue ;; esac
+        [ "$type" = "$kind" ] && [ "$body" = "$key" ] && return 0
+    done < /etc/boxmunge/ssh/deploy.keys
+    return 1
+}
+says_which_key() {
+    while read -r word rest || [ -n "$word" ]; do
+        [ "$word" = ExposeAuthInfo ] && return 0
+    done < /etc/ssh/sshd_config.d/00-boxmunge.conf
+    return 1
+}
+if [ -n "${SSH_CONNECTION-}" ] && [ ! -e /opt/boxmunge/env-active/project.keys ] && ! owner_key; then
+    if [ -n "${SSH_USER_AUTH-}" ]; then
+        echo "ERROR: the boxmunge release that is live now accepts the owner's keys only, and this connection was" \
+             "opened with another key." >&2
+        exit 1
+    elif says_which_key; then
+        echo "ERROR: this connection does not say which key opened it, as one from before the last upgrade cannot." \
+             "Close it (ssh -O exit HOST for a shared one) and connect again. If you came here from another account" \
+             "with su, connect over SSH with a deploy key, or run the command as root: sudo boxmunge-server COMMAND." \
+             "If neither helps, /tmp may be full: free some space from" \
+             "the supervisor account." >&2
+        exit 1
     fi
 fi
 exec /opt/boxmunge/env-active/bin/python -I /opt/boxmunge/env-active/bin/boxmunge-shell "$@"

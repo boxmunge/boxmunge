@@ -49,7 +49,8 @@ def _offer(version, cls):
 
 def _endpoint(security=None, breakfix=None, latest=None, status="up_to_date", blocked=None):
     return _response({"status": status, "security": security,
-                      "breakfix": breakfix, "latest": latest, "blocked": blocked})
+                      "breakfix": breakfix, "latest": latest, "blocked": blocked,
+                      "latest_track": None})
 
 
 def _blocked(version="0.4.2", cls="security", reason=None):
@@ -77,7 +78,8 @@ class TestEndpointSelection:
         mock_open.return_value = _endpoint()
         result = discover_update(_setup(tmp_path), mode="latest")
         assert result == {"action": "up_to_date", "current_version": "0.3.0",
-                          "blocked": None, "manual": None, "source": "endpoint"}
+                          "blocked": None, "manual": None, "track": None,
+                          "source": "endpoint"}
 
     @pytest.mark.parametrize("mode,version,cls", [
         ("security", "0.3.2", "security"),
@@ -91,7 +93,8 @@ class TestEndpointSelection:
         assert result == {"action": "upgrade", "version": version,
                           "url": f"{GH}v{version}", "class": cls, "source": "endpoint",
                           "current_version": "0.3.0", "blocked": None,
-                          "manual": None if mode == "latest" else _offer("0.4.0", "feature")}
+                          "manual": None if mode == "latest" else _offer("0.4.0", "feature"),
+                          "track": None}
 
     @patch("urllib.request.OpenerDirector.open")
     def test_security_mode_ignores_breakfix(self, mock_open, tmp_path):
@@ -117,18 +120,22 @@ class TestEndpointSelection:
         assert result == {"action": "blocklisted", "version": "0.3.3",
                           "class": "breakfix", "source": "endpoint",
                           "current_version": "0.3.0", "blocked": None,
-                          "manual": _offer("0.4.0", "feature")}
+                          "manual": _offer("0.4.0", "feature"), "track": None}
 
     @pytest.mark.parametrize("content", ["{not json", "[]"])
     @patch("urllib.request.OpenerDirector.open")
     def test_unreadable_blocklist_is_an_error_naming_the_file(self, mock_open, tmp_path, content):
-        mock_open.return_value = _endpoint(**FULL)
+        blocked = {**_offer("0.4.2", "security"), "reason": {"breaking_release": "0.4.0"}}
+        mock_open.return_value = _endpoint(**FULL, blocked=blocked)
         paths = _setup(tmp_path)
         paths.blocklist.write_text(content)
         result = discover_update(paths, mode="breakfix")
         assert result["action"] == "error"
         assert str(paths.blocklist) in result["message"]
         assert "refuses to install" in result["message"]
+        # Known all the same: the security release out of reach, for its alert.
+        assert result["blocked"] == blocked and result["current_version"] == "0.3.0"
+        assert result["source"] == "endpoint"
 
     @pytest.mark.parametrize("reason", [{"breaking_release": "0.4.0"}, {"major": 1}])
     @patch("urllib.request.OpenerDirector.open")
@@ -294,6 +301,19 @@ class TestOversizedAnswers:
         assert f"larger than {ud.ENDPOINT_MAX_BYTES} bytes" in result["message"]
 
     @patch("urllib.request.OpenerDirector.open")
+    def test_an_integer_too_long_to_read_is_an_error(self, mock_open, tmp_path):
+        mock_open.return_value = _Body(b'{"blocked": ' + b"9" * 5000 + b"}")
+        result = discover_update(_setup(tmp_path), mode="security")
+        assert result["action"] == "error" and mock_open.call_count == 1
+        assert "its answer is not JSON (Exceeds the limit" in result["endpoint_error"]
+
+    @patch("urllib.request.OpenerDirector.open")
+    def test_an_integer_too_long_in_githubs_list_is_an_error(self, mock_open, tmp_path):
+        mock_open.side_effect = [URLError("down"), _Body(b"[" + b"9" * 5000 + b"]")]
+        result = discover_update(_setup(tmp_path), mode="security")
+        assert result["action"] == "error" and "its release list is not JSON" in result["message"]
+
+    @patch("urllib.request.OpenerDirector.open")
     def test_an_oversized_github_answer_is_an_error(self, mock_open, tmp_path):
         mock_open.side_effect = [URLError("down"), _Body(b" " * (ud.GITHUB_MAX_BYTES + 1))]
         result = discover_update(_setup(tmp_path), mode="security")
@@ -331,9 +351,13 @@ class TestHeld:
         offer = _offer("0.3.2", "security")
         mock_open.return_value = _response({
             "status": "security_update_available", "security": offer, "breakfix": offer,
-            "latest": offer, "blocked": None,
+            "latest": offer, "blocked": (blocked := {**_offer("0.4.2", "security"),
+                                                     "reason": {"breaking_release": "0.4.0"}}),
             "held": [{"version": "0.3.2", "reason": "circuit_breaker"}]})
-        message = discover_update(_setup(tmp_path), mode="latest")["message"]
+        result = discover_update(_setup(tmp_path), mode="latest")
+        # Known all the same: the security release out of reach, for its alert.
+        assert (result["blocked"], result["current_version"], result["source"]) == (blocked, "0.3.0", "endpoint")
+        message = result["message"]
         assert "upgrade --target 0.3.2" in message
         assert "boxmunge-upgrade target 0.3.2" in message
 
@@ -423,7 +447,7 @@ class TestGitHubFallback:
                                      "reason": {"breaking_release": "0.4.0"}}
 
     def test_breaking_candidate_itself_is_blocked(self, tmp_path):
-        releases = [_gh_release("0.4.0", title="v0.4.0 [breakfix] [Breaking]")]
+        releases = [_gh_release("0.4.0", title="v0.4.0 [security] [Breaking]")]
         result = self._run(tmp_path, releases, "breakfix")
         assert result["action"] == "up_to_date"
         assert result["blocked"]["reason"] == {"breaking_release": "0.4.0"}
@@ -536,3 +560,67 @@ class TestManual:
         result = discover_update(_setup(tmp_path), mode="security")
         assert result["action"] == "upgrade" and result["version"] == "0.3.2"
         assert result["manual"] is None
+
+
+class TestTrack:
+    """``track``: why the newest release is out of reach, and whether the
+    answer still holds a release the box can reach."""
+
+    def _run(self, tmp_path, mode="breakfix", **fields):
+        payload = {"status": "x", "security": None, "breakfix": None,
+                   "latest": _offer("0.4.2", "breakfix"), "blocked": None,
+                   "latest_track": {"breaking_release": "0.4.0"}, **fields}
+        with patch("urllib.request.OpenerDirector.open", return_value=_response(payload)):
+            return discover_update(_setup(tmp_path), mode=mode)
+
+    @pytest.mark.parametrize("reason", [{"breaking_release": "0.4.0"}, {"major": 1}])
+    def test_track_is_passed_through(self, tmp_path, reason):
+        result = self._run(tmp_path, latest_track=reason)
+        assert result["track"] == {"reason": reason, "exhausted": True}
+        assert result["manual"] == _offer("0.4.2", "breakfix")
+
+    @pytest.mark.parametrize("fields", [
+        {"breakfix": _offer("0.3.3", "breakfix")},
+        {"security": _offer("0.3.2", "security")},
+        {"held": [{"version": "0.3.3", "reason": "circuit_breaker"}]}])
+    @pytest.mark.parametrize("mode", ["security", "breakfix"])
+    def test_not_exhausted_while_the_answer_has_a_reachable_release(self, tmp_path, mode, fields):
+        assert self._run(tmp_path, mode, **fields)["track"]["exhausted"] is False
+
+    def test_an_answer_without_the_field_has_no_track(self, tmp_path):
+        payload = {"status": "x", "security": None, "breakfix": None,
+                   "latest": _offer("0.4.2", "breakfix"), "blocked": None}
+        with patch("urllib.request.OpenerDirector.open", return_value=_response(payload)):
+            result = discover_update(_setup(tmp_path), mode="breakfix")
+        assert result["track"] is None and "track_error" not in result
+        assert result["track_unknown"] is True
+        assert result["manual"]["version"] == "0.4.2"
+
+    def test_an_ordinary_blocked_release_is_a_manual_one(self, tmp_path):
+        """An older service names ordinary releases in ``blocked`` too."""
+        result = self._run(tmp_path, latest_track=None, blocked=_blocked("0.4.2", "breakfix"))
+        assert result["blocked"] is None
+        assert result["manual"] == _offer("0.4.2", "breakfix")
+
+    def test_blocked_security_release_and_track_together(self, tmp_path):
+        result = self._run(tmp_path, blocked=_blocked("0.4.1", "security"))
+        assert result["blocked"]["version"] == "0.4.1"
+        assert result["manual"]["version"] == "0.4.2"
+
+    def test_track_stays_known_while_the_newest_release_is_the_blocked_one(self, tmp_path):
+        result = self._run(tmp_path, latest=_offer("0.4.2", "security"), blocked=_blocked())
+        assert result["manual"] is None
+        assert result["track"]["reason"] == {"breaking_release": "0.4.0"}
+
+    @pytest.mark.parametrize("track", ["0.4.0", {}, {"breaking_release": "x"}, {"major": True},
+                                       {"other": 1}, {"major": 1, "breaking_release": "0.4.0"}])
+    def test_malformed_track_is_named_and_never_stops_an_install(self, tmp_path, track):
+        result = self._run(tmp_path, latest_track=track, security=_offer("0.3.2", "security"),
+                           breakfix=_offer("0.3.2", "security"))
+        assert result["action"] == "upgrade" and result["version"] == "0.3.2"
+        assert result["track"] is None and "latest_track" in result["track_error"]
+        assert result["track_unknown"] is True
+
+    def test_an_explicit_null_is_no_track(self, tmp_path):
+        result = self._run(tmp_path, latest_track=None)
+        assert result["track"] is None and "track_unknown" not in result

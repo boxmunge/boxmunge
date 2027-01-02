@@ -288,6 +288,16 @@ def test_a_journal_limit_warns_and_never_errors(box, fault, words):
     assert "move aside" not in got.detail
 
 
+def test_journal_space_that_was_not_measured_is_not_called_low(box):
+    """The service has one code for both; its message says which."""
+    paths, fake = box
+    said = "Free space for the journal could not be measured (EIO). Check that the directories are mounted."
+    top(fake, warnings=[{"code": "journal_space_low", "message": said}])
+    got = run(paths, fake)
+    assert "is low on space, or its free space could not be measured, so" in got.detail and said in got.detail
+    assert "do what the message in brackets says" in got.detail and "grow it" not in got.detail
+
+
 def test_a_signing_log_reduced_to_totals_warns_and_says_sign_in_works(box):
     paths, fake = box
     top(fake, warnings=[{"code": "signer_audit_counts_only", "message": "x."}])

@@ -18,6 +18,7 @@ from pathlib import Path
 
 import yaml
 
+from boxmunge.base_pulls import note_pull, note_use
 from boxmunge.docker_containers import local_image
 from boxmunge.docker_run import DockerError, run
 from boxmunge.fileutil import atomic_write_bytes
@@ -227,19 +228,22 @@ def contexts(refs: dict[str, str]):
         rmtree_nofollow(root)
 
 
-def _hand_over(ref: str, local_build: bool) -> bool:
+def _hand_over(paths, ref: str, local_build: bool) -> bool:
     """Whether the build gets `ref` from this box's image store rather than
     resolving it in the worker. A digest-pinned base comes from the host, pulled
     by digest first if missing, so every registry fetch goes through the
     daemon's own registry settings (mirrors, proxies, credentials); a pull
     moves no existing tag. This project's platform images and, for a build
     that does not pull, any base the box has, are local by nature. A tag a
-    pulling build names is resolved by the worker against its registry."""
+    pulling build names is resolved by the worker against its registry. The
+    use and the pull are recorded (base_pulls), so unused ones can go."""
     from boxmunge.compose_images import is_platform_image
     if is_platform_image(ref) or (local_build and '@sha256:' not in ref):
         return local_image(ref) is not None
     if '@sha256:' not in ref:
         return False
+    if paths is not None:
+        note_use(paths, ref)
     if local_image(ref) is None:
         try:
             run(['docker', 'pull', '--', ref], capture=True, timeout=PULL_TIMEOUT)
@@ -252,6 +256,8 @@ def _hand_over(ref: str, local_build: bool) -> bool:
         if local_image(ref) is None:
             raise DockerError(f"Pulled base {ref} is not in the local image store. "
                               f"Check docker image ls and retry.")
+        if paths is not None:
+            note_pull(paths, ref)
     return True
 
 
@@ -262,8 +268,10 @@ _RESERVED_NAME = re.compile(r'(?<![\w.-])' + re.escape(EXPORTS_CONTEXT) + r'(?![
 
 
 @contextmanager
-def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | None = None):
-    """Replace only exact image contexts already present in the resolved model."""
+def compose_contexts(target, *, paths, pull: bool, builder: str,
+                     services: list[str] | None = None):
+    """Replace only exact image contexts already present in the resolved model.
+    Without `paths` no pulled base is recorded, so none is ever removed."""
     model = json.loads(run([*target.command(), 'config', '--format', 'json'],
                            cwd=target.compose.cwd, capture=True).stdout)
     selected = json.loads(run([*target.command(), 'config', '--format', 'json'],
@@ -303,7 +311,7 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
             for base in dockerfile_bases(text, build.get("args") or {},
                                          build.get("additional_contexts") or {}, include_platform=True):
                 if (base.ref and not base.frontend and base.context is None
-                        and _hand_over(base.ref, local_build)):
+                        and _hand_over(paths, base.ref, local_build)):
                     key = str(len(refs))
                     refs[key] = base.ref
                     changes.setdefault(service, {})[context_name(base.ref, allow_platform=True)] = key
@@ -311,7 +319,7 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
         for name, ref in (build.get('additional_contexts') or {}).items():
             if isinstance(ref, str) and ref.startswith('docker-image://'):
                 image = ref.removeprefix('docker-image://')
-                if _hand_over(image, local_build):
+                if _hand_over(paths, image, local_build):
                     key = str(len(refs))
                     refs[key] = image
                     changes.setdefault(service, {})[name] = key

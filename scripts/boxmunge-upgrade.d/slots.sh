@@ -346,7 +346,7 @@ teardown_before_rollback() {
     timeout --kill-after=10 600 "$(active_venv)/bin/boxmunge-server" staging-teardown-all \
         --reason platform-rollback || rc=$?
     [[ "$rc" -ne 0 ]] || return 0
-    local msg="staging teardown before the rollback did not finish (exit $rc); staged releases may remain under <p>/.releases/staged/; the older release ignores them; remove each with: docker compose -p <p>-staging --project-directory <p>/.releases/staged/release -f <p>/.releases/staged/compose.staging-base.yml -f <p>/.releases/staged/compose.boxmunge-staging.yml down, then rm -rf <p>/.releases/staged and rm caddy/sites/<p>-staging.conf"
+    local msg="staging teardown before the rollback did not finish (exit $rc); staged releases may remain under <p>/.releases/staged/; the older release ignores them; remove each with: docker compose -p <p>-staging --project-directory <p>/.releases/staged/release -f <p>/.releases/staged/compose.staging-base.yml -f <p>/.releases/staged/compose.boxmunge-staging.yml down, then rm -rf <p>/.releases/staged and rm caddy/sites/<p>-staging.conf. If the older release is one before 0.14.1, also check ~deploy/.ssh/authorized_keys: a key revoked since the upgrade may still be in it, and one added since may be missing; plugins may have no access until it is granted again"
     log "WARN: $msg"
     bm_log warn upgrade "staging teardown before the rollback did not finish" "{\"exit\": $rc}"
     send_notification "boxmunge rollback: staged releases not torn down" "$msg" 1

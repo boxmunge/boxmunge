@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import http.client
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
@@ -98,6 +99,16 @@ def download(url: str, *, etag: str | None = None, last_modified: str | None = N
     if len(body) > KEV_MAX_BYTES:
         raise ResponseTooLarge(f"response is larger than {KEV_MAX_BYTES // 2**20} MiB")
     return Downloaded(body, got.get("ETag"), got.get("Last-Modified"))
+
+
+RETRY_ADVICE = "The next refresh tries again"
+CACHE_ADVICE = "Free space on the box's disk; the next refresh tries again"
+
+
+def unreachable_advice(url: str) -> str:
+    """What the operator can do about a source that gave no list."""
+    return (f"The box asks again at every refresh; if this lasts, check that it can reach "
+            f"https://{urllib.parse.urlsplit(url).hostname}")
 
 
 def describe(e: Exception) -> str:

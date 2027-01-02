@@ -84,10 +84,14 @@ _ROOT_CONF = ("a file in a directory only root writes (caddy/ is root:deploy 075
 
 _THEME_STDIN = ("runs only as deploy (root refuses ui theme install -): it unpacks stdin into a private mkdtemp directory of its own and renames and removes only inside it")
 ALLOWED: dict[str, tuple[int, str]] = {
-    "aide_rebaseline.py:rebaseline": (4, "AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package): its own new database file and private aide.conf copy beside database_in, which comes from root's aide.conf"),
+    "aide_rebaseline.py:_first_build": (5, "as rebaseline: the first build's mark in upgrade-root/, and its own new database file and private aide.conf copy in /var/lib/aide"),
+    "aide_rebaseline.py:rebaseline": (5, "the first build's mark in upgrade-root/, root's alone (0700); and AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package): its own new database file and private aide.conf copy beside database_in, which comes from root's aide.conf"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
+    "crowdsec_files.py:restorer.restore": (4, _ROOT_CONF),
+    "fail2ban_trust.py:_clear_scratch": (1, "real directories named .boxmunge-fail2ban-* in root's /etc: only root makes entries there"),
+    "fail2ban_trust.py:_proven_text": (2, "a private copy it made with mkdtemp in root's /etc: only root writes there"),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
-    "manual_update.py:record_manual": (1, _DIRECT_CHILD),
+    "manual_update.py:record_manual": (4, _DIRECT_CHILD),
     "upgrade_state.py:clear_probation": (1, _DIRECT_CHILD),
     "commands/auto_update_cmd.py:run_auto_update": (1, "upgrade-root/, root's alone (0700)"),
     "userns/images.py:remove_tars": (1, _USERNS),
@@ -108,6 +112,7 @@ ALLOWED: dict[str, tuple[int, str]] = {
 _MANIFEST_CHECK = ("the author-run manifest checker (python -m boxmunge.plugin_manifest PATH / admin_manifest PATH) opens read-only the one file its caller names on the command line, on the caller's own machine; it writes nothing and never runs from a root service on a deploy-writable path")
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "aide_rebaseline.py:rebaseline": (2, "AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package); paths come from root's aide.conf"),
+    "aide_rebaseline.py:_first_build": (2, "as rebaseline: its own new database file and private aide.conf copy in /var/lib/aide (root and _aide only)"),
     "aide_rebaseline.py:_write_config": (1, "mkstemp (O_EXCL, 0600) of the private aide.conf copy in AIDE's database directory /var/lib/aide (root and _aide only)"),
     "ui_theme_deploy.py:stdin_package": (2, _THEME_STDIN),
     "plugin_source.py:_staging": (1, "mkdtemp makes an unpredictable root-owned 0700 parent in "
@@ -126,6 +131,8 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
         "never deploy's tree), each component checked to be the caller's and writable by no one "
         "else. Parent opens, export writes and cleanup use no-follow helpers"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
+    "crowdsec_files.py:restorer.restore": (3, _ROOT_CONF),
+    "fail2ban_trust.py:_proven_text": (4, "a private copy it made with mkdtemp in root's /etc: only root writes there"),
     "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
                                              "a private directory this process made with tempfile (0700)"),
     "cdn_trust.py:write_in_place": (1, _ROOT_CONF),
@@ -166,6 +173,8 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "commands/deploy_window_git.py:commit_tree": (1, "mkdtemp in /var/tmp, as "
                                                   "bundle.extract_bundle's; the commit is "
                                                   "materialised below it by descriptors"),
+    "release_pin.py:private_copy": (2, "mkdtemp in /var/tmp, as bundle.extract_bundle's, and "
+                                       "the copy created in it"),
     "bundle.py:extract_bundle": (2, "mkdtemp in /var/tmp (root's sticky directory: an "
                                     "unpredictable 0700 directory no other user can rename "
                                     "or enter), and tarfile's extractall into it; the tree "

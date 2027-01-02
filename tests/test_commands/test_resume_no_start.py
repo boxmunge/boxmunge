@@ -29,6 +29,8 @@ from boxmunge.state import read_state
 from tests.bundle_helpers import HOSTILE_COMPOSE, place_bundle
 from tests.txn_helpers import docker_off, flaky_hook, hook_manifest
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 V1, V2 = "2026-10-16T090000000000", "2026-10-16T100000000000"
 REF1, REF2 = f"myapp-{V1}", f"myapp-{V2}"
 BIND_COMPOSE = "services:\n  web:\n    image: nginx\n    volumes:\n      - ./data:/data\n"

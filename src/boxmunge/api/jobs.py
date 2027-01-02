@@ -40,6 +40,10 @@ TERMINAL_STATES = frozenset({"succeeded", "failed"})
 EVENT_TYPES = ("log", "step", "state")
 STEP_STATUSES = ("started", "succeeded", "failed")
 
+# Of a session with an identity (Principal.pid): how it reached boxmunge, with
+# which key and client. The job worker checks that key again when the job runs.
+IDENTITY_FIELDS = ("via", "credential", "client")
+
 JOB_SCHEMA = obj({
     "id": {"type": "string", "pattern": JOB_ID_PATTERN},
     "action": STRING,
@@ -58,7 +62,8 @@ JOB_SCHEMA = obj({
     # Null until the job has succeeded, then the action's result in the
     # shape of that action's catalog result schema.
     "result": RESULT_OF_ACTION,
-})
+    **dict.fromkeys(IDENTITY_FIELDS, STRING),
+}, optional=IDENTITY_FIELDS)
 
 EVENT_SCHEMA = obj({
     "seq": {"type": "integer", "minimum": 1},

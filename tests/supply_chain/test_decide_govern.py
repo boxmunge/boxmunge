@@ -475,10 +475,11 @@ def test_a_failed_inline_core_is_a_failed_call(paths, registered, monkeypatch) -
 
 
 def test_other_govern_actions_stay_open_to_the_deploy_shell_operator() -> None:
-    """supervisor_only is the supply-chain decisions' alone (these two and
-    host-wide trust): recover and the rest keep the operator over SSH."""
+    """supervisor_only is for the supply-chain decisions (these two and host-wide
+    trust) and for approving a request for access: recover and the rest keep the
+    operator over SSH."""
     only = {a.name for a in build_registry().actions() if a.supervisor_only}
-    assert only == {*GOVERN, "supply_chain.trust_host", "supply_chain.untrust_host"}
+    assert only == {*GOVERN, "supply_chain.trust_host", "supply_chain.untrust_host", "access.approve"}
     for name in ("project.recover", "project.abandon_install"):
         action = build_registry().get(name)
         assert (action.tier, action.supervisor_only) == (ApiTier.GOVERN, False)

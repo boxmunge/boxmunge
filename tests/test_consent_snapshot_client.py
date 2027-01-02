@@ -31,7 +31,7 @@ def test_client_uses_absolute_wrapper_and_scrubbed_environment(paths, monkeypatc
 
 @pytest.mark.parametrize('failure', ['exit', 'missing', 'timeout'])
 @pytest.mark.parametrize('operation', ['publish', 'remove'])
-def test_helper_failure_is_reported_without_failing_operation(paths, monkeypatch, capsys, failure, operation):
+def test_helper_failure_is_reported_with_the_command_to_run(paths, monkeypatch, capsys, failure, operation):
     from boxmunge import consent_snapshot_client as client
     def run(*a, **kw):
         if failure == 'missing':
@@ -42,8 +42,15 @@ def test_helper_failure_is_reported_without_failing_operation(paths, monkeypatch
     monkeypatch.setattr(client.subprocess, 'run', run)
     assert client.update(paths, operation, 'shop') is False
     text = capsys.readouterr().err
-    assert 'plugin consent not updated' in text
+    assert ('deployed; plugin consent not updated' if operation == 'publish' else "access to 'shop' has not ended") in text
     assert f'sudo {paths.bin / "boxmunge-consent-snapshot"} {operation} shop' in text
+
+
+def test_a_project_with_a_name_now_reserved_can_still_lose_its_access(paths, monkeypatch):
+    from boxmunge import consent_snapshot_client as client
+    monkeypatch.setattr(client.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=0))
+    assert client.update(paths, 'remove', 'boxmunge-blog') is True
+    assert client.update(paths, 'publish', 'boxmunge-blog') is False
 
 
 def test_installer_writes_owned_executable_isolated_wrapper(tmp_path):

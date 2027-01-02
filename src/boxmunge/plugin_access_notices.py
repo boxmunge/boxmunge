@@ -1,6 +1,43 @@
 # SPDX-License-Identifier: Apache-2.0
 """Project historical access messages onto the current consent choices."""
+import os
 import re
+
+import yaml
+
+from boxmunge import plugin_policy
+from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_walk import open_dir_beneath
+
+RECORD = 'plugin-access-migrated'
+
+
+def recorded_notices(paths):
+    """What the 0.13.1 migration of older plugin grants left for the operator. That
+    release wrote the record; nothing changes it, and no record means no notices."""
+    try:
+        directory = open_dir_beneath(paths.root, ['state'])
+    except FileNotFoundError:
+        return []
+    try:
+        fd = open_regular_nofollow(paths.state.joinpath(RECORD).relative_to(paths.state), os.O_RDONLY, dir_fd=directory)
+    except FileNotFoundError:
+        return []
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, 'rb') as stream:
+        st = os.fstat(stream.fileno())
+        if st.st_uid != plugin_policy.OWNER or st.st_mode & 0o022:
+            raise ValueError(f'state/{RECORD} must belong to root, without group or other write permission.')
+        body = stream.read(plugin_policy.MAX_BYTES + 1)
+    try:
+        doc = yaml.safe_load(body.decode('utf-8')) if len(body) <= plugin_policy.MAX_BYTES else None
+    except (yaml.YAMLError, UnicodeError, RecursionError) as exc:
+        raise ValueError(f'state/{RECORD} could not be parsed as UTF-8 YAML.') from exc
+    notices = doc.get('notices') if isinstance(doc, dict) else None
+    if not isinstance(notices, list) or any(not isinstance(line, str) for line in notices):
+        raise ValueError(f'state/{RECORD} is not a valid record.')
+    return notices
 
 
 def current_notices(notices, *, box, flags, projects):

@@ -15,6 +15,7 @@ from typing import Any
 
 from boxmunge import fs_nofollow
 from boxmunge.log import log_error
+from boxmunge.name_clash import ToldError, reworded, told
 from boxmunge.api.admission import canonical
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.paths import BoxPaths
@@ -28,6 +29,18 @@ PLUGIN_READY = frozenset({
     "project.pause", "project.backup", "project.unstage", "project.restore", "project.resume",
     "project.stage", "project.deploy", "project.promote", "project.rollback", "project.rescan", "app.action",
 })
+
+
+class PlanUnavailable(ToldError, ActionError):
+    """The targets cannot be resolved. `reason` may be a Clash: `message` is
+    worded for the caller."""
+
+    def __init__(self, reason: str) -> None:
+        problem = reworded(lambda word: (
+            f"Cannot pin this action safely: {word(reason)}. Inspect the project and run "
+            f"its command over SSH."))
+        ActionError.__init__(self, ErrorCode.UNAVAILABLE, told(problem))
+        ToldError.__init__(self, problem)
 
 
 def file_hash(path: Path, *, within: Path | None = None) -> str | None:
@@ -116,14 +129,22 @@ def resolve(name: str, params: dict[str, Any], paths: BoxPaths) -> dict[str, Any
     except ActionError:
         raise
     except (*PROJECT_INPUT_ERRORS, ValueError, DockerError, IntakeError, SourceError, DeployRefused, RollbackUnavailable) as exc:
-        raise ActionError(ErrorCode.UNAVAILABLE, f"Cannot pin this action safely: {exc}. Inspect the project and run its command over SSH.") from exc
+        raise PlanUnavailable(exc.problem if isinstance(exc, ToldError) else str(exc)) from exc
+
+
+def require_plan(name: str, *, resolver, project_key: bool = False) -> None:
+    """Refuse an action whose exact targets cannot be pinned before it runs.
+    A project key may already be on SSH, so it is sent to the box's owner."""
+    if name not in PLUGIN_READY or resolver is None:
+        reason = f"{name} has no complete pinned execution plan yet."
+        raise ActionError(ErrorCode.UNAVAILABLE, (
+            f"{reason} This API will not execute an unpinned project key's call. "
+            f"Ask the box's owner to run it." if project_key else
+            f"{reason} Run its command over SSH; this API will not execute an unpinned plugin call."))
 
 
 def require_plugin_plan(name: str) -> None:
-    if name not in PLUGIN_READY:
-        raise ActionError(ErrorCode.UNAVAILABLE,
-                          f"{name} has no complete pinned execution plan yet. Run its command "
-                          "over SSH; this API will not execute an unpinned plugin call.")
+    require_plan(name, resolver=resolve)
 
 
 def revalidate(name: str, params: dict[str, Any], paths: BoxPaths,

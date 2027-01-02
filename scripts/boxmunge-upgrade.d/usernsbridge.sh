@@ -40,8 +40,10 @@ userns_prepare_upgrade_ack() {
 userns_refuse_before_ack() {
     local why
     # A running upgrade holds the lock and its in-flight marker, which would
-    # read as an interrupted one: say what acquire_lock would.
-    [[ "$2" == force ]] || ! userns_lock_held || die "Another upgrade is in progress"
+    # read as an interrupted one: say what acquire_lock would. The weekly
+    # self-test's hold is acquire_lock's to end.
+    [[ "$2" == force ]] || ! userns_lock_held || self_test_invocation > /dev/null \
+        || die "Another upgrade is in progress"
     if [[ "$2" == force ]] || work_interrupted; then
         refuse_during_probation "$1" "$2"
         return 0

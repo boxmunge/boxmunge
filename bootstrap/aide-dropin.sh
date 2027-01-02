@@ -13,12 +13,15 @@ set -euo pipefail
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
 DIR="${BOXMUNGE_AIDE_CONF_DIR:-/etc/aide/aide.conf.d}"
 MARKER="${BOXMUNGE_AIDE_MARKER:-${BOXMUNGE_ROOT}/upgrade-root/aide-rules-written}"
-RECORD="${BOXMUNGE_AIDE_RECORD:-${BOXMUNGE_ROOT}/upgrade-root/aide-rebaseline.json}"
+# There from the bootstrap (aide.sh) until the box's first database is built.
+FIRST_BUILD="$(dirname "${MARKER}")/aide-first-build"
 # The rebaseline generation (aide_rebaseline.GENERATION; a test keeps the two equal).
 # The marker holds the generation whose rebaseline reached a verdict (empty: 1, the
-# release that wrote it empty). A release that widens what the rebaseline may bless
-# bumps this, and a box whose last verdict was refused or failed runs it once more.
-GENERATION=2
+# release that wrote it empty). A release that changes the rules, or widens what the
+# rebaseline may bless, bumps this, and every box from an earlier generation runs it
+# once more, whatever its last verdict: a database that was rebuilt then lists the new
+# release's own paths as added every day until it is rebuilt again.
+GENERATION=3
 SYSTEMD_RUN="${BOXMUNGE_SYSTEMD_RUN:-systemd-run}"
 # install.sh passes the NEW release's own binary: during an upgrade env-active
 # (what bin/boxmunge-server execs) is still the previous release, which has no
@@ -31,10 +34,11 @@ if [[ ! -d "${DIR}" ]]; then
     exit 0
 fi
 # First time the rules take effect on this box: the old (never read) file was
-# there, or this script has not run here before. A fresh bootstrap says so with
-# BOXMUNGE_AIDE_FRESH=1: its database is about to be built under the rules.
+# there, or this script has not run here before. aide.sh, in the middle of an
+# install, asks for the rules alone with BOXMUNGE_AIDE_RULES_ONLY=1; the run at the
+# end of install.sh starts the build.
 first=0
-if [[ -e "${DIR}/90_boxmunge.conf" || ( ! -e "${MARKER}" && "${BOXMUNGE_AIDE_FRESH:-0}" != 1 ) ]]; then
+if [[ -e "${DIR}/90_boxmunge.conf" || ! -e "${MARKER}" ]]; then
     first=1
 fi
 # The generation the marker records (only read when it exists).
@@ -51,22 +55,16 @@ marker_generation() {
         return 1
     fi
 }
-# Re-arm once: the marker is from an earlier generation and that rebaseline did not
-# rebuild (refused or failed), so the wider list of this one may let it through.
-# Otherwise the earlier verdict stands and the marker is brought up to date below.
+# Re-arm once: the marker is from an earlier generation.
 # A marker that is not a generation is reported, the rules are still written, and
 # the script then exits 1 (install marked incomplete).
-stale=0
 bad_marker=0
-if (( ! first )) && [[ -e "${MARKER}" && "${BOXMUNGE_AIDE_FRESH:-0}" != 1 ]]; then
+if (( ! first )) && [[ "${BOXMUNGE_AIDE_RULES_ONLY:-0}" != 1 ]]; then
     if ! have="$(marker_generation)"; then
         bad_marker=1
     elif (( 10#${have} < GENERATION )); then
-        stale=1
-        if grep -Eqs '"status": "(refused|failed)"' "${RECORD}"; then
-            first=1
-            echo "  AIDE: its last database rebuild did not go through, and this release covers more of boxmunge's own files; trying it once more"
-        fi
+        first=1
+        echo "  AIDE: this release has new files and rules for it, so its database is rebuilt once"
     fi
 fi
 rm -f "${DIR}/90_boxmunge.conf"
@@ -101,6 +99,10 @@ EOF
 # Caches boxmunge's own builds and scans rewrite all the time (aide_paths.CACHES
 # names the same paths; a test keeps the two equal). Exact directories and files,
 # never a home as a whole: root's docker config.json, for one, stays watched.
+# The access record's runtime files change with every request and revocation: their
+# owner, mode and links stay watched (Debian's VarDir and VarFile), not their content,
+# size or times, nor their first appearance (ANF). AIDE takes the first rule that
+# matches, so the marker beside them stays under Debian's catch-all, watched in full.
 # Quoted heredoc: these are AIDE regexes, written as is.
 cat >> "${DIR}/90_boxmunge.new" <<'EOF'
 
@@ -116,12 +118,17 @@ cat >> "${DIR}/90_boxmunge.new" <<'EOF'
 !/root/\.docker/\.token_seed(\.lock)?$
 # per-boot disk sequence links (udev)
 !/dev/disk/by-diskseq(/|$)
+
+# the access record: requests and revocations
+/var/lib/boxmunge/access$ d VarDir
+/var/lib/boxmunge/access/(access-tombstones|requests)\.jsonl$ f VarFile+ANF
 EOF
 mv -f "${DIR}/90_boxmunge.new" "${DIR}/90_boxmunge"
 echo "  AIDE: boxmunge rules in ${DIR}/90_boxmunge"
 if (( bad_marker )); then
     exit 1
 fi
+[[ "${BOXMUNGE_AIDE_RULES_ONLY:-0}" != 1 ]] || exit 0
 
 # The database already on the box was built without these rules (Docker's data
 # is in it), so the daily report is noisy until it is rebuilt. A one-off
@@ -134,27 +141,26 @@ fi
 # rebuild. The two never share a file (the rebuild writes its own database).
 # A job waiting on that is loaded but not active, so loaded is what counts as
 # running (--collect unloads it once it ends, however it ends).
+# A first build is the other way round: until it ends there is no database, and the
+# daily check would report that, so the check waits for the build (Before= holds it
+# until the end only for Type=oneshot).
+# The rebuild itself writes the marker once it has reached a verdict, so a failed or
+# missing job runs again on the next upgrade.
 if (( first )); then
-    if [[ "${BOXMUNGE_AIDE_FRESH:-0}" == 1 ]]; then
-        : # a fresh bootstrap's database is built under the rules; nothing to rebuild
-    elif [[ "$("${SYSTEMCTL}" show --property=LoadState --value boxmunge-aide-rebaseline.service)" == loaded ]]; then
+    order=(--property=After=dailyaidecheck.service)
+    what="rebuilding its database"
+    if [[ -e "${FIRST_BUILD}" ]]; then
+        order=(--property=Type=oneshot --property=Before=dailyaidecheck.service)
+        what="building its first database"
+    fi
+    if [[ "$("${SYSTEMCTL}" show --property=LoadState --value boxmunge-aide-rebaseline.service)" == loaded ]]; then
         echo "  AIDE: the database rebuild is already running or waiting to start"
     elif "${SYSTEMD_RUN}" --unit=boxmunge-aide-rebaseline --collect --property=Nice=19 \
-            --property=IOSchedulingClass=idle --property=After=dailyaidecheck.service \
+            --property=IOSchedulingClass=idle "${order[@]}" \
             --no-block "${SERVER}" _aide-rebaseline; then
-        echo "  AIDE: rebuilding its database under boxmunge's rules in the background"
+        echo "  AIDE: ${what} under boxmunge's rules in the background"
     else
         echo "  AIDE: could not start the database rebuild (will try again next upgrade)" >&2
         exit 1
     fi
-fi
-# Written here only when there is nothing to rebuild (a fresh database, or an
-# earlier generation's rebuild that stands); otherwise the rebuild itself writes it
-# once it has reached a verdict, so a failed or missing job runs again on the next
-# upgrade.
-if [[ "${BOXMUNGE_AIDE_FRESH:-0}" == 1 || ( "${first}" == 0 && "${stale}" == 1 ) ]]; then
-    install -d -m 700 "$(dirname "${MARKER}")"
-    printf '%s\n' "${GENERATION}" > "${MARKER}.new"
-    chmod 600 "${MARKER}.new"
-    mv -f "${MARKER}.new" "${MARKER}"
 fi

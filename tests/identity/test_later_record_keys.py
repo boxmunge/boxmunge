@@ -4,11 +4,12 @@ release reads those records, still checks every key it knows, and keeps the othe
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import pytest
 
 from boxmunge.identity import (auth_host_list, gate_probe, host_paths, image_check, maintenance, realms,
-                               seccomp_record, service)
+                               seccomp_record, service, signin_alert, signin_record)
 from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.backup_state import STATE, empty_state
 from boxmunge.identity.backup_store import INSTANCE, check_record
@@ -357,3 +358,19 @@ def test_an_off_box_envelope_with_a_later_key_is_refused(ibox):
     assert ibox.sealer.unseal(raw, rel).record["realm"] == "shop"
     with pytest.raises(SealRefused, match="not a signed record this release reads"):
         ibox.sealer.unseal(json.dumps({**json.loads(raw), **LATER}).encode(), rel)
+
+
+def test_the_sign_in_alert_record_keeps_later_keys(box):
+    box.upgrade_root.mkdir(parents=True)
+    box.upgrade_root.chmod(0o700)
+    _save_realms(box)
+    path = box.upgrade_root / signin_record.RECORD
+    entry = {"looks": 0, "since": "2026-12-27T03:00:00Z", "looked_at": "2026-12-27T03:00:00Z", "alerted_at": None, "later": 1}
+    path.write_text(json.dumps({"outages": {"realm:shop": entry}, "later": 2}))
+    idp = type("Idp", (), {"call": lambda self, op, args: {"warnings": [], "realms": [{"realm": "shop", "state": "store_too_new"}]}})()
+    signin_alert.tick(box, now=datetime(2026, 12, 27, 3, 5, tzinfo=timezone.utc), client=idp,
+                      systemctl=lambda *a: type("R", (), {"returncode": 0})(),
+                      statuses=lambda: dict.fromkeys(host_paths.CONTAINERS, "running"))
+    kept = json.loads(path.read_text())
+    assert kept["later"] == 2 and kept["outages"]["realm:shop"]["later"] == 1
+    assert kept["outages"]["realm:shop"]["looks"] == 1

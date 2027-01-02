@@ -14,7 +14,7 @@ import re
 import sys
 from typing import Any
 
-from boxmunge.commands.action_call import call_action, fail, operator_principal
+from boxmunge.commands.action_call import call_action, fail, session_principal
 from boxmunge.commands.argv import parse_args, require_project_name, usage_error
 from boxmunge.commands.domains_cmd import check_domain_argument
 from boxmunge.paths import BoxPaths
@@ -51,7 +51,7 @@ def run_tls_log(paths: BoxPaths, project: str, *, domain: str | None, since: str
     if since is not None:
         params["since"] = since
     try:
-        log = call_action("project.tls_log", params, paths, operator_principal())
+        log = call_action("project.tls_log", params, paths, session_principal(paths))
     except ActionError as e:
         fail(e)
     if as_json:

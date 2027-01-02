@@ -97,7 +97,7 @@ def test_backup_and_restore_carry_app_data_only(paths, project, monkeypatch) -> 
     """A snapshot is what the dump command writes from inside the container,
     and a restore pipes it back in: no project file is read or written."""
     from boxmunge import backup_dump
-    from boxmunge.commands import restore
+    from boxmunge import restore_core
 
     def dump(project_dir, name, service, command, *, timeout, stdout, **kw):
         stdout.write(b"app-data-only")
@@ -116,9 +116,9 @@ def test_backup_and_restore_carry_app_data_only(paths, project, monkeypatch) -> 
     def restore_in(project_dir, name, service, command, *, timeout, stdin, **kw):
         received.append(stdin.read())
         return subprocess.CompletedProcess([], 0, "", "")
-    monkeypatch.setattr(restore, "run_in_service", restore_in)
+    monkeypatch.setattr(restore_core, "run_in_service", restore_in)
     with open(raw, "rb") as f:
-        restore._run_restore_command(project, "shop", "web", "restore", f.fileno())
+        restore_core.run_restore_command(project, "shop", "web", "restore", f.fileno())
     assert received == [b"app-data-only"]
     assert env_files.read(paths, "shop", False)["OIDC_CLIENT_SECRET"] == NEW
     assert _everywhere(paths.project_backups("shop"), OLD) == []

@@ -7,11 +7,13 @@ import pytest
 
 from boxmunge.commands.identity_render import state_note
 from boxmunge.health_checks import identity as check
+from boxmunge.health_checks.identity_witness import Look
 from boxmunge.identity import export_snapshot, host_paths
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_state import CollectError
 from boxmunge.identity.backup_store import AgeCipher, Store
 from boxmunge.identity.finalise_record import mark_placed
+from boxmunge.identity.host_setup import Mapped
 from boxmunge.identity.image_switch import realm_lines
 from boxmunge.identity.pre_upgrade import pre_upgrade
 from tests.identity.backup_box import IdentityBox
@@ -79,10 +81,14 @@ def test_an_unreadable_store_is_reported_once(box):
     assert got.status == "warn" and got.detail.count("community") >= 1 and got.detail.count("Fix:") == 1, got.detail
 
 
-def test_the_run_directory_warning_names_the_fix(box):
+@pytest.mark.parametrize("mapped", [Mapped(1048576), None])
+def test_the_run_directory_warning_names_the_fix_with_the_hosts_numbers(box, monkeypatch, mapped):
+    monkeypatch.setattr(check, "_witness", lambda paths, live: Look(mapped=mapped))
     warned(box[1], instance=[{"code": "admin_run_dir_refused", "message": "Mode 0755."}])
     got = run(*box)
-    assert got.status == "warn" and "install -d -o 64103 -g 64103 -m 0700 /run/boxmunge-idp/admin" in got.detail
+    assert got.status == "warn" and "systemctl restart boxmunge-idp.service" in got.detail
+    assert ("install -d -o 1112679 -g 1112679 -m 0700 /run/boxmunge-idp/admin" in got.detail) == (mapped is not None)
+    assert "64103" not in got.detail
 
 
 def test_a_realm_that_is_gone_is_named_by_its_id(box):

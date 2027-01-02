@@ -39,7 +39,7 @@ def test_observe_reads_without_all_coverage_and_defaults_dark(system, paths):
     assert status == 200 and doc['data'] == {'theme': 'graphite', 'mode': 'dark'}
     names = {action['name'] for action in invoker.catalog(PLUGIN)}
     assert {'appearance.get', 'appearance.set'} <= names
-    assert invoker.invoke('health.get', {}, PLUGIN).data == {'healthy': True, 'exit_code': 0, 'checks': []}
+    assert invoker.invoke('health.get', {}, PLUGIN).data == {'healthy': True, 'exit_code': 0, 'checks': [], 'access_requests_waiting': 0}
 
 
 def test_ui_writes_with_session_without_project_operate_grant_and_is_audited(system, paths):

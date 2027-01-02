@@ -138,3 +138,30 @@ def test_behind_a_cdn_client_ip_is_the_visitor_only_through_trusted_proxies():
     assert '        trusted_proxies static 198.51.100.0/24' in lines
     assert '        trusted_proxies_strict' in lines and '        client_ip_headers X-Client-IP' in lines
     assert not any('client_ip_headers' in line for line in trust_region(None))
+
+
+def test_only_a_decision_on_access_may_take_longer_than_the_usual_limit(monkeypatch):
+    limits = []
+
+    class Connection(client.UnixConnection):
+        def connect(self):
+            limits.append(self.timeout)
+            raise OSError("stop")
+    monkeypatch.setattr(client, "UnixConnection", Connection)
+    for operation in ("access.approve.complete", "login.start"):
+        with pytest.raises(OSError, match="stop"):
+            client.Apid("/unused")(operation, {})
+    assert limits == [client.ACCESS_TIMEOUT, client.APID_TIMEOUT] and client.ACCESS_TIMEOUT > 45
+
+
+def test_only_the_list_of_requests_for_access_may_be_longer_than_the_usual_reply(monkeypatch):
+    class Response:
+        status = 200
+
+        def read(self, most):
+            return b'{"ok": true, "data": "' + b"x" * (most - 30) + b'"}' if most > client.REPLY_MAX + 1 else b"x" * most
+    monkeypatch.setattr(client.UnixConnection, "request", lambda *a, **k: None)
+    monkeypatch.setattr(client.UnixConnection, "getresponse", lambda self: Response())
+    assert len(client.Apid("/unused")("access.list", {})) > client.REPLY_MAX
+    with pytest.raises(ValueError, match="too large"):
+        client.Apid("/unused")("login.start", {})

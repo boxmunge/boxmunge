@@ -81,5 +81,5 @@ def require_stable_platform(paths):
         # one deploy can run: `upgrade status` is not a deploy shell command.
         raise ValueError(f"The platform upgrade is still under health checks (probation{until}). "
                          "Installing plugins and provisioning app admin keys wait for it to end. "
-                         "It ends by itself then if health stays good, or now when you run a backup "
-                         "or deploy over SSH (for example `backup PROJECT`), which accepts the release.")
+                         "It ends by itself then if health stays good, or now when the box's owner runs a "
+                         "backup or deploy over SSH (for example `backup PROJECT`), which accepts the release.")

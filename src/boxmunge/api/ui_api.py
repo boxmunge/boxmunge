@@ -6,6 +6,7 @@ import hashlib
 import hmac
 from datetime import datetime, timezone
 
+from boxmunge.api import access_approvals
 from boxmunge.api.admission import parse
 from boxmunge.api.plan_text import describe as plan_text
 from boxmunge.api.audit import AuditLog, audit_record
@@ -21,7 +22,7 @@ from boxmunge.state import StateError
 # (ui_claim): sign-in, sessions, enrollment, approvals and status screens.
 CLAIM_GATED = frozenset({"login.start", "login.complete", "session.exchange", "session.check",
                          "enroll.options", "enroll.complete", "approval.options",
-                         "approval.complete", "wall.exchange", "wall.check"})
+                         "approval.complete", "wall.exchange", "wall.check", *access_approvals.FIELDS})
 # A UI state file apid cannot trust or read: the gate shows only this plain text.
 STATE_REFUSAL = ("The dashboard's private UI state cannot be read. "
                  "Inspect config/ui-state as supervisor over SSH.")
@@ -47,7 +48,7 @@ class UiService:
             "session.exchange": {"host", "code", "nonce_hash"}, "session.check": {"host", "session"},
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
             "enroll.complete": {"id", "token", "response"}, "approval.options": {"id"},
-            "approval.complete": {"id", "response", "address"},
+            "approval.complete": {"id", "response", "address"}, **access_approvals.FIELDS,
         }
         if name not in fields or not isinstance(params, dict) or set(params) != fields[name]:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Unknown gate request or fields. Use the gate's current static pages.")
@@ -65,7 +66,7 @@ class UiService:
                     raise ActionError(ErrorCode.UNAVAILABLE, ui_claim.screen_refusal())
                 raise ClaimOff(ui_claim.refusal(self.auth.paths))
         identifier = params.get("id")
-        if name == "login.complete":
+        if name in ("login.complete", "access.open.complete"):
             identifier = hashlib.sha256(identifier.encode()).hexdigest()
         metadata = {"operation": name, "id": identifier, "host": params.get("host")}
         # Do not log cookies, codes, enrollment tokens, assertions or proofs.
@@ -103,6 +104,8 @@ class UiService:
             return {'layout': record['layout'], 'project': record['project'], 'plugin': record['plugin'],
                     'expires': format_utc(datetime.fromtimestamp(record['expires'], timezone.utc))}
         c = self.ceremonies
+        if name in access_approvals.FIELDS:
+            return access_approvals.call(c, name, p)
         if name == "login.start":
             return c.login(p["host"], nonce_hash=p["nonce_hash"], address=p["address"])
         if name == "login.complete":
@@ -136,7 +139,7 @@ class UiService:
             return c.complete(p["id"], "enroll", p["response"], token=p["token"])
         if name == "approval.options":
             pending = c.pending(p["id"], "approve")
-            payload = pending["payload"]
+            payload = _plugins(pending)
             if payload.get("plan") is None:
                 raise VerificationError("This approval plan is still being prepared. Wait for its link before confirming.")
             return {"id": pending["id"], "plugin": payload["principal"].removeprefix("plugin:"),
@@ -148,7 +151,7 @@ class UiService:
         if name == "approval.complete":
             pending = c.pending(p["id"], "approve")
             # Live resource grants are checked before the assertion can be approved.
-            principal = self.auth.grants.get(pending["payload"]["principal"].partition(":")[2]).principal
+            principal = self.auth.grants.get(_plugins(pending)["principal"].partition(":")[2]).principal
             grant = self.auth.grants.authorize(principal, pending["payload"]["params"])
             action = self.ceremonies.registry.get(pending["payload"]["action"])
             from boxmunge.api.plugin_permissions import enforce
@@ -167,6 +170,13 @@ class UiService:
                     result = {**result, "return_to": "https://" + grant.host + return_path(payload["return_to"])}
             return result
         raise AssertionError(name)
+
+
+def _plugins(pending: dict) -> dict:
+    """The payload of a plugin's approval; the Approvals page has its own steps."""
+    if not pending["payload"]["principal"].startswith("plugin:"):
+        raise VerificationError("This approval belongs to the Approvals page. Open /approvals.")
+    return pending["payload"]
 
 
 class GateApiApp(ApiApp):

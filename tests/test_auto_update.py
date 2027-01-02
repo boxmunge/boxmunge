@@ -31,12 +31,12 @@ def box(paths: BoxPaths) -> BoxPaths:
 def _upgrade(cls: str, **extra) -> dict:
     return {"action": "upgrade", "version": "0.3.6", "url": URL, "class": cls,
             "source": "endpoint", "current_version": "0.3.5", "blocked": None,
-            "manual": None, **extra}
+            "manual": None, "track": None, **extra}
 
 
 def _up_to_date(blocked=None) -> dict:
     return {"action": "up_to_date", "current_version": "0.3.5", "blocked": blocked,
-            "manual": None, "source": "endpoint"}
+            "manual": None, "track": None, "source": "endpoint"}
 
 
 BLOCKED = {"version": "0.4.2", "class": "security",
@@ -126,11 +126,20 @@ class TestDispatch:
                 if e.get("component") == "auto-update" and "held" in e["msg"]]
         assert held and held[0]["detail"]["held"] == ["0.3.6"]
 
+    @patch("boxmunge.upgrade_discovery.discover_update")
+    def test_an_unusable_track_is_warned(self, mock_discover, box, capsys) -> None:
+        mock_discover.return_value = {**_up_to_date(), "track_error": "'latest_track' is odd"}
+        assert run_auto_update(box) == 0
+        assert "'latest_track' is odd" in capsys.readouterr().err
+        assert any("'latest_track' is odd" in e["msg"] and e["level"] == "warn"
+                   for e in _log_entries(box))
+
     @patch("os.execvp")
     @patch("boxmunge.upgrade_discovery.discover_update")
     def test_blocklisted_skipped_no_exec(self, mock_discover, mock_exec, box) -> None:
         mock_discover.return_value = {"action": "blocklisted", "version": "0.3.6",
                                       "class": "breakfix", "source": "endpoint", "manual": None,
+                                      "track": None,
                                       "current_version": "0.3.5", "blocked": None}
         assert run_auto_update(box) == 0
         mock_exec.assert_not_called()
@@ -175,6 +184,7 @@ class TestBlocked:
     def test_blocklisted_but_blocked_alerts(self, mock_discover, box, sent) -> None:
         mock_discover.return_value = {"action": "blocklisted", "version": "0.3.6",
                                       "class": "security", "source": "endpoint", "manual": None,
+                                      "track": None,
                                       "current_version": "0.3.5", "blocked": BLOCKED}
         assert run_auto_update(box) == 0
         assert len(sent) == 1
@@ -195,13 +205,47 @@ class TestBlocked:
 
     @patch("os.execvp")
     @patch("boxmunge.upgrade_discovery.discover_update")
-    def test_upgrade_installs_without_alerting(self, mock_discover, mock_exec, box,
-                                              sent) -> None:
-        mock_discover.return_value = _upgrade("security", blocked=BLOCKED)
+    def test_an_installing_run_alerts_first(self, mock_discover, mock_exec, box, sent) -> None:
+        """An install that is refused on every run must not hide the release out of reach."""
+        mock_exec.side_effect = lambda *a: sent.append("installed")
+        mock_discover.return_value = _upgrade("breakfix", blocked=BLOCKED)
         run_auto_update(box)
+        assert sent[0]["title"] == "Security release 0.4.2 needs a manual upgrade"
+        assert sent[1:] == ["installed"]
+        assert json.loads(box.platform_update_state.read_text())["blocked"] == BLOCKED
+
+    @pytest.mark.parametrize("failure", [OSError("disk full"), KeyError("url")])
+    @patch("os.execvp")
+    @patch("boxmunge.upgrade_discovery.discover_update")
+    def test_a_failing_alert_never_stops_an_install(self, mock_discover, mock_exec, box, capsys,
+                                                    failure) -> None:
+        mock_discover.return_value = _upgrade("breakfix", blocked=BLOCKED)
+        with patch("boxmunge.blocked_update.record_blocked", side_effect=failure):
+            run_auto_update(box)
         mock_exec.assert_called_once()
-        assert sent == []
-        assert not box.platform_update_state.exists()
+        assert "Cannot record the security release out of reach" in capsys.readouterr().err
+        assert any(e["level"] == "error" and "out of reach" in e["msg"] for e in _log_entries(box))
+
+    @pytest.mark.parametrize("record, says", [
+        ("boxmunge.os_update_alert.record_os_updates", "whether OS updates arrive"),
+        ("boxmunge.discovery_freshness.record_discovery", "the version-check service's answer"),
+        ("boxmunge.blocklisted_update.record_blocklisted", "the release this box's blocklist holds back")])
+    @patch("os.execvp")
+    @patch("boxmunge.upgrade_discovery.discover_update")
+    def test_a_record_that_cannot_be_written_never_stops_an_install(self, mock_discover, mock_exec, box, sent,
+                                                                    capsys, record, says) -> None:
+        mock_discover.return_value = _upgrade("security", blocked=BLOCKED)
+        with patch(record, side_effect=OSError("disk full")):
+            run_auto_update(box)
+        mock_exec.assert_called_once()
+        assert f"Cannot record {says}: disk full" in capsys.readouterr().err and len(sent) == 1
+
+    @patch("boxmunge.upgrade_discovery.discover_update")
+    def test_an_error_after_a_usable_answer_still_alerts(self, mock_discover, box, sent) -> None:
+        mock_discover.return_value = {"action": "error", "message": "0.3.6 is held", "blocked": BLOCKED,
+                                      "current_version": "0.3.5", "source": "endpoint"}
+        assert run_auto_update(box) == 1
+        assert [c["priority"] for c in sent] == [1]
 
     @patch("boxmunge.upgrade_discovery.discover_update")
     def test_failed_discovery_leaves_state_alone(self, mock_discover, box, sent) -> None:

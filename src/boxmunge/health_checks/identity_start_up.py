@@ -9,6 +9,7 @@ repairs none of it.
 from __future__ import annotations
 
 from boxmunge import safe_text
+from boxmunge.health_checks import identity_intent
 from boxmunge.health_checks.identity_findings import Findings, as_root
 from boxmunge.identity import host_paths
 
@@ -26,13 +27,21 @@ def _said(message: str) -> str:
     return f" It says: {safe_text.line(message)}"
 
 
+def set_aside_text(name: str) -> str:
+    return (f"Realm {name} is set aside: the identity service stopped twice while it was starting this "
+            f"realm. Its data is kept, visitors see a maintenance page, and the other realms go on.")
+
+
+def set_aside_fix(restore: str) -> str:
+    return f"{RETRY} tries it again ({MEMORY}); if it is set aside again, restore the realm: {restore}"
+
+
 def set_aside_findings(row: dict, restore: str, found: Findings) -> None:
-    """A live realm in `start_up_failed`; its warning's message says at which step."""
+    """A live realm in `start_up_failed`; its warning's message says at which step.
+    An operation that is still open there waits with the realm."""
     name = row["realm"]
     said = "".join(_said(w["message"]) for w in row["warnings"] if w["code"] == SET_ASIDE)
-    found.add("warn", f"Realm {name} is set aside: the identity service stopped twice while it was starting this "
-                      f"realm. Its data is kept, visitors see a maintenance page, and the other realms go on.{said}",
-              f"{RETRY} tries it again ({MEMORY}); if it is set aside again, restore the realm: {restore}")
+    found.add("warn", f"{set_aside_text(name)}{said}{identity_intent.said(row)}", set_aside_fix(restore))
 
 
 def gone_realm_findings(warning: dict, found: Findings) -> None:
@@ -42,12 +51,15 @@ def gone_realm_findings(warning: dict, found: Findings) -> None:
               f"{RETRY} tries it again ({MEMORY})")
 
 
-def run_dir_findings(warning: dict, found: Findings) -> None:
+def run_dir_findings(warning: dict, owner: str | None, found: Findings) -> None:
+    """`owner`: admin's uid:gid on this host, None when the box's offset isn't known. A start sets both too."""
     directory = host_paths.RUN_ROOT / "admin"
     restart = as_root(f"systemctl restart {host_paths.UNIT}")
+    uid, _, gid = (owner or "").partition(":")
+    make = f"{as_root(f'install -d -o {uid} -g {gid} -m 0700 {directory}')}, then " if owner else ""
     found.add("warn", f"The identity service can't use its run directory {directory}, so a realm that keeps "
                       f"stopping it at start-up is not set aside.{_said(warning['message'])}",
-              f"{as_root(f'install -d -o 64103 -g 64103 -m 0700 {directory}')}, then {restart}")
+              f"{make}{restart}, which sets the directory's owner and mode")
 
 
 def store_findings(name: str, warning: dict, restore: str, found: Findings) -> bool:

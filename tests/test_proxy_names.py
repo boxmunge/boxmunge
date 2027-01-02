@@ -17,6 +17,7 @@ import yaml
 from boxmunge import proxy_names
 from boxmunge.compose_validate import ComposeSecurityError
 from boxmunge.intake import check_release_compose
+from boxmunge.name_clash import full
 from boxmunge.paths import BoxPaths
 from boxmunge.proxy_names import Holder, holder, merged_problems, name_problems
 
@@ -46,13 +47,13 @@ def test_a_service_named_like_another_projects_alias_is_refused() -> None:
 def test_the_project_owning_the_alias_is_only_warned() -> None:
     check = name_problems(_prod("shop", "web"), [_prod("x", "shop-web")])
     assert check.refused == []
-    assert any("project x" in w and "shop-web" in w for w in check.warnings), check
+    assert any("project x" in w and "shop-web" in w for w in map(full, check.warnings)), check
 
 
 def test_an_alias_another_project_already_has_is_refused() -> None:
     # Two projects whose names overlap (registered before that was refused).
     check = name_problems(_prod("my", "app-web"), [_prod("my-app", "web")])
-    assert len(check.refused) == 1 and "already project my-app's alias" in check.refused[0]
+    assert len(check.refused) == 1 and "already project my-app's alias" in full(check.refused[0])
 
 
 def test_a_production_service_cannot_hold_its_staging_copys_alias() -> None:
@@ -76,9 +77,9 @@ def test_common_service_names_in_different_projects_are_warned_not_refused() -> 
                           [_prod("blog", "web", "api"), _staging("blog", "web")])
     assert check.refused == []
     assert len(check.warnings) == 2, check
-    assert "api, web" in check.warnings[0] and "project blog" in check.warnings[0]
+    assert "api, web" in check.warnings[0] and "project blog" in full(check.warnings[0])
     assert "<service>.shop_default" in check.warnings[0]
-    assert "staging copy of blog" in check.warnings[1]
+    assert "staging copy of blog" in full(check.warnings[1])
 
 
 def test_a_projects_own_staging_copy_sharing_its_names_is_not_warned_about() -> None:
@@ -102,7 +103,7 @@ def _deployed(paths: BoxPaths, project: str, manifest: dict) -> None:
 def test_deploy_validation_compares_with_every_deployed_project(paths: BoxPaths) -> None:
     _deployed(paths, "shop", _manifest("shop", "web"))
     check = proxy_names.box_name_check(paths, "x", _manifest("x", "shop-web"), staging=False)
-    assert check.refused and "project shop" in check.refused[0], check
+    assert check.refused and "project shop" in full(check.refused[0]), check
 
 
 def test_names_of_a_staging_copy_are_reserved_without_reading_a_slot(paths: BoxPaths) -> None:
@@ -114,7 +115,7 @@ def test_names_of_a_staging_copy_are_reserved_without_reading_a_slot(paths: BoxP
     (slot_release / "manifest.yml").write_text("services: [unreadable\n")
     check = proxy_names.box_name_check(paths, "x", _manifest("x", "shop-staging-web"),
                                        staging=False)
-    assert check.refused and "shop-staging- are the aliases" in check.refused[0], check
+    assert check.refused and "shop-staging- are the aliases" in full(check.refused[0]), check
     assert "unreadable" not in paths.log_file.read_text() if paths.log_file.exists() else True
 
 
@@ -149,7 +150,7 @@ def test_an_unreadable_manifest_elsewhere_refuses_nothing_and_is_logged(
     _deployed(paths, "shop", _manifest("shop", "web"))
     for _ in range(2):
         check = proxy_names.box_name_check(paths, "x", _manifest("x", "web"), staging=False)
-        assert check.refused == [] and not any("broken" in w for w in check.warnings), check
+        assert check.refused == [] and not any("broken" in full(w) for w in check.warnings), check
     logged = [line for line in paths.log_file.read_text().splitlines() if "proxy-names" in line]
     assert len(logged) == 1 and "broken/manifest.yml" in logged[0], logged
     printed = [line for line in capsys.readouterr().err.splitlines()

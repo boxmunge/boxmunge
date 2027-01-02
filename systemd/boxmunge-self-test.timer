@@ -1,0 +1,14 @@
+[Unit]
+Description=boxmunge weekly self-test timer (backs up and restores a built-in project)
+
+[Timer]
+# Between two auto-update runs (12:00 and 16:00, each up to 30 minutes late):
+# it starts by 14:30, and its service is stopped before 16:00 at the latest.
+# No Persistent= on purpose: a missed week is not replayed at the next boot,
+# when projects are starting and an upgrade may be finishing. Health warns
+# when no run has passed for three weeks.
+OnCalendar=Tue *-*-* 13:30:00
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

@@ -7,6 +7,8 @@ from pathlib import Path
 from boxmunge.reception import peek_manifest_from_bundle, receive_bundle
 from boxmunge.paths import BoxPaths
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 
 VALID_MANIFEST = """\
 project: testapp

@@ -72,6 +72,8 @@ Project operations:
   backup-remote show      The off-site remote, its retention and last sync
   restore <project>       Restore from a backup snapshot
   test-restore <project>  Verify a backup's signature and that it decrypts
+  rehearse <project>      Restore the off-site backup into a separate copy and check it
+  rehearse schedule       The weekly rehearsal (on, off; for the box or a project)
   caddy-status            Caddy's sites and each host's certificate (--json)
   domains [project]       Every domain served, its project, production or staging
   domain <name>           Which project serves a domain
@@ -129,6 +131,14 @@ Application identity (shared sign-in; agent-help identity):
                           New OIDC client secret into identity.env (--staging,
                           --revoke-previous, --revoke-sessions)
 
+Who has access (help access has every form):
+  access whoami           The key you are using and what it may do
+  access request key|project|plugin <name>
+                          Ask the owner for access; nothing changes until then
+  access requests         What was asked for, and what became of it
+  access add <p>          A new project key (the owner; --observe, --expires)
+  access revoke <id>      End a key, a key holder or one grant (the owner)
+
 Platform updates:
   upgrade                 Upgrade boxmunge platform from latest release
   upgrade --target VER    Upgrade to a specific version, never older (e.g. 0.3.5;
@@ -167,6 +177,14 @@ Operator only (as root, not in the deploy shell):
                           Take a host-wide publisher trust back
   project-forget <p>      Drop a registry entry whose project directory is gone
   unban <ip>              Lift CrowdSec's ban on one address (as root)
+  trust-ip add <ip>       Never ban this address, and lift its bans (as root;
+                          also: remove <ip>, list, apply)
+  access approve <request>
+                          Show a request for access and approve it (or --deny)
+  access verify           Check the access file (--repair: write a damaged
+                          record of revocations again)
+  access import-keys      Enrol the owner's keys from ~deploy/.ssh/authorized_keys
+  access render           Write deploy's SSH keys again from the access file
   retention [--json]      Show each log's bound and its oldest line (read-only)
   backup-remote set       Set up off-site backup: probe the bucket, then write
                           rclone.conf and boxmunge.yml (as root)
@@ -213,7 +231,7 @@ Operator only (as root, not in the deploy shell):
                           Remap Docker's user namespaces (OPERATIONS.md)
 
 Internal (run by the upgrade shim, a timer, the job runner or a deploy, not by hand):
-app-keys, plugin-consent, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
+app-keys, access-helper, plugin-consent, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _plugin-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
 _caddy-trust-apply, _caddy-metrics-apply, _caddy-sites-check, _caddy-ingress-restore, _crowdsec-apply,
 _kev-prime, _backup-key-ensure, _aide-rebaseline

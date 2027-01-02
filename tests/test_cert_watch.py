@@ -69,6 +69,12 @@ def test_one_alert_then_a_daily_reminder_and_a_new_host_alerts_afresh(paths, mon
     assert len(sent) == 3
 
 
+def test_a_reminder_time_later_than_now_is_due() -> None:
+    alerted = {"hosts": ["example.com"], "at": (T0 + timedelta(days=400)).isoformat()}
+    assert cert_watch._due(alerted, ["example.com"], T0)
+    assert not cert_watch._due({**alerted, "at": T0.isoformat()}, ["example.com"], T0)
+
+
 def test_an_undelivered_alert_is_sent_again_next_tick(paths, monkeypatch) -> None:
     _pushover(paths)
     live(paths, "shop", ["example.com"])

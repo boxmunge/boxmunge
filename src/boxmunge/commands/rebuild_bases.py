@@ -41,7 +41,7 @@ from __future__ import annotations
 import io
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import redirect_stderr
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -51,6 +51,7 @@ from boxmunge import start_alerts
 from boxmunge.dns_preflight import not_needed
 from boxmunge.deploy_meta import automatic
 from boxmunge.log import log_error, log_operation, log_warning
+from boxmunge.name_clash import Clash, full, log_told, reworded
 from boxmunge.notify import notify
 from boxmunge.printable_text import printable
 from boxmunge.redeploy_hint import redeploy_or_bare
@@ -83,6 +84,7 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 # A log record on stderr (boxmunge.log), not the deploy's own message.
 _LOG_LINE = re.compile(r"\d{4}-\d\d-\d\dT\S+ [A-Z]+ ")
 _WHY_KEPT = 1500
+_SEE_LOG = "What failed is in the deploy's log entries before this one, or in the journal."
 _NO_DNS = "a rebuild of the installed release changes no host"
 # start_alerts record and reasons for the once-per-episode pushes.
 _EPISODES = ("probe_failed", "not_judged")
@@ -274,9 +276,8 @@ def _not_started(paths: BoxPaths, project: str, bases: Mapping[str, Mapping[str,
     body = "\n".join(head + [
         f"{project} was not rebuilt on {moved}; production runs as it did. That digest is "
         f"not tried again: a newer digest of the tag will be, once it has soaked. To build "
-        f"on the tag's current digest now, run `boxmunge {redeploy_or_bare(paths, project)}`.",
-        why])
-    return _push(paths, project, f"{project}: base image rebuild failed", body,
+        f"on the tag's current digest now, run `boxmunge {redeploy_or_bare(paths, project)}`."])
+    return _push(paths, project, f"{project}: base image rebuild failed", body, why=[why],
                  priority=1 if left_open else 0, rc=rc)
 
 
@@ -291,17 +292,16 @@ def _broken(paths: BoxPaths, project: str, before: Ledger,
         return _push(paths, project, f"{project}: rebuilt release is failing", "\n".join([
             f"{project} runs on {moved} now, and it failed its checks after the start "
             f"(container_updates.strategy: leave_broken keeps it running).",
-            _back_steps(project, before, bases), why]), priority=1)
+            _back_steps(project, before, bases)]), why=[why], priority=1)
     previous = rebuild.answers(before, {})
     rc, again = _attempt(paths, project, previous, component, sha)
     if rc == 0:
         update_ledger(paths, project, lambda ledger: _restore(ledger, before, bases))
         return _push(paths, project, f"{project}: rebuilt release failed its checks",
-                     "\n".join([
-                         f"{project} failed its checks after the start on {moved}; boxmunge "
-                         f"will not retry that digest. It was rebuilt on the bases it ran "
-                         f"before, and runs them again (container_updates.strategy: "
-                         f"rollback_to_previous).", why]), priority=1)
+                     f"{project} failed its checks after the start on {moved}; boxmunge "
+                     f"will not retry that digest. It was rebuilt on the bases it ran "
+                     f"before, and runs them again (container_updates.strategy: "
+                     f"rollback_to_previous).", why=[why], priority=1)
     back = rebuild.moved_text({s: {r: previous[r] for r in refs} for s, refs in bases.items()})
     if _started(read_ledger(paths, project), {s: {r: previous[r] for r in refs}
                                               for s, refs in bases.items()}):
@@ -315,7 +315,7 @@ def _broken(paths: BoxPaths, project: str, before: Ledger,
                  f"start, so it still runs {moved}. " + _back_steps(project, before, bases))
     return _push(paths, project, f"{project}: rebuilt release failed its checks",
                  "\n".join(head + [f"{project} failed its checks after the start on {moved}.",
-                                    state, again, why]), priority=1)
+                                    state]), why=[again, why], priority=1)
 
 
 def _restore(ledger: Ledger, before: Ledger, bases: Mapping[str, Mapping[str, str]]) -> Ledger:
@@ -332,9 +332,14 @@ def _restore(ledger: Ledger, before: Ledger, bases: Mapping[str, Mapping[str, st
 
 
 def _push(paths: BoxPaths, project: str, title: str, body: str, *, priority: int,
-          rc: int = 1) -> int:
-    log_error(COMPONENT, f"{title}: {body}", paths, project=project)
-    notify(paths, title, body, component=COMPONENT, project=project, priority=priority)
+          why: Sequence[str] = (), rc: int = 1) -> int:
+    """Log and alert a failure. `why` is what the deploy path printed, for
+    the box's owner: it may name another project. The project's log entry
+    points to the deploy's own entries instead."""
+    said = Clash("\n".join([body, *why]), f"{body}\n{_SEE_LOG}") if why else body
+    log_told(log_error, COMPONENT, [reworded(lambda word: f"{title}: {word(said)}")],
+             paths, project)
+    notify(paths, title, full(said), component=COMPONENT, project=project, priority=priority)
     return rc
 
 

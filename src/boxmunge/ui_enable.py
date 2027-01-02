@@ -283,7 +283,7 @@ def enable(paths, host, *, all_projects=False):
     def access_hint():
         print("Access comes from box policy and each project's `plugins:` block.")
     def already_enabled(existing):
-        if not os.path.lexists(paths.config / "plugin-access.yml"):
+        if not os.path.lexists(paths.access_file):
             consent_setup()
         print(f"Auth host {host} is already configured; starter {existing['name']} {pin.version} is already "
               f"installed at https://{existing['host']}.")

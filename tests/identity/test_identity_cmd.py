@@ -10,6 +10,8 @@ from boxmunge.commands import identity_cmd, identity_render
 from boxmunge.commands.usage import USAGE
 from boxmunge.mcp_server import _TOOL_DEFS
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 URL = "https://auth.example.com/r/shop/invite#nbmiv_" + "A" * 43
 USER = "0" * 26
 OWNER = ("reconcile", "retire", "prune", "restore", "offbox-adopt", "keys-rotate", "brand",

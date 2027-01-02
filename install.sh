@@ -556,10 +556,6 @@ bash "${SCRIPT_DIR}/bootstrap/thp.sh" \
     || note_incomplete "transparent huge pages were not set to madvise (see above)"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/journald-caps.sh" \
     || note_incomplete "journald's size caps were not applied (see above)"
-BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" \
-    BOXMUNGE_SERVER="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" \
-    bash "${SCRIPT_DIR}/bootstrap/aide-dropin.sh" \
-    || note_incomplete "boxmunge's AIDE rules were not written, or their database rebuild did not start (see above)"
 bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh" \
     || note_incomplete "the AIDE daily check's priority drop-in was not applied (see above)"
 bash "${SCRIPT_DIR}/bootstrap/fail2ban.sh" \
@@ -589,8 +585,8 @@ if command -v cscli >/dev/null 2>&1; then
     if [[ "${acquis_rc}" == 0 || "${acquis_rc}" == 3 ]]; then
         apply_crowdsec_policy
     else
-        note_incomplete "CrowdSec is not reading Caddy's access log, and the crowdsec block and" \
-            "401/403 tuning were not applied (see above); fix the cause and run install.sh again"
+        note_incomplete "CrowdSec is not reading Caddy's access log (see above);" \
+            "fix the cause and run install.sh again"
     fi
     if [[ "${acquis_rc}" == 3 ]]; then
         note_incomplete "CrowdSec does not see sshd's failed logins, so its SSH scenarios ban" \
@@ -607,12 +603,12 @@ if command -v cscli >/dev/null 2>&1; then
             "so its bans were not checked either; fix the cause and run install.sh again"
     fi
 else
-    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log, and the crowdsec block and generic 401/403 tuning are not applied"
-    if grep -q '^crowdsec:' "${BOXMUNGE_ROOT}/config/boxmunge.yml" 2>/dev/null; then
-        note_incomplete "boxmunge.yml has a crowdsec block but CrowdSec is not installed, so it is" \
-            "not applied"
-    fi
+    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log, and the generic 401/403 tuning is not applied"
 fi
+# The addresses in the crowdsec block, for fail2ban too, with or without CrowdSec.
+"$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" trust-ip apply \
+    || note_incomplete "the trusted addresses in boxmunge.yml are not in effect (see above); once fixed," \
+        "run: sudo boxmunge-server trust-ip apply"
 
 # ---------------------------------------------------------------------------
 # CLI wrappers (use env-active, not a fixed venv path)
@@ -645,6 +641,10 @@ exec /opt/boxmunge/env-active/bin/boxmunge-setupd "$@"
 WRAPPER
 chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-setupd"
 
+# deploy's keys, before sshd is told to read them there: a failure stops here, with
+# sshd's configuration unchanged.
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/deploy-keys.sh"
+
 # deploy's login shell and SFTP wrapper, sshd's SFTP Subsystem, and boxmunge's
 # sshd drop-in (key-only logins, no forwarding for deploy).
 # shellcheck source=bootstrap/install-ssh.sh
@@ -658,6 +658,8 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/consent-snapshot.
     || note_incomplete "the consent snapshot helper is not ready (see above); plugin consent needs publication after install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/app-keys.sh" \
     || note_incomplete "the app key helper is not ready (see above); admin deploys fail until install.sh runs again"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/access-helper.sh" \
+    || note_incomplete "the access helper is not ready (see above); access request, add and revoke fail until install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/identity-ensure.sh" \
     || note_incomplete "the identity helper is not ready (see above); identity deploys fail until install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/ui-enable.sh" \
@@ -765,6 +767,14 @@ INSTALLED_VERSION="$(if [[ "${FROM_UPGRADE_SHIM}" -eq 1 ]]; then
 if [[ "${FROM_UPGRADE_SHIM}" -eq 0 ]]; then
     echo "${INSTALLED_VERSION}" > "${BOXMUNGE_ROOT}/config/version"
 fi
+
+# Last of the steps that change the host: it starts the AIDE database (re)build in
+# the background, and a file written behind the rebuild's disk walk would be listed
+# as added every day. An install that stops before this point starts no rebuild.
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" \
+    BOXMUNGE_SERVER="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" \
+    bash "${SCRIPT_DIR}/bootstrap/aide-dropin.sh" \
+    || note_incomplete "boxmunge's AIDE rules were not written, or their database rebuild did not start (see above)"
 
 # A step noted incomplete (note_incomplete): everything else is in place, so a
 # fresh install or an operator's re-run stops here with what to run. Under the

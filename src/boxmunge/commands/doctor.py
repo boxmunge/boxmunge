@@ -96,6 +96,10 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
         else:
             report(name, confined)
 
+    from boxmunge.health_checks.deploy_keys import check_deploy_keys
+    report("deploy's SSH keys",
+           check_deploy_keys(paths) if os.geteuid() == 0 else _root_result(paths, "deploy-keys"))
+
     # The identity (sign-in) service, on a box that uses it: the list of auth
     # hosts is deploy-readable, the service's own state is root's, so as deploy
     # root's health record gives the answer.
@@ -162,6 +166,17 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
     if config:
         if config.get("backup_remote"):
             check("Backup remote configured", True)
+            from boxmunge.recovery import evidence, switch
+            from boxmunge.state import StateError
+            try:
+                if not switch.load(paths).on:
+                    info("Weekly backup rehearsal",
+                         "Off: `boxmunge rehearse schedule on` turns it on")
+                for project in evidence.left_out(paths):
+                    info("Weekly backup rehearsal", f"Off for {project}: `boxmunge rehearse "
+                                                    f"schedule on {project}` turns it on")
+            except StateError as e:
+                warn("Weekly backup rehearsal", str(e))
         else:
             warn("Backup remote configured", "Not set — off-box sync won't work")
 
@@ -244,18 +259,14 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
     for name, problem in unlinked_projects(paths).items():
         check(f"Git project {name} linked to its repository", False, problem)
 
-    # Disk space
-    try:
-        usage = shutil.disk_usage(paths.root)
-        free_gb = usage.free / (1024**3)
-        if free_gb < 1.0:
-            check("Disk space", False, f"{free_gb:.1f}GB free — critically low")
-        elif free_gb < 5.0:
-            warn("Disk space", f"{free_gb:.1f}GB free — getting low")
-        else:
-            check("Disk space", True, f"{free_gb:.1f}GB free")
-    except OSError:
-        pass
+    from boxmunge.health_checks.disk_space import check_disk_space
+    disk = check_disk_space(paths)
+    if disk.status == "skip":   # Docker's directory is closed to deploy
+        disk = _root_result(paths, "disk-space")
+    if disk.status in ("ok", "error"):
+        check("Disk space", disk.status == "ok", disk.detail)
+    else:
+        warn("Disk space", disk.detail)
 
     # Pairs like `foo` / `foo-bar` registered before project-add refused them
     # can share container names (project_registry.name_collisions).

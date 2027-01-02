@@ -1,0 +1,12 @@
+{
+ "id": "0.14.1-plugin-access-after-a-rollback",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "A rollback keeps plugin access, or leaves none",
+ "change": "0.14.1 keeps plugin access in /opt/boxmunge/config/access.yml. A rollback to an earlier release writes that release's own files first, with what is in force at that moment, so access you removed stays removed. If they cannot be written, you get an alert and plugins have no access on the earlier release. Grant it again there with `sudo boxmunge-server plugin access add PLUGIN --project PROJECT --level LEVEL`. The next upgrade carries over whatever the earlier release holds by then.",
+ "verify": "After a rollback, sudo boxmunge-server plugin access show PLUGIN lists the access the plugin has.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.caddy_step_helpers import interrupt, provide_timeout
+
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "bootstrap" / "caddy-acme-contact.sh"
 TAIL = "\nimport /etc/caddy/sites/*.conf\n"
@@ -61,6 +63,7 @@ class Box:
         fake = self.bin / "docker"
         fake.write_text(FAKE)
         fake.chmod(0o755)
+        provide_timeout(self.bin)
         (self.bin / "accounts").write_text("".join(f"{a}\n" for a in accounts))
         if running:
             self.flag("running")
@@ -398,3 +401,30 @@ def test_nothing_is_done_until_the_caddyfile_names_an_issuer(tmp_path, text):
     assert "no certificate issuer is set yet" in result.stdout
     assert box.caddyfile.read_text() == text and box.accounts() == OLD_ACCOUNTS
     assert _restarts(box) == 0
+
+
+def test_a_lock_the_caller_holds_is_free_once_the_script_ends(tmp_path) -> None:
+    # The upgrade runs this with its own lock's descriptor open: nothing the
+    # script started may keep that lock after it.
+    import fcntl
+    box = Box(tmp_path, UPGRADED, OLD_ACCOUNTS, running=True)
+    with open(tmp_path / "upgrade.lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        result = subprocess.run(["bash", str(SCRIPT)], env=box.env, capture_output=True,
+                                text=True, timeout=30, pass_fds=(held.fileno(),))
+    assert result.returncode == 0, result.stderr
+    with open(tmp_path / "upgrade.lock", "w") as again:
+        fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_ctrl_c_during_the_check_leaves_no_unchecked_caddyfile(tmp_path, pending) -> None:
+    box = Box(tmp_path, UPGRADED, OLD_ACCOUNTS, running=True)
+    (box.bin / "docker").write_text(
+        '#!/bin/sh\ncase "$1 $3" in "exec caddy") touch "$0.up"; exec sleep 30;; '
+        'inspect*) echo true;; "exec ls") exit 1;; esac\nexit 0\n')
+    marker = tmp_path / "caddy" / ".contact-restart-pending"
+    if pending:
+        marker.write_text("")
+    assert interrupt(SCRIPT, box.env, box.bin / "docker.up") != 0
+    assert box.caddyfile.read_text() == UPGRADED and marker.exists() is pending

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_BOX, SCOPE_FILTERED
 from boxmunge.api import API_VERSION
 from boxmunge.api.actions._common import (
     AUTOFIXING_SCHEMA, NO_PARAMS, PROJECT_PARAM, existing_project, PATCHED_SCHEMA, SEVERITY, autofix_timestamps, severity_value,
@@ -69,6 +70,9 @@ HEALTH_REPORT = obj({
         "tier": enum("fast", "slow", "root"),
         "checked_at": NULLABLE_TIMESTAMP,
     }, optional=("tier", "checked_at"))),
+    "access_requests_waiting": {**nullable(INTEGER), "description":
+        "How many access requests wait for the owner; null when they cannot be read, and "
+        "`sudo boxmunge-server access requests` says why."},
     **LIVE_FIELDS,
 }, optional=LIVE_OPTIONAL)
 
@@ -149,18 +153,21 @@ def _projects_list(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]
 
 def _health_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     live = cached_read(ctx.paths, "health", fresh=params.get("fresh", False))
-    return ctx.host.health_report() if live is None else live
+    if live is not None:
+        return live
+    from boxmunge.access.requests import waiting_count
+    return {**ctx.host.health_report(), "access_requests_waiting": waiting_count(ctx.paths)}
 
 
 ACTIONS = (
     Action(
-        name="platform.info", tier=Tier.OBSERVE,
+        name="platform.info", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Versions, hostname and API version of this box.",
         params=NO_PARAMS, result=PLATFORM_INFO, handler=_platform_info,
         cli="handshake", mcp=True,
     ),
     Action(
-        name="status.get", tier=Tier.OBSERVE,
+        name="status.get", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="One dashboard row per project: lifecycle, health, last deploy, and "
                 "whether autofix patched it or is patching it.",
         params=obj({"project": PROJECT_PARAM}, optional=("project",)),
@@ -168,13 +175,13 @@ ACTIONS = (
         cli="status", mcp=True,
     ),
     Action(
-        name="projects.list", tier=Tier.OBSERVE,
+        name="projects.list", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Names of the projects registered on this box.",
         params=NO_PARAMS, result=obj({"projects": arr(STRING)}), handler=_projects_list,
         cli="project-list", mcp=True,
     ),
     Action(
-        name="health.get", tier=Tier.OBSERVE,
+        name="health.get", tier=Tier.OBSERVE, scope=SCOPE_BOX,
         summary="Platform health checks: Docker, Caddy, backup key, host hardening.",
         params=obj({"fresh": {**BOOLEAN, "description": "Run every check now instead of answering "
                                                     "from apid's live state (slower)."}},

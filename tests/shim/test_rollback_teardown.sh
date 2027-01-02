@@ -55,7 +55,7 @@ probation_failure 124
 expect 1 "Rollback complete" "a timed-out teardown still completes the rollback"
 [[ "$(calls)" == *"b stash restore $OLD_STASH;b upgrade --apply;"* ]] \
     && pass "a timed-out teardown does not block the rollback" || fail "rollback blocked: $(calls)"
-[[ "$(notes)" == "notify p=1 "*"staging teardown before the rollback did not finish (exit 124)"*".releases/staged"*"down"*"rm -rf"* ]] \
+[[ "$(notes)" == "notify p=1 "*"staging teardown before the rollback did not finish (exit 124)"*".releases/staged"*"down"*"rm -rf"*"~deploy/.ssh/authorized_keys"* ]] \
     && pass "a timed-out teardown sends a high-priority alert with the manual commands" \
     || fail "no alert for the timed-out teardown: $(notes)"
 drop_root

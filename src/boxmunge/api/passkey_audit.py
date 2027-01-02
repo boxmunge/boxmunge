@@ -7,8 +7,14 @@ from boxmunge.paths import BoxPaths
 
 def outcome(audit: AuditLog, paths: BoxPaths, principal: str, action: str,
             state: str, params: dict) -> None:
+    record_outcome(audit, paths, audit_record(principal, action, state, params=params))
+
+
+def record_outcome(audit: AuditLog, paths: BoxPaths, record: dict) -> None:
+    """Append a whole audit line about something that already happened."""
+    action, state = record["action"], record["outcome"]
     try:
-        audit.append(audit_record(principal, action, state, params=params))
+        audit.append(record)
     except AuditError as exc:
         log_error("ui", f"Could not record {action} outcome {state}: {exc}", paths)
         from boxmunge.notify import notify  # alert channels load only when one is sent

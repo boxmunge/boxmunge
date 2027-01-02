@@ -9,7 +9,9 @@
    is not ours (exit 1).
 3. Open its event log; validate the parameter schema, reauthorize the
    principal, then run action parameter and state checks on the code
-   installed now.
+   installed now. A principal with an identity is rebuilt from the access
+   file and checked against it (project_scope), and again in step 4 once the
+   locks are held: a job whose key was revoked while it waited is refused.
 4. With fds 1 and 2 captured as log events, wait up to
    JOB_LOCK_WAIT_SECONDS for each lock, then run the handler. A lock held
    for the whole wait fails the job `busy` before any handler code runs.
@@ -37,6 +39,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from boxmunge.access import caller
+from boxmunge.access.ids import IdKind, is_id, service_id
+from boxmunge.api import project_scope
 from boxmunge.api.admission import read as read_admission
 from boxmunge.api.audit import AuditError, AuditLog, audit_record, redact
 from boxmunge.api.context import ActionContext, HostProbe
@@ -47,6 +52,7 @@ from boxmunge.api.job_events import EventLog
 from boxmunge.api.job_gate import GateTimeout, job_gate
 from boxmunge.api.job_recovery import advice_text, retry_command
 from boxmunge.api.job_failure import COMPONENT, fail_if_expired
+from boxmunge.api.jobs import IDENTITY_FIELDS
 from boxmunge.api.job_writer import claim, finish, load_for_recovery
 from boxmunge.api.plans import revalidate
 from boxmunge.api.param_tiers import param_tier_refusal
@@ -58,6 +64,7 @@ from boxmunge.api.worker_identity import PROC, current
 from boxmunge.fileutil import LockError, LockWaitTimeout, project_lock_wait
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
 from boxmunge.log import log_error, log_operation, log_warning
+from boxmunge.name_clash import told
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -68,11 +75,12 @@ EX_TEMPFAIL = 75
 NO_RUNNABLE_JOB = 1
 CUT_OFF = ("Output was cut off: a process this job started still held its output open "
            "after the job's work ended, so anything it printed later is not shown.")
+EXECUTOR = service_id("job-worker")
 _AGENT_ID = re.compile(r"agent:mcp\((.+)\)")
 
 
 def run_job(paths: BoxPaths, job_id: str, registry: Registry, host: HostProbe, *,
-            proc: Path = PROC) -> int:
+            proc: Path = PROC, access: project_scope.AccessSource | None = None) -> int:
     """Run queued job *job_id* to a terminal state: 0. EX_TEMPFAIL when an
     upgrade held the jobs gate (the job stays queued); NO_RUNNABLE_JOB when
     the job is not queued."""
@@ -92,7 +100,7 @@ def run_job(paths: BoxPaths, job_id: str, registry: Registry, host: HostProbe, *
                 log_warning(COMPONENT, f"job {job_id} is not queued: another worker has it, "
                             f"or it has finished or never existed", paths)
                 return NO_RUNNABLE_JOB
-            _Worker(paths, record, registry, host).run()
+            _Worker(paths, record, registry, host, access).run()
     except GateTimeout as e:
         log_warning(COMPONENT, f"job {job_id}: {e} The job is left queued.", paths)
         return EX_TEMPFAIL
@@ -129,11 +137,13 @@ class _Prepared:
 
 class _Worker:
     def __init__(self, paths: BoxPaths, record: dict[str, Any], registry: Registry,
-                 host: HostProbe) -> None:
+                 host: HostProbe, access: project_scope.AccessSource | None = None) -> None:
         self._paths = paths
         self._record = record
         self._registry = registry
         self._host = host
+        self._access = access
+        self._project_ref: dict[str, str] | None = None
         self._id: str = record["id"]
         self._name: str = record["action"]
         self._project: str | None = record["project"]
@@ -222,25 +232,35 @@ class _Worker:
             return _failed(ErrorCode.FAILED, f"internal error: {self._name} needs lock(s) "
                            f"{', '.join(unknown)}, which the job worker cannot take. Nothing "
                            f"was run. This is a boxmunge bug; please report it.")
+        queued_by, principal = self._record["principal"], None
         try:
-            if not self._record["principal"].startswith("operator:"):
+            if is_id(IdKind.PRINCIPAL, queued_by):
+                principal = project_scope.rebuild(self._access, self._record, self._paths)
+                self._authorize(principal, action, params)
+            operator = queued_by.startswith("operator:") if principal is None \
+                else principal.kind is PrincipalKind.OPERATOR
+            if not operator:
                 admission = read_admission(self._paths, self._record)
-            if self._record["principal"].startswith("plugin:"):
+            if queued_by.startswith("plugin:"):
                 from boxmunge.api.ui_keys import worker_verifier
                 try:
                     principal, execution, evidence = worker_verifier(self._paths, self._record, admission["plan"], action)
                 except StateError as e:
                     return _failed(ErrorCode.FORBIDDEN, f"{e} Nothing was run.")
-            else:
-                principal = _principal(self._record["principal"])
+            elif principal is None:
+                principal = _principal(queued_by)
+        except ActionError as e:
+            return _failed(e.code, e.message)
         except StateError as e:
             return _failed(ErrorCode.FAILED, f"{e} Nothing was run.")
-        if action.kinds is not None and principal.kind not in action.kinds:
+        project_agent = principal.kind is PrincipalKind.PROJECT_AGENT   # its presets decide: _authorize
+        if not project_agent and action.kinds is not None and principal.kind not in action.kinds:
             return _failed(ErrorCode.FORBIDDEN, "This action requires an approved plugin job. Nothing was run.")
         if principal.kind is PrincipalKind.PLUGIN:
             self._audited_params = {**self._audited_params, "_ui_session": evidence["session"],
                                     "_passkey": evidence["credential"]}
-        why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or \
+        why = (None if project_agent else refusal(
+            principal, action.tier, agent_allowed=action.agent_allowed)) or \
             param_tier_refusal(action, params, principal, frozenset(Tier))
         if why is not None:
             return _failed(ErrorCode.FORBIDDEN,
@@ -258,10 +278,15 @@ class _Worker:
         problem = action.state_check(params, self._paths) if action.state_check else None
         if problem is not None:
             return _failed(ErrorCode.INVALID_PARAMS, f"{problem} Nothing was run.")
-        plan = admission["plan"] if not self._record["principal"].startswith("operator:") else None
+        plan = None if operator else admission["plan"]
         if principal.kind is PrincipalKind.PLUGIN:
             plan = execution
         return _Prepared(action, params, principal, plan=plan)
+
+    def _authorize(self, principal: Principal, action: Action, params: dict[str, Any]) -> None:
+        """Check the principal's access now; an ActionError when it is gone."""
+        access = project_scope.authorize(self._access, principal, action, params, self._paths)
+        self._project_ref = access.project_ref(params)
 
     def _execute(self, job: _Prepared, events: EventLog) -> _Outcome:
         def on_line(line: str) -> None:
@@ -274,20 +299,19 @@ class _Worker:
                             after_release=job.after.append, plan=job.plan, job_id=self._id)
         outcome: _Outcome | None = None
         captured: CaptureResult | None = None
-        try:
-            with capture_output(on_line) as captured:
-                try:
-                    outcome = self._call(job, ctx, events)
-                finally:
-                    self._after_release(job.after, events)
-        except Exception as e:  # noqa: BLE001 - outside the handler; the job must finish
-            log_error(COMPONENT, f"job {self._id} ({self._name}): {type(e).__name__}: {e}",
-                      self._paths, project=self._project,
-                      detail={"traceback": traceback.format_exc()})
-            if outcome is None:
-                ran = "" if job.started else " Nothing was run."
-                outcome = _failed(ErrorCode.FAILED,
-                                  f"internal error: {type(e).__name__}: {e}.{ran}")
+        with caller.running_job_of(job.principal):
+            try:
+                with capture_output(on_line) as captured:
+                    try:
+                        outcome = self._call(job, ctx, events)
+                    finally:
+                        self._after_release(job.after, events)
+            except Exception as e:  # noqa: BLE001 - outside the handler; the job must finish
+                self._log_raised(f"job {self._id} ({self._name})", e)
+                if outcome is None:
+                    ran = "" if job.started else " Nothing was run."
+                    outcome = _failed(ErrorCode.FAILED,
+                                      f"internal error: {type(e).__name__}: {told(e)}.{ran}")
         outcome = self._core_failure(job, outcome)
         if captured is not None and captured.cut_off:
             self._log(events, CUT_OFF)
@@ -320,6 +344,10 @@ class _Worker:
                                f"{project}'s lock could not be taken: {type(e).__name__}: "
                                f"{e}. Nothing was run. Run the same call again: "
                                f"{self._retry_command()}")
+            try:
+                self._authorize(job.principal, job.action, job.params)
+            except ActionError as exc:
+                return _failed(exc.code, exc.message)
             if job.plan is not None and job.action.resolve is not None:
                 try:
                     if job.principal.kind is PrincipalKind.PLUGIN:
@@ -347,10 +375,14 @@ class _Worker:
         except PROJECT_INPUT_ERRORS as e:
             return _failed(ErrorCode.FAILED, str(e))
         except Exception as e:  # noqa: BLE001 - a bug; the job must still finish
-            log_error(COMPONENT, f"job {self._id} ({self._name}) raised "
-                      f"{type(e).__name__}: {e}", self._paths, project=self._project,
-                      detail={"traceback": traceback.format_exc()})
-            return _failed(ErrorCode.FAILED, f"internal error: {type(e).__name__}: {e}")
+            self._log_raised(f"job {self._id} ({self._name}) raised", e)
+            return _failed(ErrorCode.FAILED, f"internal error: {type(e).__name__}: {told(e)}")
+
+    def _log_raised(self, what: str, error: Exception) -> None:
+        """Log *error* with its traceback."""
+        log_error(COMPONENT, f"{what}: {type(error).__name__}: {error}", self._paths,
+                  project=self._project,
+                  detail={"traceback": "".join(traceback.format_exception(error))})
 
     @contextmanager
     def _project_lock(self, project: str, events: EventLog) -> Iterator[None]:
@@ -382,9 +414,7 @@ class _Worker:
             try:
                 call()
             except Exception as e:  # noqa: BLE001 - reported, the others still run
-                log_error(COMPONENT, f"job {self._id}: an after-release step failed: "
-                          f"{type(e).__name__}: {e}", self._paths, project=self._project,
-                          detail={"traceback": traceback.format_exc()})
+                self._log_raised(f"job {self._id}: an after-release step failed", e)
                 self._step(events, "after_release", "failed", f"{type(e).__name__}: {e}")
 
     def _checked(self, action: Action, outcome: _Outcome) -> _Outcome:
@@ -444,7 +474,8 @@ class _Worker:
         principal = self._record["principal"]
         record = audit_record(principal, self._name, outcome.state,
                               params=self._audited_params, code=error.get("code"),
-                              message=error.get("message"), job=self._id)
+                              message=error.get("message"), job=self._id,
+                              project=self._project_ref, **self._identity())
         try:
             AuditLog(self._paths.audit_log, create=False).append(record)
         except AuditError as e:
@@ -455,6 +486,14 @@ class _Worker:
                    f"The outcome ({outcome.state}) of {self._name} by {principal} (job "
                    f"{self._id}) was not recorded: {e}. The job record keeps it.",
                    component="audit", priority=1)
+
+    def _identity(self) -> dict[str, str]:
+        """The audit line's session and executor; nothing for a principal
+        without an identity, whose lines keep their shape."""
+        if not is_id(IdKind.PRINCIPAL, self._record["principal"]):
+            return {}
+        return {"executor": EXECUTOR, **{key: self._record[key] for key in IDENTITY_FIELDS
+                                         if key in self._record}}
 
     def _step(self, events: EventLog, step: str, status: str, message: str) -> None:
         """A step event the worker writes; a write failure is logged, never
@@ -492,20 +531,17 @@ def _emit(events: EventLog, event: dict[str, Any]) -> None:
 
 
 def _principal(principal_id: str) -> Principal:
-    """The principal a job was published by. Only operators and agents can
-    publish operate jobs in this release, and their ids name them fully; a
-    grant is not recorded, so no other principal can be rebuilt."""
-    kind, _, name = principal_id.partition(":")
+    """The principal of a job no session with an identity published: an MCP
+    agent, whose id names it fully. A grant is not recorded, so no other
+    principal can be rebuilt."""
     agent = _AGENT_ID.fullmatch(principal_id)
     try:
-        if kind == "operator":
-            return Principal.operator(name)
         if agent is not None:
             return Principal.agent(agent[1])
     except ValueError as e:
         raise StateError(f"The job's principal {principal_id} is not valid: {e}.") from e
     raise StateError(f"The job was published by {principal_id}, and this worker runs only "
-                     f"jobs published by an operator or an agent.")
+                     f"jobs published by a session with an identity or an MCP agent. Run it again.")
 
 
 def _duration(seconds: float) -> str:

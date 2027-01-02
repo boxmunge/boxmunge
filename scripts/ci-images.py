@@ -73,6 +73,9 @@ OURS = "Python-urllib/"  # populate and verify; every other agent is a daemon's
 _COMPONENT = r"(?!(?:manifests|blobs|tags|referrers)/)[a-z0-9]+(?:[._-][a-z0-9]+)*"
 REFERRERS = re.compile(rf"^/v2/{_COMPONENT}(?:/{_COMPONENT})*/referrers/sha256:[0-9a-f]{{64}}"
                        r"(\?\S*)?$")
+# When Docker Hub does not answer that listing, containerd asks for the tag it
+# falls back to, sha256-<the digest's hex>, which is the same lookup and no pull.
+FALLBACK = re.compile(rf"^(/v2/{_COMPONENT}(?:/{_COMPONENT})*/manifests/sha256)-([0-9a-f]{{64}})(\?\S*)?$")
 # What only a pull asks for: a daemon request proves a daemon used the mirror
 # only on these paths (not on a /v2/ readiness probe).
 PULL = re.compile(rf"^/v2/{_COMPONENT}(?:/{_COMPONENT})*/(?:manifests|blobs)/")
@@ -381,14 +384,24 @@ def _daemon(path: str, agent: str) -> bool:
     return bool(PULL.match(path)) and agent not in ("", "-") and not agent.startswith(OURS)
 
 
+def _listings(requests: list[tuple[str, int, str]]) -> list[tuple[str, int, str]]:
+    """The referrers lookups the mirror answered with 404: listings, and the
+    fallback tag of a digest whose manifest the log shows the mirror serving
+    from the same repository."""
+    served = {path.partition("?")[0] for path, status, _ in requests if status < 300}
+    return [r for r in requests if r[1] == 404 and (
+        REFERRERS.match(r[0])
+        or (tag := FALLBACK.match(r[0])) and f"{tag[1]}:{tag[2]}" in served)]
+
+
 def misses(log: Path) -> int:
     requests = _requests(log.read_text(errors="replace"))
-    daemon = [r for r in requests if _daemon(r[0], r[2])]
+    listings = _listings(requests)
+    daemon = [r for r in requests if _daemon(r[0], r[2]) and r not in listings]
     if not daemon:
         print(f"{log} records no request from a daemon (in the expected format): no pull "
               "reached the mirror, so the miss check cannot vouch for any", file=sys.stderr)
         return 1
-    listings = [r for r in requests if r[1] == 404 and REFERRERS.match(r[0])]
     deliberate = [r for r in requests if r[1] == 404 and any(p.match(r[0]) for p in DELIBERATE)]
     # Any error answer, not only 404: moby and containerd then try the next
     # endpoint, Docker Hub, and say nothing.

@@ -241,5 +241,5 @@ def _checkout_and_switch(project_name: str, paths: BoxPaths, req: GitDeploy,
         manifest = validate_release_tree(paths.project_dir(project_name), project_name,
                                          paths, req.component)
     except IntakeError as e:
-        return report_left_open(project_name, paths, txn, tree_req, str(e), e.exit_code)
+        return report_left_open(project_name, paths, txn, tree_req, e.problem, e.exit_code)
     return switch_and_close(project_name, paths, replace(tree_req, manifest=manifest), txn)

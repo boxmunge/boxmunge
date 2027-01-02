@@ -21,6 +21,8 @@ from tests.readiness_helpers import tree_state
 from tests.userns_helpers import ready_box
 from tests.test_plugin_lifecycle import Backend
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 HOST = "auth.example.com"
 PIN = ui_enable.StarterPin("registry.example.com/plugins/dashboard", "1.2.3",
                           "https://token.actions.githubusercontent.com", "^publisher$", "example/dashboard")
@@ -689,7 +691,8 @@ def test_retained_legacy_operate_needs_no_access_confirmation(box, published, mo
 def test_ui_enable_recreates_absent_consent_on_successful_rerun(box, published):
     from boxmunge.plugin_access import BoxConsent
     ui_cmd.run(["enable", HOST], box)
-    (box.config / "plugin-access.yml").unlink()
+    box.access_file.unlink()
+    box.access_marker.unlink()
     ui_cmd.run(["enable", HOST], box)
     # A rerun recreates the file empty; only a first enable or --all-projects joins.
     assert BoxConsent.load(box).entries == {}

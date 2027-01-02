@@ -40,6 +40,9 @@ def send_nightly(paths):
     """One daily batch, never a per-action notification or phone approval."""
     import os
     if os.geteuid() != root_state.OWNER:
+        from boxmunge.access import caller
+        if caller.is_deploy_session(os.environ) and not caller.calling_session(paths).is_owner:
+            raise PermissionError("The approval digest is sent by the box's timer or its owner.")
         from boxmunge.api.local_rpc import Client
         Client().call("operator", {"operation": "digest", "value": ""})
         return

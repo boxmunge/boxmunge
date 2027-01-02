@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_FILTERED, SCOPE_PROJECT
 from boxmunge.api.actions._common import (
     AUTOFIXING_SCHEMA, PATCH_RECORD_SCHEMA, PROJECT_PARAM, QUARANTINE_SCHEMA, autofix_view,
     deployed_project, project_not_found, project_path, quarantine_view,
@@ -211,20 +212,20 @@ def _inbox_list(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 ACTIONS = (
     Action(
-        name="project.get", tier=Tier.OBSERVE,
+        name="project.get", tier=Tier.OBSERVE, scope=SCOPE_PROJECT,
         summary="One project: lifecycle state, health, deploy history, staging, "
                 "pause, quarantine, autofix patches and, for a git project, its manifest path.",
         params=obj({"project": PROJECT_PARAM}), result=PROJECT_VIEW,
         handler=_project_get, mcp=True,
     ),
     Action(
-        name="project.health", tier=Tier.OBSERVE,
+        name="project.health", tier=Tier.OBSERVE, scope=SCOPE_PROJECT,
         summary="Run the project's smoke checks now and report the worst result.",
         params=obj({"project": PROJECT_PARAM}), result=CHECK_RESULT,
         handler=_project_health, cli="check", mcp=True, risk=Risk.LOW,
     ),
     Action(
-        name="inbox.list", tier=Tier.OBSERVE,
+        name="inbox.list", tier=Tier.OBSERVE, scope=SCOPE_FILTERED,
         summary="Bundles uploaded to the inbox and not yet deployed, newest first.",
         params=obj({"project": PROJECT_PARAM}, optional=("project",)),
         result=obj({"bundles": arr(BUNDLE)}), handler=_inbox_list,

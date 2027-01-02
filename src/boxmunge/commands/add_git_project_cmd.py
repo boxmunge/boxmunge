@@ -29,6 +29,7 @@ from boxmunge.project_identity import check_project_identity, register_project_i
 from boxmunge.intake import scripts_problems
 from boxmunge.log import log_operation
 from boxmunge.manifest import ManifestError, validate_manifest
+from boxmunge.name_clash import told
 from boxmunge.project_registry import add_project, check_new_name, is_registered
 from boxmunge.safe_text import without_credentials
 from boxmunge.state import StateError, read_state
@@ -43,7 +44,8 @@ def run_add_git_project(
     name: str, repo_url: str, paths: BoxPaths, ref: str | None = None,
     manifest: str = DEFAULT_MANIFEST,
 ) -> int:
-    """Create a new project from a git repository. Returns 0 on success."""
+    """Create a new project from a git repository. Returns 0 on success, 1 when
+    it was refused, or was created but not enrolled (add_project)."""
     project_dir = paths.project_dir(name)
 
     if project_dir.exists() and (project_dir / "manifest.yml").exists():
@@ -76,9 +78,7 @@ def run_add_git_project(
 
     try:
         register_project_identity(name, written.get("id", ""), paths)
-        if not target.is_default:
-            _warn_nested_compose(name, project_dir, sha, target, written, paths)
-        add_project(name, paths)
+        enrolled = add_project(name, paths)
     except (ValueError, StateError, OSError) as e:
         # The target is recorded: project-add finishes the registration.
         print(f"ERROR: Project '{name}' was created from {shown_url} but not registered: "
@@ -89,10 +89,12 @@ def run_add_git_project(
     log_operation("add-git-project", f"Added git project from {shown_url}{shown_target}",
                   paths, project=name)
     print(f"Project '{name}' created from {shown_url}{shown_target}.")
+    if not target.is_default:
+        _warn_nested_compose(name, project_dir, sha, target, written, paths)
     _print_env_notes(name, project_dir / "repo", target)
     print(f"  Run 'prod-deploy {name}' to deploy its first release; stage the releases "
           f"after it.")
-    return 0
+    return 0 if enrolled else 1
 
 
 def _clone_and_link(name: str, repo_url: str, shown_url: str, target: GitTarget,
@@ -237,7 +239,7 @@ def _warn_nested_compose(name: str, project_dir: Path, sha: str, target: GitTarg
         manifest = at_current_schema(written, project_dir / "manifest.yml")
         check_release_compose(project_dir, name, paths, manifest)
     except (ComposeSecurityError, ManifestError) as e:
-        print(f"  WARN: {e}. prod-deploy refuses the project until it is fixed.")
+        print(f"  WARN: {told(e)}. prod-deploy refuses the project until it is fixed.")
 
 
 def _print_env_notes(name: str, repo_dir: Path, target: GitTarget) -> None:

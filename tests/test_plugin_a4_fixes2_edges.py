@@ -3,53 +3,38 @@
 import json
 
 import pytest
-import yaml
 
 from boxmunge import plugin_policy, plugin_redeploy  # noqa: F401 (load scanner before lifecycle stubs)
 from boxmunge.commands.plugin_cmd import run
 from boxmunge.plugin_access import BoxConsent
-from boxmunge.plugin_consent_snapshot import publish
+from boxmunge.plugin_consent_snapshot import publish, publish_all
 from boxmunge.plugin_root_flags import RootFlags
 from tests.test_plugin_access_cmd import owner as owner_fixture
-from tests.test_plugin_a4_fixes2 import source_install
+from tests.test_plugin_a4_fixes2 import record_notices, source_install
 from tests.test_plugin_consent_snapshot import active
-from tests.test_plugin_grant_migration import migration as migration_fixture, registration
 from tests.test_plugin_lifecycle import install, manager as manager_fixture
 from tests.test_plugin_supply_chain import scanner as scanner_fixture, source_plugin as source_plugin_fixture, kev
 
 owner = owner_fixture
-migration = migration_fixture
 manager = manager_fixture
 scanner = scanner_fixture
 source_plugin = source_plugin_fixture
 
 
-def test_invalid_registry_line_warns_without_blocking_migration(paths, migration, monkeypatch):
+def test_an_invalid_registry_line_is_named(paths, owner):
     active(paths)
     (paths.state / 'projects.txt').write_text('../stray\nshop\n')
-    monkeypatch.setattr(migration, 'publish', publish)
-    lines = migration.migrate_grants(paths)
+    lines = publish_all(paths)
     assert any(line.startswith('WARNING: ../stray:') for line in lines)
     # The real publisher refuses the bad registry independently, and is isolated too.
     assert any(line.startswith('WARNING: shop:') for line in lines)
-    assert (paths.state / migration.MARKER).exists()
 
 
-def test_new_install_placeholder_is_not_a_legacy_grant_change(paths, migration):
-    registration(paths, {'shop': 'observe'})
-    migration.migrate_grants(paths)
-    doc = yaml.safe_load((paths.config / 'plugins.yml').read_text())
-    doc['plugins']['new-plugin'] = dict(revision='new', grant={'new-plugin': 'observe'},
-                                      host='new.example.com', uid=62001, phase='active')
-    (paths.config / 'plugins.yml').write_text(yaml.safe_dump(doc))
-    assert migration.migrate_grants(paths) == []
-
-
-def test_project_snapshot_resolves_missing_migrated_grant_notice(paths, migration, monkeypatch):
+def test_project_snapshot_resolves_missing_migrated_grant_notice(paths, owner, monkeypatch):
     from boxmunge.health_checks.plugin_access import check_plugin_access
-    registration(paths, {'shop': 'observe'})
-    (paths.state / 'projects.txt').write_text('')
-    migration.migrate_grants(paths)
+    BoxConsent.create_empty(paths)
+    record_notices(paths, 'WARNING: dashboard: grant on nonexistent project shop not migrated; '
+                   'add explicit consent after registering the project.')
     active(paths, {'allow': {'dashboard': 'observe'}})
     publish(paths, 'shop')
     monkeypatch.setattr('boxmunge.plugin_store.installed', lambda _: {'dashboard': object()})

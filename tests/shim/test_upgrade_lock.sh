@@ -43,7 +43,7 @@ for held in "${ROOT_LOCKS[@]}"; do
     PATH="$FAILVISUDO:$PATH" run_shim target 1.2.3
     expect 1 "Another upgrade is in progress" "target refuses while $held is held"
     run_shim check-probation
-    expect 0 "Another upgrade is in progress; skipping" "check-probation skips while $held is held"
+    expect 0 "the probation check waits for its next turn" "check-probation skips while $held is held"
     exec 7>&-
     PATH="$FAILVISUDO:$PATH" run_shim target 1.2.3
     expect 1 "failed visudo" "target proceeds once $held is released"
@@ -109,11 +109,11 @@ record_bm_log
 mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
 echo 10 > "$BOXMUNGE_ROOT/upgrade-root/lock-skips"
 PATH="$BUSYLOCK:$PATH" run_shim check-probation
-expect 0 "skipping (11 in a row: upgrade.lock is held)" "a skip is counted"
+expect 0 "next turn (11 in a row)" "a skip is counted"
 [[ "$(cat "$BOXMUNGE_ROOT/calls" 2>/dev/null)" != *"bm_log error"* ]] && pass "eleven skips are not an error yet" \
     || fail "logged too early: $(cat "$BOXMUNGE_ROOT/calls")"
 PATH="$BUSYLOCK:$PATH" run_shim check-probation
-expect 0 "skipping (12 in a row" "the twelfth skip is counted"
+expect 0 "next turn (12 in a row)" "the twelfth skip is counted"
 [[ "$(cat "$BOXMUNGE_ROOT/calls" 2>/dev/null)" == *"bm_log error check-probation could not take upgrade.lock 12 times in a row"*"lslocks"* ]] \
     && pass "an hour of skips is an error naming how to find the holder" || fail "not logged: $(cat "$BOXMUNGE_ROOT/calls" 2>/dev/null)"
 run_shim check-probation

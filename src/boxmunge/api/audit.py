@@ -10,6 +10,12 @@ Refusals record no parameters: they were never validated, so nothing in
 them is known to be safe to log. Accepted and outcome records carry the
 parameters with every schema property marked `secret` replaced by
 "<redacted>".
+
+`principal` is who asked. A session with an identity adds its key
+(`credential`), its route (`via`) and the `client` name it gave; `project` is
+the project's id and name; `approver` and `receipt` name an approval; and
+`executor` is the service that did the work, when it was not the caller's own
+process. Each is present only when known, so a reader takes lines without them.
 """
 from __future__ import annotations
 
@@ -70,7 +76,10 @@ class AuditLog:
 def audit_record(principal_id: str, action: str, outcome: str, *,
                  params: dict[str, Any] | None = None,
                  code: str | None = None, message: str | None = None,
-                 job: str | None = None) -> dict[str, Any]:
+                 job: str | None = None, via: str | None = None,
+                 credential: str | None = None, client: str | None = None,
+                 project: dict[str, str] | None = None, approver: str | None = None,
+                 receipt: str | None = None, executor: str | None = None) -> dict[str, Any]:
     """One audit line. *params* must already be redacted."""
     if outcome not in OUTCOMES:
         raise ValueError(f"unknown audit outcome {outcome!r}")
@@ -81,13 +90,10 @@ def audit_record(principal_id: str, action: str, outcome: str, *,
         "outcome": outcome,
         "params": params,
     }
-    if code is not None:
-        record["code"] = code
-    if message is not None:
-        record["message"] = message
-    if job is not None:
-        record["job"] = job
-    return record
+    optional = {"code": code, "message": message, "job": job, "via": via,
+                "credential": credential, "client": client, "project": project,
+                "approver": approver, "receipt": receipt, "executor": executor}
+    return record | {key: value for key, value in optional.items() if value is not None}
 
 
 def redact(schema: dict[str, Any], value: Any) -> Any:

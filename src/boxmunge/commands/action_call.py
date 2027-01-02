@@ -7,9 +7,11 @@ MCP tool and the API return the same checked result.
 from __future__ import annotations
 
 import sys
+from functools import partial
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from boxmunge.fs_walk import running_as_root
+from boxmunge.access import caller, store
+from boxmunge.access.session import SessionRefused
 
 if TYPE_CHECKING:
     from boxmunge.api.principal import Principal
@@ -19,9 +21,14 @@ if TYPE_CHECKING:
 EXIT_USAGE = 2
 
 
-def operator_principal() -> Principal:
-    from boxmunge.api.principal import Principal
-    return Principal.operator("supervisor" if running_as_root() else "ssh")
+def session_principal(paths: BoxPaths) -> Principal:
+    """Whoever runs this command, asked now. Prints why and exits when the
+    session has no identity."""
+    try:
+        return caller.calling_principal(paths)
+    except SessionRefused as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 def call_action(name: str, params: dict[str, Any], paths: BoxPaths,
@@ -32,7 +39,7 @@ def call_action(name: str, params: dict[str, Any], paths: BoxPaths,
     from boxmunge.api.host import LiveHost
     from boxmunge.api.invoke import Invoker
     invoker = Invoker(build_registry(), paths, LiveHost(paths),
-                      AuditLog(paths.audit_log, create=False))
+                      AuditLog(paths.audit_log, create=False), access=partial(store.load_view, paths))
     return invoker.invoke(name, params, principal).data
 
 
@@ -70,10 +77,11 @@ def forbidden_exit_code(why: str) -> int:
 
 def mcp_result(name: str, params: dict[str, Any], paths: BoxPaths) -> dict[str, Any]:
     """An MCP tool's answer: the action's data, or its error as a message."""
-    from boxmunge.api.principal import Principal
     from boxmunge.api.result import ActionError
     try:
-        data = call_action(name, params, paths, Principal.agent("mcp-serve"))
+        data = call_action(name, params, paths, caller.mcp_principal(paths))
+    except SessionRefused as e:
+        return {"success": False, "exit_code": 1, "data": {}, "messages": [f"ERROR: {e}"]}
     except ActionError as e:
         return {"success": False, "exit_code": error_exit_code(e), "data": {},
                 "messages": [f"ERROR: {e.message}"]}

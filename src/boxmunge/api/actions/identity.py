@@ -14,10 +14,10 @@ agents (MCP). `identity.invite` returns a bearer enrolment link and
 agent. `retire`, `reconcile`, `prune` and `restore` are root commands, not
 actions.
 
-Scope, for the 0.14.1 project credentials: PROJECT_SCOPED actions affect one
-project and take the project lock; REALM_SCOPED actions affect every member
-of a realm. The realm lock is taken by the helper, which owns the realm
-state; the action layer holds no realm lock.
+Scope: an action on one project's identity takes the project lock; an action
+on a realm affects every project that shares it, so its scope is the box. The
+realm lock is taken by the helper, which owns the realm state; the action
+layer holds no realm lock.
 
 The helper's answer is projected field by field. A secret never passes: if
 the helper returns one, the action fails instead of dropping it silently.
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_BOX, SCOPE_PROJECT
 from boxmunge.api.actions._common import deployed_project
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import PrincipalKind, Tier
@@ -40,10 +41,8 @@ ROLE_PATTERN = "[a-z][a-z0-9_-]{0,31}"
 USER_PATTERN = "[0-7][0-9a-hjkmnp-tv-z]{25}"
 TTL_MIN, TTL_MAX = 600, 1_209_600
 _SSH_KINDS = frozenset({PrincipalKind.OPERATOR, PrincipalKind.AGENT})
-
-PROJECT_SCOPED = frozenset({"identity.status", "identity.rotate_secret"})
-REALM_SCOPED = frozenset({"identity.realms", "identity.invite", "identity.members",
-                          "identity.disable", "identity.enable", "identity.reinvite"})
+# A project agent's presets, not these kinds, open an action to it.
+_CALLER_KINDS = _SSH_KINDS | {PrincipalKind.PROJECT_AGENT}
 
 PROJECT: dict[str, Any] = {
     "type": "string", "pattern": "[a-z0-9][a-z0-9-]{0,62}",
@@ -84,7 +83,7 @@ def helper_call(paths: Any, verb: str, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _call(ctx: ActionContext, verb: str, args: dict[str, Any]) -> dict[str, Any]:
-    if ctx.principal.kind not in _SSH_KINDS:
+    if ctx.principal.kind not in _CALLER_KINDS:
         raise ActionError(ErrorCode.UNAVAILABLE, f"Identity commands run over SSH: {cmd_hint('identity ...')}")
     return helper_call(ctx.paths, verb, args)
 
@@ -188,29 +187,29 @@ def _rotate(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 
 def _action(name: str, summary: str, params: dict[str, Any], result: dict[str, Any], handler,
-            *, optional: tuple[str, ...] = (), agent: bool = False, project: bool = False,
-            ) -> Action:
+            *, scope: str, optional: tuple[str, ...] = (), agent: bool = False) -> Action:
     return Action(
-        name=name, tier=Tier.GOVERN, summary=summary, params=obj(params, optional=optional),
-        result=result, handler=handler, locks=("project",) if project else (), cli="identity",
+        name=name, tier=Tier.GOVERN, scope=scope, summary=summary,
+        params=obj(params, optional=optional), result=result, handler=handler,
+        locks=("project",) if scope == SCOPE_PROJECT else (), cli="identity",
         mcp=agent, agent_allowed=agent, risk=Risk.HIGH,
         kinds=_SSH_KINDS if agent else frozenset({PrincipalKind.OPERATOR}))
 
 
 ACTIONS = (
     _action("identity.realms", "List the realms on this box, with their member projects.",
-            {}, REALMS, _read("realms", REALMS, "realms"), agent=True),
+            {}, REALMS, _read("realms", REALMS, "realms"), scope=SCOPE_BOX, agent=True),
     _action("identity.status", "Show a project's realm, client, roles and brand.",
-            {"project": PROJECT}, STATUS, _read("status", STATUS), project=True, agent=True,
-           ),
+            {"project": PROJECT}, STATUS, _read("status", STATUS),
+            scope=SCOPE_PROJECT, agent=True),
     _action("identity.rotate_secret",
             "Rotate a project's OIDC client secret into its identity.env (staging: the "
             "<project>-staging client, into identity-staging.env). The secret is never returned. The previous secret stays valid for an hour unless "
             "revoke_previous is set.",
             {"project": PROJECT, "staging": BOOLEAN, "revoke_previous": BOOLEAN,
              "revoke_sessions": BOOLEAN},
-            ROTATED, _rotate, optional=("staging", "revoke_previous", "revoke_sessions"), project=True,
-           ),
+            ROTATED, _rotate, scope=SCOPE_PROJECT,
+            optional=("staging", "revoke_previous", "revoke_sessions")),
     _action("identity.invite",
             "Create an invite link for a realm. The link is a bearer enrolment link, "
             "returned once.",
@@ -218,21 +217,19 @@ ACTIONS = (
              "realm_admin": BOOLEAN, "ttl_seconds": TTL,
              "name_hint": {"type": "string", "minLength": 1, "maxLength": 64, "secret": True,
                            "description": "Pre-fills the invitee's name; personal data, never audited."}},
-            INVITED, _invite, optional=("roles", "realm_admin", "ttl_seconds", "name_hint"),
-           ),
+            INVITED, _invite, scope=SCOPE_BOX, optional=("roles", "realm_admin", "ttl_seconds", "name_hint")),
     _action("identity.members",
             "List a realm's users and pending invites. Personal data: terminal only.",
-            {"realm": REALM}, MEMBERS, _with_realm("members", MEMBERS)),
+            {"realm": REALM}, MEMBERS, _with_realm("members", MEMBERS), scope=SCOPE_BOX),
     _action("identity.disable", "Disable a realm user: ends their sessions and refresh families.",
             {"realm": REALM, "user_id": USER}, MEMBER_CHANGED,
-            _with_realm("disable", MEMBER_CHANGED)),
+            _with_realm("disable", MEMBER_CHANGED), scope=SCOPE_BOX),
     _action("identity.enable", "Enable a disabled realm user.",
             {"realm": REALM, "user_id": USER}, MEMBER_CHANGED,
-            _with_realm("enable", MEMBER_CHANGED)),
+            _with_realm("enable", MEMBER_CHANGED), scope=SCOPE_BOX),
     _action("identity.reinvite",
             "Reissue a realm user's enrolment: removes their passkeys, ends their sessions "
             "and returns a new invite link, once.",
             {"realm": REALM, "user_id": USER, "ttl_seconds": TTL}, REINVITED,
-            _with_realm("reinvite", REINVITED), optional=("ttl_seconds",),
-           ),
+            _with_realm("reinvite", REINVITED), scope=SCOPE_BOX, optional=("ttl_seconds",)),
 )

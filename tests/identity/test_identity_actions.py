@@ -135,13 +135,13 @@ def run(paths, name, params, principal=None):
 def test_every_action_is_operator_govern_and_scoped() -> None:
     got = {a.name for a in REGISTRY.actions() if a.name.startswith("identity.")}
     assert got == {f"identity.{n}" for n in NAMES}
-    assert got == identity.PROJECT_SCOPED | identity.REALM_SCOPED
     for name in got:
         action = REGISTRY.get(name)
         assert action.tier is Tier.GOVERN and not action.supervisor_only and not action.job
-        assert (name in identity.PROJECT_SCOPED) == ("project" in action.locks)
-        assert ("project" in action.params["properties"]) == (name in identity.PROJECT_SCOPED)
-        assert (name in identity.REALM_SCOPED - {"identity.realms"}) == ("realm" in action.params["properties"])
+        project = name in {"identity.status", "identity.rotate_secret"}
+        assert action.scope == ("project" if project else "box")
+        assert project == ("project" in action.locks) == ("project" in action.params["properties"])
+        assert ("realm" in action.params["properties"]) == (not project and name != "identity.realms")
 
 
 def test_root_commands_are_not_actions() -> None:

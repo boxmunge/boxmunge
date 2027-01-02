@@ -8,8 +8,9 @@ anything outside this list) refuses the rebuild, since rebuilding would bless it
 
 INSTALLER_WRITES is derived from install.sh and bootstrap/*.sh; `*` matches
 within one path segment (in NOT_REWRITTEN, anything). tests/test_aide_paths.py reads those scripts and fails
-when one names an /etc or /usr/local/bin path that is neither covered here nor in
-NOT_REWRITTEN, so the list cannot drift. No broad /etc prefixes: a directory is
+when one names an /etc, /usr/local/bin or /var/lib/boxmunge path that is neither covered
+here nor in NOT_REWRITTEN, and checks every path of BoxPaths outside boxmunge's root too
+(Python writes those), so the list cannot drift. No broad /etc prefixes: a directory is
 allowed only as the parent of an allowed file (its mtime changes with it).
 """
 from __future__ import annotations
@@ -37,8 +38,17 @@ INSTALLER_WRITES: tuple[str, ...] = (
     "/etc/profile.d/boxmunge.sh",
     "/etc/cron.daily/boxmunge-*",
     "/etc/ssh/sshd_config.d/*boxmunge*",
+    "/etc/boxmunge",
+    "/etc/boxmunge/ssh/deploy.keys",
+    # the access record (paths.access_state), by name; not the copies a repair keeps
+    "/var/lib/boxmunge/access",
+    "/var/lib/boxmunge/access/migrated",
+    "/var/lib/boxmunge/access/access-tombstones.jsonl",
+    "/var/lib/boxmunge/access/requests.jsonl",
+    "/var/lib/boxmunge/access/downgraded.yml",  # what a rollback to 0.14.0 put aside
     "/etc/fail2ban/jail.local",
     "/etc/fail2ban/jail.d/boxmunge-*",
+    "/etc/fail2ban/jail.d/zz-boxmunge-trusted.local",
     "/etc/aide/aide.conf.d/90_boxmunge*",
     # CrowdSec: boxmunge's own files, the hub items it installs or removes, and what it edits
     "/etc/crowdsec/acquis.yaml",
@@ -116,10 +126,57 @@ CACHES: tuple[str, ...] = (
     "/dev/disk/by-diskseq",
 )
 
-_GLOBS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in pattern) + r"\Z")
-          for pattern in INSTALLER_WRITES]
-_PARENTS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in posixpath.dirname(pattern)) + r"\Z")
-            for pattern in INSTALLER_WRITES] + [re.compile(re.escape(posixpath.dirname(c)) + r"\Z") for c in CACHES]
+# What a running system rewrites by itself, so its content differs on every box that
+# has been up for a while or has restarted since its database was made. The rebuild
+# accepts it; the daily check still watches it. Trees: gone at a restart, or logs
+# (nothing runs from them). What outlives a restart is named, and is data that nothing
+# runs, with one exception: AppArmor loads our compiled profiles from its cache, and
+# every release that changes a profile writes them. cloud-init's obj.pkl is loaded as
+# code at boot, so aide_rebaseline accepts it only as the last boot left it.
+RUNTIME_TREES: tuple[str, ...] = ("/run", "/dev", "/var/log")
+RUNTIME_FILES: tuple[str, ...] = (
+    "/var/lib/systemd/timers/stamp-*",
+    "/var/lib/aide",
+    "/var/lib/aide/aide.db.new",
+    "/var/lib/aide/aide.db.boxmunge-new",
+    "/var/lib/aide/.boxmunge-aide-*.conf",
+    "/var/lib/aide/10_aide_rootrules_cache",
+    "/var/cache/apparmor/*",             # the directory per kernel feature set
+    "/var/cache/apparmor/*/boxmunge-*",  # our own profiles, compiled
+    "/var/lib/cloud/data/status.json",
+    "/var/lib/cloud/instances/*/boot-finished",
+    # The processed form of the data beside each: written at every boot, never run.
+    "/var/lib/cloud/instances/*/user-data.txt.i",
+    "/var/lib/cloud/instances/*/vendor-data.txt.i",
+    "/var/lib/cloud/instances/*/vendor-data2.txt.i",
+    # The private /tmp systemd makes for a service (PrivateTmp) at each start and removes
+    # at its stop: the two directories alone, never a file in them.
+    "/tmp/systemd-private-*-*.service-*",
+    "/tmp/systemd-private-*-*.service-*/tmp",
+    "/var/tmp/systemd-private-*-*.service-*",
+    "/var/tmp/systemd-private-*-*.service-*/tmp",
+    # What Debian's two daily apt jobs write with nothing installed: the package lists, apt's
+    # index of them, downloaded packages, and the jobs' lock, stamps and held-back list. apt
+    # reads these when it installs. dpkg's own records (/var/lib/dpkg) are never accepted:
+    # they hold scripts root runs, and the checksums aide_packages goes by.
+    "/var/lib/apt/daily_lock",
+    "/var/lib/apt/periodic/*-stamp",
+    "/var/lib/apt/lists/*",
+    "/var/lib/apt/lists/auxfiles/*",
+    "/var/cache/apt/pkgcache.bin",
+    "/var/cache/apt/srcpkgcache.bin",
+    "/var/cache/apt/archives/*.deb",
+    "/var/lib/unattended-upgrades/kept-back",
+)
+
+
+def _glob(pattern: str) -> re.Pattern[str]:
+    return re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in pattern) + r"\Z")
+
+
+_GLOBS = [_glob(pattern) for pattern in INSTALLER_WRITES]
+_RUNTIME = [_glob(pattern) for pattern in RUNTIME_FILES]
+_PARENTS = [_glob(posixpath.dirname(pattern)) for pattern in INSTALLER_WRITES] + [re.compile(re.escape(posixpath.dirname(c)) + r"\Z") for c in CACHES]
 
 
 def installer_writes(path: str) -> bool:
@@ -127,3 +184,10 @@ def installer_writes(path: str) -> bool:
     directory directly holding one (or holding one of the CACHES)."""
     path = path.rstrip("/")
     return any(rx.match(path) for rx in _GLOBS) or any(rx.match(path) for rx in _PARENTS)
+
+
+def runtime_state(path: str) -> bool:
+    """Whether a running system rewrites `path` by itself (RUNTIME_TREES, RUNTIME_FILES)."""
+    path = path.rstrip("/")
+    return (any(path == tree or path.startswith(f"{tree}/") for tree in RUNTIME_TREES)
+            or any(rx.match(path) for rx in _RUNTIME))

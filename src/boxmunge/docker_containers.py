@@ -63,6 +63,8 @@ class ProjectContainer:
     # Compose passed it. Every container Docker describes has one; None only
     # in a test double that does not say, and a reader that needs it fails.
     created_from: str | None = None
+    # Docker is between restarts of it: the restart policy keeps bringing it back.
+    restarting: bool = False
 
     @property
     def finished_cleanly(self) -> bool:
@@ -153,6 +155,7 @@ def _container(doc: dict[str, Any], images: dict[str, dict[str, Any]]) -> Projec
         exit_code=None if running else exit_code,
         restart_policy=policy,
         created_from=created_from,
+        restarting=state.get("Restarting") is True,
     )
 
 

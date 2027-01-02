@@ -16,6 +16,8 @@ from boxmunge.plugin_store import PluginStore
 from tests.readiness_helpers import tree_state
 from tests import test_ui_enable as ui_tests
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 HOST, PIN = ui_tests.HOST, ui_tests.PIN
 box, published = ui_tests.box, ui_tests.published   # the ui enable fixtures
 NEW = replace(PIN, version="1.2.4")
@@ -38,7 +40,7 @@ def _entry(box):
 
 def _untouched(box):
     """DNS, auth host, consent and grants: what the update must not change."""
-    return {"auth": ui_config.read(box), "consent": (box.config / "plugin-access.yml").read_bytes(),
+    return {"auth": ui_config.read(box), "consent": box.access_file.read_bytes(),
             "ceremonies": (box.config / "ui-state" / "ui-ceremonies.json").read_bytes(),
             "grant": {k: _entry(box)[k] for k in ("grant", "host", "uid")}}
 

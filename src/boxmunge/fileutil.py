@@ -13,6 +13,11 @@ To rule out deadlock, a process only ever acquires them in this order
    and UI commands). Root's alone (lock_file.root_lock).
 2. ``upgrade-root/container-update.lock``: one ``container-update`` run at
    a time. Root's alone (lock_file.open_root_lock), as only root runs it.
+   ``state/.self-test.lock`` (``self_test_record.run_lock``) comes next: one
+   self-test run at a time, root's or deploy's, held across the canary's own
+   project lock. ``state/.rehearsal.lock`` (``recovery.evidence.run_lock``) is
+   its like for rehearsals, held across ``state/jobs/gate.lock`` and, for a
+   short part of the run, the project's lock. No process takes both.
 3. ``state/<project>.lock`` (``project_lock``): every mutation of one
    project's compose, Caddy, or lifecycle state: deploy, stage, promote,
    unstage, rollback, restore, backup, pause, resume, recover,
@@ -24,7 +29,10 @@ To rule out deadlock, a process only ever acquires them in this order
    (``registry_lock``), ``state/.caddy.lock`` (inside ``caddy_reload``),
    ``state/secrets-locks/*.lock`` (one per
    secrets file, around every write of it), and ``state/jobs/<id>.lock``
-   (one per job, around each write or read of its record). None of them is held while
+   (one per job, around each write or read of its record), and
+   ``state/.self-test-record.lock`` (each write of the last result), and
+   ``state/.kev-lists.lock`` (each change of the known-exploited lists and
+   their withdrawals; waits at most 30 s). None of them is held while
    acquiring any other lock, and none is held across slow work.
 5. The user-namespace migration (``boxmunge-server userns migrate|rollback``,
    root, run by the upgrade shim under ``upgrade.lock``) holds every project
@@ -46,6 +54,10 @@ To rule out deadlock, a process only ever acquires them in this order
    status screen operations take only the latter two, in that order, and
    re-read the active grant under the screen lock. Ceremony locks are never
    held while acquiring the screen lock.
+8. ``config/ui-state/plugin-access.lock`` (``access.store.consent_lock``)
+   covers the access file and its tombstones. Root's alone, not re-entrant,
+   and innermost: it is taken inside ``upgrade.lock``, ``plugins.lock`` or a
+   project lock, and no other lock but the audit log's own is acquired while holding it.
 
 Gating checks (paused, quarantined, monitor-stopped) that decide whether a
 project may be mutated are made *after* taking the project lock, so a

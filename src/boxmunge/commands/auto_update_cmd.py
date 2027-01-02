@@ -6,8 +6,9 @@ Security releases are always applied. Non-breaking releases (wire class
 applied unless boxmunge.yml sets ``auto_update.breakfix: false``. A
 breaking release is never applied here (nor a historical ``feature`` one),
 and neither is any release across a breaking release or into a new major
-version. When such a security or non-breaking release is all there is, the
-operator is alerted instead (boxmunge.blocked_update). With
+version. A security release out of reach alerts the operator instead
+(boxmunge.blocked_update); an ordinary one gets a quiet notice
+(boxmunge.manual_update). With
 ``version_check.enabled: false`` it discovers nothing and says so. Every run also checks
 that OS security updates are arriving and alerts when they are not
 (boxmunge.os_update_alert).
@@ -21,6 +22,7 @@ and blocklisting identically for every class. Run by a systemd timer every
 
 import os
 import sys
+from collections.abc import Callable
 
 from boxmunge.config import ConfigError, version_check_enabled
 from boxmunge.host_config_alert import load_for_job
@@ -61,6 +63,18 @@ def _lock_skipped(paths: BoxPaths) -> None:
               "Find the holder as supervisor: sudo lslocks | grep upgrade.lock", paths)
 
 
+def _tell(paths: BoxPaths, what: str, record: Callable[..., object], *result: dict) -> None:
+    """One of the run's alerts and records. A failure in it is printed and
+    logged; it never stops the run, which may be about to install a release,
+    nor the alerts after it. So nothing the run decides on comes from here."""
+    try:
+        record(paths, *result)
+    except Exception as e:  # noqa: BLE001 -- reported here; the install goes on whatever it is
+        message = f"Cannot record {what}: {str(e) or type(e).__name__}"
+        print(f"ERROR: {message}", file=sys.stderr)
+        log_error("auto-update", message, paths)
+
+
 def run_auto_update(paths: BoxPaths) -> int:
     """Check for and apply automatic updates. Returns 0 on success.
 
@@ -78,11 +92,14 @@ def run_auto_update(paths: BoxPaths) -> int:
     # `health` is not scheduled, so this timer is where a box notices that
     # its OS updates stopped arriving. Checked first: an upgrade below execs
     # the shim and never returns.
-    record_os_updates(paths, inspect_os_updates())
+    _tell(paths, "whether OS updates arrive", lambda p: record_os_updates(p, inspect_os_updates()))
     # Nothing installs automatically on a pre-release. That is by design, so the
     # run succeeds; the owner is told by one alert, and health keeps warning.
-    from boxmunge.prerelease_notice import alert_prerelease_once
-    on_prerelease = alert_prerelease_once(paths)
+    # Read apart from the alert: without an answer the run ends here.
+    from boxmunge.prerelease_notice import alert_prerelease_once, running_prerelease
+    on_prerelease = running_prerelease(paths) is not None
+    if on_prerelease:
+        _tell(paths, "the alert about a pre-release", alert_prerelease_once)
     try:
         # auto_update and version_check are all this reads, and load_config
         # always checks those: no other setting stops a box upgrading.
@@ -118,16 +135,21 @@ def run_auto_update(paths: BoxPaths) -> int:
         log_error("auto-update", str(e), paths)
         return 1
     action = result.get("action")
-    record_discovery(paths, result)
+    _tell(paths, "the version-check service's answer", record_discovery, result)
     if action in ("upgrade", "up_to_date", "blocklisted"):
-        record_manual(paths, result)
-        record_blocklisted(paths, result)
+        _tell(paths, "the release this box's blocklist holds back", record_blocklisted, result)
 
     if result.get("endpoint_error"):
         print(f"WARNING: version-check endpoint not used ({result['endpoint_error']}); "
               "discovered via GitHub releases instead.", file=sys.stderr)
         log_warning("auto-update", "Version-check endpoint not used; fell back to GitHub",
                     paths, detail={"endpoint_error": result["endpoint_error"]})
+
+    if result.get("track_error"):
+        print(f"WARNING: version-check answer: {result['track_error']}; not naming the "
+              "release track.", file=sys.stderr)
+        log_warning("auto-update", f"Version-check answer: {result['track_error']}; not naming "
+                    "the release track", paths)
 
     if result.get("held"):
         held = ", ".join(result["held"])
@@ -139,10 +161,13 @@ def run_auto_update(paths: BoxPaths) -> int:
 
     if action == "up_to_date":
         print(f"No {scope} updates available.")
-        record_blocked(paths, result)
-        return 0
-    if action == "blocklisted":  # said, logged and alerted by record_blocklisted
-        record_blocked(paths, result)
+    # On every run that knows: also before an install, which never returns and
+    # may be refused each time, and with an error that came after the answer.
+    if "blocked" in result:
+        _tell(paths, "the security release out of reach", record_blocked, result)
+    if action in ("up_to_date", "blocklisted"):  # a blocklisted one is said by record_blocklisted
+        # Last, and only when nothing is installed: it is the quiet one.
+        _tell(paths, "the notice about a manual upgrade", record_manual, result)
         return 0
     if action == "error":
         msg = result.get("message", "unknown")

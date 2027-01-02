@@ -18,6 +18,7 @@ from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.paths import BoxPaths
 from boxmunge.tls_log import CUT, TEXT_MAX, WITHHELD
+from tests.access_helpers import put_access
 from tests.api.fakes import StubHost, make_invoker
 from tests.test_domain_index import deploy
 
@@ -117,8 +118,10 @@ def test_an_unreadable_staged_manifest_also_stops_the_wildcard(paths) -> None:
     assert _call(paths, {"project": "wild"}, log=f"{staged}\n{hello}")["entries"] == []
 
 
+@pytest.mark.usefixtures("owner_session")
 def test_the_cli_warns_when_the_projects_own_staged_manifest_is_unreadable(
         paths, monkeypatch, capsys) -> None:
+    put_access(paths)
     deploy(paths, "shop", ["example.com"])
     paths.project_staging_caddy_site("shop").write_text("staging site\n")
     monkeypatch.setattr(BoxPaths.__init__, "__defaults__", (paths.root,))

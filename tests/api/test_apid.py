@@ -324,8 +324,19 @@ API_FRONTENDS = frozenset({
     "commands/tls_log_cmd.py",  # tls-log: project.tls_log via action_call
     "commands/supply_chain_decide.py",  # supply-chain pin/unpin/approve/...: decisions for the CLI and MCP
     "shell.py",  # refuses `job run` of a supervisor_only action (registry lookup only)
+    "access/granting.py", "access/approving.py",  # access given, ended and approved: recorded in the action audit log
+    "access/requests.py",  # the audit log's canonical JSON for request records
+    "commands/access_cmd.py", "commands/access_helper_cmd.py",  # AuditError as a message, not a trace
+    "access/session.py",  # who a session is, as the principal its audit entries and jobs name
+    "access/repair.py",  # a repair of the tombstone file is recorded in the action audit log
+    "access/caller.py",  # who is calling, for every command and MCP call (Principal only)
+    "access/secret_audit.py",  # secret reads of a project key are recorded in the action audit log
+    "commands/scoped_views.py",  # a project key's own jobs, inbox and log (JobStore, read only)
+    "release_pin.py",  # a pinned release is compared with the plans' state token
+    "commands/release_check.py",  # a project key's release check: the release plans' policy comparison
+    "access/downgrade.py",  # force-target: finished job records made readable for the older release
+    "commands/staging_teardown_cmd.py",  # the same, in every other rollback
     "userns/offsite_ack.py",  # migrating without an off-site backup: recorded in the audit log
-    "plugin_grant_migration.py",  # reads the action registry to name the operations legacy operate loses
 })
 
 

@@ -19,8 +19,10 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from boxmunge.access.presets import ACTION_SCOPES, SCOPE_PROJECT
 from boxmunge.api.context import ActionContext
 from boxmunge.api.param_tiers import tier_rule_problem
+from boxmunge.api.project_scope import preset_refusal
 from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal, supervisor_refusal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk
@@ -39,6 +41,9 @@ ParamCheck = Callable[[dict[str, Any]], "str | None"]
 class Action:
     name: str
     tier: Tier
+    # What it touches (access.presets): "project" takes a project, "filtered"
+    # narrows its result to the caller's projects, "box" is the owner's.
+    scope: str
     summary: str
     params: dict[str, Any]
     result: dict[str, Any]
@@ -95,6 +100,8 @@ class Registry:
             raise RegistryError(f"{name}: registered twice")
         if not isinstance(action.tier, Tier):
             raise RegistryError(f"{name}: tier must be a Tier")
+        if action.scope not in ACTION_SCOPES:
+            raise RegistryError(f"{name}: scope must be one of {', '.join(sorted(ACTION_SCOPES))}")
         if not isinstance(action.risk, Risk) and not callable(action.risk):
             raise RegistryError(f"{name}: risk must be a Risk")
         if action.kinds is not None and (not action.kinds or any(not isinstance(k, PrincipalKind) for k in action.kinds)):
@@ -122,6 +129,10 @@ class Registry:
             raise RegistryError(f"{name}: unknown lock(s): {', '.join(unknown)}")
         if "project" in action.locks and "project" not in action.params.get("required", []):
             raise RegistryError(f"{name}: the project lock needs a required 'project' parameter")
+        if action.scope == SCOPE_PROJECT and "project" not in action.params.get("required", []):
+            raise RegistryError(f"{name}: project scope needs a required 'project' parameter")
+        if "project" in action.locks and action.scope != SCOPE_PROJECT:
+            raise RegistryError(f"{name}: the project lock needs project scope")
         if action.agent_allowed and action.tier is not Tier.GOVERN:
             raise RegistryError(f"{name}: agent_allowed applies to govern actions only")
         if action.supervisor_only and (action.tier is not Tier.GOVERN or action.agent_allowed):
@@ -143,6 +154,8 @@ class Registry:
         return tuple(self._actions[name] for name in sorted(self._actions))
 
     def available_to(self, principal: Principal) -> tuple[Action, ...]:
+        if principal.kind is PrincipalKind.PROJECT_AGENT:
+            return tuple(a for a in self.actions() if preset_refusal(principal, a) is None)
         return tuple(
             a for a in self.actions()
             if refusal(principal, a.tier, agent_allowed=a.agent_allowed) is None

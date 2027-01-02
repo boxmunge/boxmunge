@@ -125,6 +125,18 @@ class BoxPaths:
         # Mounted read-only into the system container at /config/rclone.
         self.rclone_config_dir = self.config / "rclone"
         self.rclone_config = self.rclone_config_dir / "rclone.conf"
+        # The access file, and root's directory for its revocations. The
+        # directory is outside config/ and state/, so that no stash, backup or
+        # restore can bring an older one back (access.store).
+        self.access_file = self.config / "access.yml"
+        self.access_state = (Path("/var/lib/boxmunge/access") if root == DEFAULT_ROOT
+                             else root / "access-state")
+        self.access_tombstones = self.access_state / "access-tombstones.jsonl"
+        self.access_marker = self.access_state / "migrated"
+        self.access_requests = self.access_state / "requests.jsonl"
+        # The owner's keys, as sshd reads them (access.keys_file).
+        self.deploy_keys = (Path("/etc/boxmunge/ssh/deploy.keys") if root == DEFAULT_ROOT
+                            else root / "etc-ssh" / "deploy.keys")
         self.version_file = self.config / "version"
         self.system = root / "system"
         self.system_compose = self.system / "compose.yml"
@@ -195,6 +207,8 @@ class BoxPaths:
         # journal lives there too.
         self.upgrade_root = root / "upgrade-root"
         self.upgrade_lock = self.upgrade_root / "upgrade.lock"
+        # The start of the weekly self-test the shim last stopped (self_test_stop).
+        self.self_test_stopped = self.upgrade_root / "self-test-stopped"
         self.userns_journal = self.upgrade_root / "userns-migration.json"
         # Root's record of each version an upgrade blocklisted, and of the
         # last alert about a release auto-update skips for being blocklisted
@@ -233,6 +247,8 @@ class BoxPaths:
         self.regen_pending = self.upgrade_root / "regen-pending.json"
         # What the one-off AIDE rebaseline did (aide_rebaseline).
         self.aide_rebaseline = self.upgrade_root / "aide-rebaseline.json"
+        # There from a fresh install (bootstrap/aide.sh) until AIDE's first database is built.
+        self.aide_first_build = self.upgrade_root / "aide-first-build"
         # Holds the rebaseline GENERATION that ran to a verdict; aide-dropin.sh starts it until then.
         self.aide_rules_written = self.upgrade_root / "aide-rules-written"
         # Snapshots an upgrade could not adopt yet, retried by root's check-all
@@ -247,6 +263,10 @@ class BoxPaths:
         self.kev_withdrawn = self.state / "kev" / "withdrawn.json"
         # What each KEV source last served (cve.kev_source_history).
         self.kev_sources = self.state / "kev" / "sources.json"
+        # Why a known-exploited list was last not refreshed (cve.kev_corrections).
+        self.kev_refresh = self.state / "kev" / "refresh.json"
+        # Held while any of these lists is judged and replaced (cve.kev_lock).
+        self.kev_lists_lock = self.state / ".kev-lists.lock"
         # The optional known-exploited sources beside CISA's (cve.exploited):
         # ENISA's EU KEV and, when the operator opts in, VulnCheck's.
         self.kev_enisa = self.state / "kev" / "enisa.json"
@@ -265,13 +285,16 @@ class BoxPaths:
         self.suppression_notices = self.state / "cve" / "suppression-notices.json"
         # The urgent autofix queue, one entry per project (cve.autofix_queue).
         self.autofix_queue_dir = self.state / "autofix" / "queue"
-        # Last auto-update discovery that installed nothing: any security or
-        # break-fix release it could not install, and the alert sent for it.
+        # Last auto-update discovery that installed nothing: any security
+        # release it could not install, and the alert sent for it.
         self.platform_update_state = self.state / "platform-updates.json"
         self.blocklisted_update_state = self.state / "blocklisted-update.json"
         # The release needing a manual upgrade that auto-update last said so
         # about (boxmunge.manual_update).
         self.platform_manual_update = self.state / "platform-manual-update.json"
+        # The newer release track this box needs a manual upgrade to reach,
+        # and when it was last announced (boxmunge.release_track).
+        self.platform_update_track = self.state / "platform-update-track.json"
         # When auto-update's discovery last got a usable answer from the
         # version-check service, and since when it has been failing.
         self.update_discovery_state = self.state / "update-discovery.json"
@@ -283,12 +306,23 @@ class BoxPaths:
         # snapshot and off-site copy, and the all-projects sync's own record.
         self.backup_state = self.state / "backup"
         self.backup_sync_state = self.state / "backup-sync.json"
+        # Rehearsals (boxmunge.recovery): each project's record, the box's
+        # and the projects' switches for the weekly run, the lock one run holds, and the runs' own copies.
+        self.recovery_state = self.state / "recovery"
+        self.rehearsal_schedule = self.state / "rehearsal-schedule.json"
+        self.rehearsal_lock = self.state / ".rehearsal.lock"
+        self.rehearsal_runs = self.state / "rehearsal"
         # Hosts without a valid certificate, since when, and when alerted (cert_watch).
         self.cert_watch_state = self.state / "cert-watch.json"
         # When `certs retry` last forced a Caddy reload, and for which project:
         # one cooldown for the box, as the reload is box-wide (certs_retry).
         self.certs_retry_state = self.state / "certs-retry.json"
         self.certs_retry_lock = self.state / ".certs-retry.lock"
+        # The self-test's last result, the lock on a whole run, and the short
+        # lock around each write of the result (self_test_record).
+        self.self_test_state = self.state / "self-test.json"
+        self.self_test_lock = self.state / ".self-test.lock"
+        self.self_test_record_lock = self.state / ".self-test-record.lock"
         # When notify() last logged that no alert channel is configured.
         self.alerts_unconfigured_state = self.state / "alerts-unconfigured.json"
         # Each alert channel's last attempt (alert_channels.status).
@@ -297,6 +331,8 @@ class BoxPaths:
         # approved and seen digests, the operator's decisions, the locks
         # their writers hold, and the trust notices not yet sent.
         self.supply_chain_dir = self.state / "supply-chain"
+        # The base images boxmunge itself pulled for builds (base_pulls).
+        self.base_pulls = self.state / "base-pulls"
         self.supply_chain_govern_dir = self.supply_chain_dir / "locks"
 
     def job_lock(self, job_id: str) -> Path:
@@ -438,6 +474,11 @@ class BoxPaths:
         """A project's newest good snapshot and off-site copy (backup_evidence)."""
         name = _checked(name)
         return self.backup_state / f"{name}.json"
+
+    def project_recovery_state(self, name: str) -> Path:
+        """What a project's rehearsals showed (recovery.evidence)."""
+        name = _checked(name)
+        return self.recovery_state / f"{name}.json"
 
     def project_staging_caddy_site(self, name: str) -> Path:
         name = _checked(name)

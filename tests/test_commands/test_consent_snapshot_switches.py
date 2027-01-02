@@ -16,6 +16,7 @@ from boxmunge.project_registry import add_project, is_registered
 from tests.bundle_helpers import place_bundle
 from tests.txn_helpers import docker_off
 
+END = client.end   # before the suite's stub
 V1, V2 = '2026-10-16T090000000000', '2026-10-16T100000000000'
 
 
@@ -66,15 +67,17 @@ def test_rollback_failure_warning_keeps_success_with_project_lock(paths, refused
     assert 'plugin consent not updated' in capsys.readouterr().err
 
 
-def test_delete_failure_warning_keeps_success_after_deregistration(paths, refused_helper, fake_containers, capsys):
+def test_a_delete_that_cannot_end_access_says_so_and_fails(paths, refused_helper, fake_containers, capsys):
     add_project('myapp', paths)
     deploy(paths, V1)
     refused_helper.clear()
-    with patch('boxmunge.commands.project_delete_cmd.os.geteuid', return_value=0), patch('boxmunge.commands.project_delete_cmd.compose_down'), patch('boxmunge.commands.project_delete_cmd.caddy_reload'), patch('boxmunge.commands.project_delete_cmd.clear_project_consent', side_effect=OSError('cleanup failed')) as clear:
-        assert run_project_delete('myapp', paths, yes=True, force=True) == 0
+    with patch('boxmunge.commands.project_delete_cmd.os.geteuid', return_value=0), patch('boxmunge.commands.project_delete_cmd.compose_down'), patch('boxmunge.commands.project_delete_cmd.caddy_reload'), patch('boxmunge.commands.project_delete_cmd.end_project_access', side_effect=OSError('cleanup failed')) as clear:
+        assert run_project_delete('myapp', paths, yes=True, force=True) == 1
+    assert not is_registered('myapp', paths)
     clear.assert_called_once_with(paths, 'myapp')
     assert refused_helper == []
-    assert f'sudo {paths.bin / "boxmunge-consent-snapshot"} remove myapp' in capsys.readouterr().err
+    assert f'sudo {paths.bin / "boxmunge-consent-snapshot"} remove myapp' in (err := capsys.readouterr().err)
+    assert "Access to 'myapp' has not ended" in err
 
 
 def test_automatic_publication_tracks_deploy_rollback_and_delete(paths, monkeypatch, fake_containers):
@@ -90,6 +93,7 @@ def test_automatic_publication_tracks_deploy_rollback_and_delete(paths, monkeypa
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(client, 'subprocess', SimpleNamespace(
         run=run, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired))
+    monkeypatch.setattr(client, 'end', END)
     add_project('myapp', paths)
     for version, level in [(V1, 'observe'), (V2, 'manage')]:
         manifest = manifest_text(image_users=True).replace('schema_version: 2', 'schema_version: 3')
@@ -147,13 +151,24 @@ def test_deploy_user_delete_removes_snapshot_through_client(paths, monkeypatch, 
     from boxmunge.commands import project_delete_cmd as delete
     add_project('myapp', paths)
     monkeypatch.setattr(delete.os, 'geteuid', lambda: os.getuid() or 1001)
-    with patch.object(client, 'update', return_value=True) as update, \
-            patch.object(delete, 'clear_project_consent', side_effect=PermissionError('needs root')) as clear:
+    with patch.object(client, 'end', return_value=True) as end, \
+            patch.object(delete, 'end_project_access', side_effect=PermissionError('needs root')) as clear:
         assert run_project_delete('myapp', paths, yes=True) == 0
-    update.assert_called_once_with(paths, 'remove', 'myapp')
+    end.assert_called_once_with(paths, 'myapp')
     clear.assert_not_called()
     err = capsys.readouterr().err
-    assert 'consent not cleared' not in err and 'consent not updated' not in err
+    assert 'has not ended' not in err
+
+
+def test_deploy_user_delete_fails_when_access_has_not_ended(paths, monkeypatch, capsys):
+    import os
+    from boxmunge.commands import project_delete_cmd as delete
+    add_project('myapp', paths)
+    monkeypatch.setattr(delete.os, 'geteuid', lambda: os.getuid() or 1001)
+    monkeypatch.setattr(client, 'end', lambda *a: False)
+    assert run_project_delete('myapp', paths, yes=True) == 1
+    assert not is_registered('myapp', paths)
+    assert "Project 'myapp' deleted." in capsys.readouterr().out
 
 
 def test_plain_promote_publishes_snapshot_for_promoted_ref(paths, monkeypatch):

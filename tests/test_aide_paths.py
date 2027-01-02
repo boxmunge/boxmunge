@@ -6,24 +6,29 @@ import fnmatch
 import re
 from pathlib import Path
 
-from boxmunge.aide_paths import INSTALLER_WRITES, NOT_REWRITTEN, installer_writes
+import pytest
+
+from boxmunge.aide_paths import INSTALLER_WRITES, NOT_REWRITTEN, installer_writes, runtime_state
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = [REPO / "install.sh", *sorted((REPO / "bootstrap").glob("*.sh"))]
-PATH_RE = re.compile(r"(?<![\w./-])(/etc|/usr/local/bin)/[A-Za-z0-9_./*{}$-]*")
+PATH_RE = re.compile(r"(?<![\w./-])(/etc|/usr/local/bin|/var/lib/boxmunge)/[A-Za-z0-9_./*{}$-]*")
+# aide-dropin.sh's rules for the access record: regexes, which name no path of their own.
+AIDE_RULE = re.compile(r"/var/lib/boxmunge/\S*\$ [df] \w")
 
 
 def _named_paths() -> dict[str, str]:
-    """Every /etc and /usr/local/bin path a script names (comments skipped), with
-    ${VAR} as `*`, a trailing `/` or `}` or `.` dropped; mapped to the first script naming it."""
+    """Every /etc, /usr/local/bin and /var/lib/boxmunge path a script names (comments and
+    AIDE_RULE lines skipped), with ${VAR} as `*`, a trailing `/` or `}` or `.` dropped; mapped to
+    the first script naming it."""
     found: dict[str, str] = {}
     for script in SCRIPTS:
         for line in script.read_text().splitlines():
-            if line.lstrip().startswith("#"):
+            if line.lstrip().startswith("#") or AIDE_RULE.match(line):
                 continue
             for match in PATH_RE.finditer(line):
                 path = re.sub(r"\$\{[^}]*\}", "*", match.group(0)).rstrip("}/.")
-                if path and path not in ("/etc", "/usr/local/bin"):
+                if path and path not in ("/etc", "/usr/local/bin", "/var/lib/boxmunge"):
                     found.setdefault(path, script.name)
     return found
 
@@ -37,6 +42,16 @@ def test_every_path_the_scripts_name_is_allowed_or_deliberately_not() -> None:
     assert not uncovered, (
         "install.sh/bootstrap name paths that src/boxmunge/aide_paths.py neither allows "
         f"(INSTALLER_WRITES) nor excludes with a reason (NOT_REWRITTEN): {uncovered}")
+
+
+def test_every_path_boxmunge_keeps_outside_its_root_is_allowed() -> None:
+    """The scripts do not name what Python code writes there (the access record, the owner's keys)."""
+    from boxmunge.paths import DEFAULT_ROOT, BoxPaths
+    kept = {name: path for name, path in vars(BoxPaths(DEFAULT_ROOT)).items()
+            if isinstance(path, Path) and not path.is_relative_to(DEFAULT_ROOT)}
+    assert {"access_state", "deploy_keys"} <= set(kept), "BoxPaths no longer holds them as attributes"
+    uncovered = {name: str(path) for name, path in kept.items() if not _covered(str(path))}
+    assert not uncovered, f"src/boxmunge/aide_paths.py does not cover these BoxPaths: {uncovered}"
 
 
 def test_nothing_excluded_is_also_allowed() -> None:
@@ -88,7 +103,7 @@ CACHES_FROZEN = (
 
 def _rules_exclusions(tmp_path) -> list[str]:
     from tests.test_memory_tuning_static import _dropin
-    result, conf, _ = _dropin(tmp_path, BOXMUNGE_AIDE_FRESH="1")
+    result, conf, _ = _dropin(tmp_path, BOXMUNGE_AIDE_RULES_ONLY="1")
     assert result.returncode == 0, result.stderr
     return [line[1:] for line in (conf / "90_boxmunge").read_text().splitlines() if line.startswith("!")]
 
@@ -125,3 +140,67 @@ def test_the_directory_holding_a_cache_is_forgiven_but_nothing_beside_it() -> No
         assert installer_writes(path), path
     for path in ("/root/.docker/config.json", "/root", "/home/deploy", "/home/deploy/.cache/pip", "/dev"):
         assert not installer_writes(path), path
+
+
+ACCESS = "/var/lib/boxmunge/access"
+
+
+def test_the_access_records_own_names_are_the_installers_and_nothing_else_there_is() -> None:
+    from boxmunge.access.migration import earlier_copy
+    from boxmunge.paths import BoxPaths, DEFAULT_ROOT
+    box = BoxPaths(DEFAULT_ROOT)
+    for path in (box.access_state, box.access_state.parent, box.access_marker, box.access_tombstones,
+                 box.access_requests, earlier_copy(box), box.deploy_keys, box.deploy_keys.parent):
+        assert installer_writes(str(path)), path
+    for path in ("/var/lib", "/var/lib/boxmunge/other", "/var/lib/boxmunge-userns", f"{ACCESS}/other",
+                 f"{ACCESS}/migrated.bak", f"{ACCESS}/requests.jsonl/x", "/etc/boxmunge/ssh/other.keys"):
+        assert not installer_writes(path), path
+
+
+def test_the_access_records_runtime_files_keep_their_owner_and_mode_watched(tmp_path) -> None:
+    from tests.test_memory_tuning_static import _dropin
+    _, conf, _ = _dropin(tmp_path, BOXMUNGE_AIDE_RULES_ONLY="1")
+    rules = [line.rsplit(" ", 2) for line in (conf / "90_boxmunge").read_text().splitlines() if line.startswith(ACCESS)]
+    assert [rule[1:] for rule in rules] == [["d", "VarDir"], ["f", "VarFile+ANF"]]
+    def matched(path: str) -> list[str]:
+        return [kind for regex, kind, _ in rules if re.match(regex, path)]
+    assert matched(ACCESS) == ["d"]
+    assert matched(f"{ACCESS}/access-tombstones.jsonl") == matched(f"{ACCESS}/requests.jsonl") == ["f"]
+    for path in ("/var/lib/boxmunge", f"{ACCESS}/migrated", f"{ACCESS}/downgraded.yml", f"{ACCESS}/requests.jsonl.x",
+                 "/etc/boxmunge/ssh/deploy.keys", "/opt/bm/config/access.yml"):
+        assert matched(path) == [], path
+
+
+PRIVATE_TMP = "/tmp/systemd-private-9a972d246eeb4abd8bf772524414132d-boxmunge-apid@1110576.service-gBRpLD"
+
+
+# Accepted by the rebuild because a running system rewrites them; still watched every day.
+@pytest.mark.parametrize("path", [
+    "/run/ufw.lock", "/run/systemd/network/10-netplan-ens3.link", "/dev/char", "/var/log/audit/audit.log.1",
+    "/var/log/aide/aideinit.log", "/var/lib/systemd/timers/stamp-boxmunge-health.timer", "/var/lib/aide/aide.db.new",
+    "/var/cache/apparmor/ac27e0ee.0", "/var/cache/apparmor/ac27e0ee.0/boxmunge-caddy",
+    "/var/lib/cloud/data/status.json", "/var/lib/cloud/instances/box/user-data.txt.i",
+    f"{PRIVATE_TMP}", f"{PRIVATE_TMP}/tmp", f"/var{PRIVATE_TMP}", f"/var{PRIVATE_TMP}/tmp",
+    "/var/lib/apt/daily_lock", "/var/lib/apt/periodic/update-stamp", "/var/lib/apt/periodic/unattended-upgrades-stamp",
+    "/var/lib/apt/lists/deb.debian.org_debian_dists_trixie-updates_InRelease",
+    "/var/lib/apt/lists/auxfiles/_etc_apt_mirrors_debian.list", "/var/cache/apt/pkgcache.bin",
+    "/var/cache/apt/srcpkgcache.bin", "/var/cache/apt/archives/linux-image-amd64_6.12.122-1_amd64.deb",
+    "/var/lib/unattended-upgrades/kept-back"])
+def test_state_a_running_system_rewrites_is_accepted(path) -> None:
+    assert runtime_state(path) and not installer_writes(path)
+
+
+@pytest.mark.parametrize("path", [
+    "/running", "/var/logs/x", "/var/lib", "/var/lib/systemd/timers/other", "/var/lib/aide/aide.db",
+    "/var/cache/apparmor/ac27e0ee.0/docker-default", "/var/lib/cloud/scripts/per-boot/x.sh",
+    "/var/lib/cloud/scripts/per-once/x.sh", "/var/lib/cloud/scripts/per-instance/x.sh",
+    "/var/lib/cloud/handlers/part.py", "/var/lib/cloud/seed/nocloud/user-data",
+    "/var/lib/cloud/instances/box/scripts/runcmd", "/var/lib/cloud/instances/box/user-data.txt",
+    "/var/lib/cloud/instances/box/obj.pkl",
+    f"{PRIVATE_TMP}/tmp/x", f"{PRIVATE_TMP}/x", "/tmp/x", "/var/tmp/x", "/tmp/systemd-private-x",
+    "/var/lib/dpkg/status", "/var/lib/dpkg/info/sudo.postinst", "/var/lib/dpkg/info/sudo.md5sums", "/var/lib/apt/x",
+    "/var/lib/apt/lists/auxfiles/x/y", "/var/cache/apt/archives/x.sh", "/var/cache/apt/archives/x/y.deb",
+    "/etc/apt/apt.conf.d/99x", "/etc/apt/sources.list", "/etc/apt/trusted.gpg.d/x.asc",
+    "/etc/passwd", "/root/.bashrc", "/var/spool/cron/crontabs/root", "/usr/bin/sudo", "/boot/vmlinuz"])
+def test_nothing_that_runs_after_a_restart_is_accepted_as_runtime_state(path) -> None:
+    assert not runtime_state(path)

@@ -18,7 +18,7 @@ GOVERN_TEXT = {**STRING, "x-tier": "govern"}
 
 def _resume(handler=None) -> Action:
     return Action(
-        name="project.resume", tier=Tier.OPERATE, summary="Resume a project.",
+        name="project.resume", tier=Tier.OPERATE, scope="project", summary="Resume a project.",
         params=obj({"project": PROJECT, "skip_checks": GOVERN_FLAG,
                     "accept_stale": GOVERN_TEXT, "quiet": BOOLEAN},
                    optional=("skip_checks", "accept_stale", "quiet")),

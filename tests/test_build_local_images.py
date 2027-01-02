@@ -65,7 +65,7 @@ def test_pinned_contexts_come_from_the_host_pulled_by_digest_if_missing(setup_mo
                                 'additional_contexts': {'base': 'docker-image://' + DIGEST}}}
     if present_locally:
         present.add(DIGEST)
-    with local.compose_contexts(_target(tmp_path), pull=pull, builder='boxmunge-shop') as command:
+    with local.compose_contexts(_target(tmp_path), paths=None, pull=pull, builder='boxmunge-shop') as command:
         overlay = yaml.safe_load(Path(command[-1]).read_text())
         assert overlay['services']['web']['build']['additional_contexts']['base'].startswith('oci-layout://')
     assert exports == [DIGEST]
@@ -78,7 +78,7 @@ def test_a_digest_from_comes_from_the_host(setup_model, tmp_path, pull):
     services, present, _, exports = setup_model
     services['web'] = {'build': {'dockerfile_inline': f'FROM {DIGEST}'}}
     present.add(DIGEST)
-    with local.compose_contexts(_target(tmp_path), pull=pull, builder='boxmunge-shop'):
+    with local.compose_contexts(_target(tmp_path), paths=None, pull=pull, builder='boxmunge-shop'):
         pass
     assert exports == [DIGEST]
 
@@ -88,7 +88,7 @@ def test_a_pull_that_leaves_no_image_fails_noisily(setup_model, tmp_path, monkey
     services['web'] = {'build': {'dockerfile_inline': f'FROM {DIGEST}'}}
     monkeypatch.setattr(local, 'local_image', lambda ref: None)
     with pytest.raises(DockerError, match='not in the local image store'):
-        with local.compose_contexts(_target(tmp_path), pull=True, builder='boxmunge-shop'):
+        with local.compose_contexts(_target(tmp_path), paths=None, pull=True, builder='boxmunge-shop'):
             pass
 
 
@@ -97,7 +97,7 @@ def test_own_platform_base_is_exported_under_every_pull_mode(setup_model, tmp_pa
     services, present, _, exports = setup_model
     services['web'] = {'build': {'dockerfile_inline': f'FROM {PLATFORM}'}}
     present.add(PLATFORM)
-    with local.compose_contexts(_target(tmp_path), pull=pull, builder='boxmunge-shop') as command:
+    with local.compose_contexts(_target(tmp_path), paths=None, pull=pull, builder='boxmunge-shop') as command:
         overlay = yaml.safe_load(Path(command[-1]).read_text())
         assert overlay['services']['web']['build']['additional_contexts']
     assert exports == [PLATFORM]
@@ -109,7 +109,7 @@ def test_only_selected_builds_and_service_context_dependencies_are_exported(setu
                      for name in ['web', 'base', 'unused']})
     services['web']['build']['additional_contexts'] = {'built': 'service:base'}
     present.update(f'local/{name}' for name in services)
-    with local.compose_contexts(_target(tmp_path), pull=False, builder='boxmunge-shop', services=['web']):
+    with local.compose_contexts(_target(tmp_path), paths=None, pull=False, builder='boxmunge-shop', services=['web']):
         pass
     assert set(exports) == {'local/web', 'local/base'}
 
@@ -118,7 +118,7 @@ def test_pulling_build_does_not_export_local_tagged_registry_base(setup_model, t
     services, present, _, exports = setup_model
     services['web'] = {'build': {'dockerfile_inline': 'FROM alpine:latest'}}
     present.add('alpine:latest')
-    with local.compose_contexts(_target(tmp_path), pull=True, builder='boxmunge-shop'):
+    with local.compose_contexts(_target(tmp_path), paths=None, pull=True, builder='boxmunge-shop'):
         pass
     assert exports == []
 
@@ -216,7 +216,7 @@ def test_explicit_pull_false_build_exports_local_bases_in_a_pulling_invocation(s
     services['web'] = {'build': {'pull': False, 'dockerfile_inline': 'FROM local/base',
                                 'additional_contexts': {'extra': 'docker-image://local/extra'}}}
     present.update(['local/base', 'local/extra'])
-    with local.compose_contexts(_target(tmp_path), pull=True, builder='boxmunge-shop'):
+    with local.compose_contexts(_target(tmp_path), paths=None, pull=True, builder='boxmunge-shop'):
         pass
     assert set(exports) == {'local/base', 'local/extra'}
 
@@ -234,7 +234,7 @@ def test_services_and_stages_sharing_an_image_use_one_export(setup_model, monkey
         scratch.append(root.parent)
         return f'oci-layout://{root}'
     monkeypatch.setattr(local, 'export', export)
-    with local.compose_contexts(_target(tmp_path), pull=False, builder='boxmunge-shop') as command:
+    with local.compose_contexts(_target(tmp_path), paths=None, pull=False, builder='boxmunge-shop') as command:
         override = yaml.safe_load(Path(command[-1]).read_text())
         contexts = [next(iter(svc['build']['additional_contexts'].values()))
                     for svc in override['services'].values()]
@@ -269,7 +269,7 @@ def test_a_failed_host_pull_explains_itself(setup_model, tmp_path, monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, json.dumps({'services': services}), '')
     monkeypatch.setattr(local, 'run', run)
     with pytest.raises(DockerError, match='pinned by digest and not on this box') as raised:
-        with local.compose_contexts(_target(tmp_path), pull=True, builder='boxmunge-shop'):
+        with local.compose_contexts(_target(tmp_path), paths=None, pull=True, builder='boxmunge-shop'):
             pass
     assert 'manifest unknown' in str(raised.value) and f'docker pull {DIGEST}' in str(raised.value)
 
@@ -282,7 +282,7 @@ def test_the_override_grants_bake_read_access_to_this_builds_exports_only(setup_
     services['web'] = {'build': {'dockerfile_inline': f'FROM {DIGEST}'}}
     services['api'] = {'build': {'dockerfile_inline': 'FROM python:3.13'}}
     present.add(DIGEST)
-    with local.compose_contexts(_target(tmp_path), pull=True, builder='boxmunge-shop') as command:
+    with local.compose_contexts(_target(tmp_path), paths=None, pull=True, builder='boxmunge-shop') as command:
         overlay = yaml.safe_load(Path(command[-1]).read_text())
     contexts = overlay['services']['web']['build']['additional_contexts']
     assert contexts[local.EXPORTS_CONTEXT] == str(tmp_path)
@@ -305,12 +305,37 @@ def test_the_exports_context_name_is_reserved(setup_model, tmp_path, dockerfile)
     else:
         services['web'] = {'build': {'dockerfile_inline': dockerfile}}
     with pytest.raises(DockerError, match='reserves'):
-        with local.compose_contexts(_target(tmp_path), pull=False, builder='boxmunge-shop'):
+        with local.compose_contexts(_target(tmp_path), paths=None, pull=False, builder='boxmunge-shop'):
             pass
 
 
 def test_a_similar_name_is_not_reserved(setup_model, tmp_path):
     services, _, _, _ = setup_model
     services['web'] = {'build': {'dockerfile_inline': 'FROM alpine AS boxmunge-exports2\nRUN true'}}
-    with local.compose_contexts(_target(tmp_path), pull=False, builder='boxmunge-shop'):
+    with local.compose_contexts(_target(tmp_path), paths=None, pull=False, builder='boxmunge-shop'):
         pass
+
+
+@pytest.mark.parametrize('present_locally', [False, True])
+def test_a_build_records_its_use_and_only_a_pull_of_its_own(setup_model, tmp_path, monkeypatch, paths, present_locally):
+    """note_use runs before the lookup and the pull; note_pull only when the
+    base was absent and boxmunge pulled it."""
+    services, present, calls, _ = setup_model
+    services['web'] = {'build': {'dockerfile_inline': 'FROM base',
+                                'additional_contexts': {'base': 'docker-image://' + DIGEST}}}
+    if present_locally:
+        present.add(DIGEST)
+    events = []
+    monkeypatch.setattr(local, 'note_use', lambda p, ref: events.append(('use', p, ref)))
+    monkeypatch.setattr(local, 'note_pull', lambda p, ref: events.append(('pull', p, ref)))
+    run = local.run
+
+    def spying(cmd, **kwargs):
+        if cmd[1] == 'pull':
+            events.append(('docker pull',))
+        return run(cmd, **kwargs)
+    monkeypatch.setattr(local, 'run', spying)
+    with local.compose_contexts(_target(tmp_path), paths=paths, pull=False, builder='boxmunge-shop'):
+        pass
+    assert events == ([('use', paths, DIGEST)] if present_locally else
+                      [('use', paths, DIGEST), ('docker pull',), ('pull', paths, DIGEST)])

@@ -281,7 +281,7 @@ def test_unwritable_audit_log_refuses_the_call_and_runs_nothing(paths, attr) -> 
     ran: list[dict] = []
     registry = Registry()
     registry.register(Action(
-        name="secret.set", tier=Tier.GOVERN, summary="Test action.",
+        name="secret.set", tier=Tier.GOVERN, scope="box", summary="Test action.",
         params=obj({}), result=obj({"ok": BOOLEAN}),
         handler=lambda params, ctx: ran.append(params) or {"ok": True}))
     invoker = Invoker(registry, paths, StubHost(), AuditLog(paths.audit_log, create=False))

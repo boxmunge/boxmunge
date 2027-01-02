@@ -19,7 +19,7 @@ def test_create_empty_is_atomic_and_idempotent(paths):
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(lambda _: BoxConsent.create_empty(paths), range(4)))
     assert BoxConsent.load(paths).entries == {}
-    file = paths.config / "plugin-access.yml"
+    file = paths.access_file
     generation = file.stat().st_ino
     BoxConsent.create_empty(paths)
     assert file.stat().st_ino == generation
@@ -28,7 +28,7 @@ def test_create_empty_is_atomic_and_idempotent(paths):
 
 def test_create_empty_preserves_custom_consent(paths):
     BoxConsent.add(paths, "shop", "dashboard", "operate", "root consent")
-    file = paths.config / "plugin-access.yml"
+    file = paths.access_file
     before = file.read_bytes()
     BoxConsent.create_empty(paths)
     assert file.read_bytes() == before
@@ -36,7 +36,7 @@ def test_create_empty_preserves_custom_consent(paths):
 
 @pytest.mark.parametrize("body", [b"{", b"version: 9\nentries: {}\n"])
 def test_create_empty_preserves_unavailable_document(paths, body):
-    file = paths.config / "plugin-access.yml"
+    file = paths.access_file
     file.write_bytes(body)
     file.chmod(0o644)
     with pytest.raises(ValueError):
@@ -48,4 +48,4 @@ def test_create_empty_refuses_nonroot(paths, monkeypatch):
     monkeypatch.setattr(plugin_policy, "OWNER", os.getuid() + 1)
     with pytest.raises(PermissionError, match="root"):
         BoxConsent.create_empty(paths)
-    assert not (paths.config / "plugin-access.yml").exists()
+    assert not paths.access_file.exists()

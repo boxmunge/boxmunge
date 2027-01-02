@@ -17,6 +17,8 @@ from boxmunge.commands.security_resume import security_resume_locked
 from boxmunge.commands.security_scan_core import scan_one_project
 from boxmunge.cve import kev_http
 from boxmunge.cve.kev import KevCatalog
+from boxmunge.cve.kev_config import KevConfig
+from boxmunge.cve.kev_enisa import refresh_enisa
 # Imported before conftest's autouse stub replaces the module attribute.
 from boxmunge.cve.kev_refresh import refresh_from, refresh_kev
 from boxmunge.cve.kev_withdrawals import load_withdrawals
@@ -298,6 +300,30 @@ def test_fixing_the_quarantines_cve_does_not_lift_past_another_withdrawn_one(
     assert load_withdrawals(paths)[_OTHER].accepted == frozenset({"demo"})
     seed_quarantine(paths)
     scan_one_project(paths, "demo", kev=_kev_listing(_CVE), alerts=[])
+    assert not is_quarantined("demo", paths)
+
+
+def test_a_larger_correction_of_the_eu_list_lifts_nothing(box, monkeypatch) -> None:
+    """More removals than a few are taken without the operator; a quarantine
+    held for one of them still waits for `security resume`."""
+    paths, pushover = box
+    now = datetime.now(timezone.utc)
+    paths.kev_withdrawn.unlink()  # the fixture's own withdrawal
+    paths.kev_enisa.write_text(json.dumps({
+        "fetched_at": now.isoformat(), "etag": None, "last_modified": None,
+        "entries": {**dict.fromkeys(_ids(1400), ["cisa_kev"]),
+                    **dict.fromkeys([_CVE, *(f"CVE-2018-{i}" for i in range(4))],
+                                    ["eukev_kev"])}}))
+    seed_quarantine(paths, exploited_by={_CVE: ["eu_kev"]})
+    body = json.dumps([{"cveId": c, "sources": ["cisa_kev"], "dateAdded": f"{now:%Y-%m-%d}"}
+                       for c in _ids(1410)]).encode()
+    monkeypatch.setattr(kev_http, "_open", lambda req: _Resp(body))
+    assert refresh_enisa(paths, KevConfig(), now).status == "updated"
+    for _ in range(2):
+        scan_one_project(paths, "demo", kev=_kev(), alerts=[])
+        assert is_quarantined("demo", paths)
+    assert _sent(pushover, HELD) and not _sent(pushover, LIFTED)
+    assert security_resume_locked(paths, "demo") == 0
     assert not is_quarantined("demo", paths)
 
 

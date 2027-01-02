@@ -81,6 +81,12 @@ def test_reminds_after_a_day(paths):
     assert read_os_update_state(paths)["alerted"]["at"] == later.isoformat()
 
 
+def test_a_stored_time_later_than_now_is_due(paths):
+    _record(paths, _broken(STALE), now=T0 + timedelta(days=400))
+    assert len(_record(paths, _broken(STALE_LATER)).calls) == 1
+    assert read_os_update_state(paths)["alerted"]["at"] == T0.isoformat()
+
+
 def test_a_changed_set_of_problems_alerts_at_once(paths):
     _record(paths, _broken(STALE))
     notify = _record(paths, _broken(STALE, UNIT), now=T0 + timedelta(hours=6))
@@ -132,7 +138,7 @@ def test_auto_update_run_checks_os_updates_before_discovery(paths, monkeypatch):
     with patch("boxmunge.os_update_alert.notify", notify), \
             patch("boxmunge.upgrade_discovery.discover_update") as discover:
         discover.return_value = {"action": "up_to_date", "current_version": "0.3.5",
-                                 "blocked": None, "manual": None, "source": "endpoint"}
+                                 "blocked": None, "manual": None, "track": None, "source": "endpoint"}
         assert run_auto_update(paths) == 0
     assert len(notify.calls) == 1
     assert read_os_update_state(paths)["problems"] == ["stamp:stale"]

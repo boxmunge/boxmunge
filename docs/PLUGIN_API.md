@@ -35,9 +35,10 @@ parameter schema, a result schema and a tier. Names are `<noun>.<verb>`.
 
 **Principal.** Who is calling. A plugin's principal is `plugin:<name>`, fixed by the socket it
 connects through. Nothing you send can change it. An MCP session is `agent:mcp(<client>)`, and
-"not open to agents" below means not open to it. The agent/operator split exists on MCP only:
-over the deploy shell, the deploy key is the operator (`operator:ssh`), so an agent using that
-key has the operator's authority, short of the supervisor-only actions.
+"not open to agents" below means not open to it. Over the deploy shell, an owner key has the
+operator's authority, short of the supervisor-only actions, whoever holds it. A project key is
+checked against its own projects and preset on every route
+([Delegating a project](on-server/OPERATIONS.md#delegating-a-project)).
 
 **Consent.** Project exposure has three levels, separate from the action tiers
 above. The plugin cannot request access in its own schema-4 manifest.
@@ -82,7 +83,7 @@ and project deletion clears it. A missing, unreadable or stale snapshot supplies
 no manifest consent and raises a health warning; default platform reads remain
 available. Malformed consent fails deployment.
 
-Root's `config/plugin-access.yml` adds per-project, per-plugin entries with a
+Root's `config/access.yml` adds per-project, per-plugin entries with a
 visible origin. Manifest and box consent combine at the higher level, then
 `config/plugin-policy.yml` caps them. A root project `"*"` entry may name a
 plugin at any level and covers current and future projects. This differs from a
@@ -95,8 +96,8 @@ absent policy uses the built-in ceiling. It can disable `app_data`,
 `app_action`, platform actions or reads, sensitive reads and security views. It
 cannot add new operations or change their ceremony. Invalid/unreadable policy or
 box-consent state denies plugin access and appears in health; a missing
-box-consent file is an error, never an allow-all default. `ui setup` creates it empty; `ui enable AUTH_HOST`
-from the deploy shell recreates a missing one.
+access file is an error, never an allow-all default. The upgrade to 0.14.1 creates it, and `ui setup` does
+on a box without one. If it goes missing later, the message says how to put it back.
 
 `project.backup`, `project.health` and `project.resume` require manage plus a
 live gate-session proof. `project.pause`, `project.rollback`, `project.restore`,
@@ -108,7 +109,7 @@ actions are unavailable unless explicitly classified; general project/wildcard
 consent never grants box-wide actions.
 
 Sensitive reads `project.logs` and `security.project` require a separate root
-flag per plugin and project in `config/plugin-root-flags.yml`, and the owner's
+flag per plugin and project in `config/access.yml`, and the owner's
 passkey sign-in session (see "Opt-in security views"). Neither manage consent nor a security flag substitutes for that
 sensitive-read entry. Root enables them with `plugin access sensitive add
 ops-dashboard --read logs --project shop` or `--read security` and revokes with
@@ -367,7 +368,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `themes.asset` | `id`, `asset` | Base64 `content`, fixed `content_type`, `sha256`; the GET route returns the decoded bytes |
 | `status.get` | `project`? | `projects`: one row per project: `kind` (`plugin` for an installed plugin's own project, such as the dashboard's, else `project`), `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins |
-| `health.get` | `fresh`? | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`, and from the [live state](#live-state) `tier` fast, slow or root and `checked_at`); `fresh: true` runs every check now instead (seconds, not milliseconds) |
+| `health.get` | `fresh`? | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`, and from the [live state](#live-state) `tier` fast, slow or root and `checked_at`), `access_requests_waiting` (how many [access requests](#access-actions-keys-not-plugins) wait for the owner, null when they cannot be read); `fresh: true` runs every check now instead (seconds, not milliseconds) |
 | `metrics.get` | `project`?, `after`? (seq), `limit`? (1-450, default 150) | Live CPU, memory, network and disk `samples`, box-wide and per project, oldest first; see [Live box metrics](#live-box-metrics) |
 | `traffic.get` | `project`? | Web traffic per 15 min and 24 h window, box-wide and per project, with a series per window; see [Web traffic and shield](#web-traffic-and-shield) |
 | `shield.get` | none | CrowdSec bans and the last day's top attack kinds in plain words, failed passkey sign-ins: counts only; see [Web traffic and shield](#web-traffic-and-shield) |
@@ -458,6 +459,7 @@ and performs its CLI operation without a dry run.
 | `project.resume` | `project`, `skip_security_checks`?, `no_start`? | nothing | `resume` |
 | `project.backup` | `project` | `snapshot`, the name of the snapshot it took | `backup` |
 | `project.restore` | `project`, `snapshot`? (the newest when omitted), `no_safety_snapshot`?, `allow_unsigned`?, `trust_key`? | nothing | `restore` |
+| `project.rehearse` | `project`, `snapshot`? (an off-site one; the newest when omitted) | `snapshot`, `coverage` (`restore_and_checks`, or `restore_only` when the project has no smoke test), `checks` (`name`, `result`, `detail`) and `not_shown`; any outcome but a pass fails the job, naming it. A `snapshot` the remote does not hold is `invalid_params`. Not open to installed plugins | `rehearse` |
 | `project.certs_retry` | `project`, `dns_pending`? | `hosts` (each `host`, `issued`, the `probe` of what Caddy serves on 127.0.0.1:443, `last_error`) and `all_issued` | `certs retry` |
 | `supply_chain.pin` | `project`, `service`, `reason` | nothing | `supply-chain pin` |
 | `supply_chain.unpin` | `project`, `service` | nothing | `supply-chain unpin` |
@@ -773,6 +775,24 @@ agent.
 | `identity.disable` | `realm`, `user_id` | the user's state and what was ended |
 | `identity.enable` | `realm`, `user_id` | the user's state |
 | `identity.reinvite` | `realm`, `user_id`, `ttl_seconds`? | a new enrolment link, once |
+
+## Access actions (keys, not plugins)
+
+A session with a key uses these to see its own access and to ask the owner for
+more (`boxmunge access`). No plugin can be granted any of them. The first three
+are open to agents (MCP). A request changes nothing until the owner approves it,
+at the gate's `/approvals` page with a passkey that may approve access, or with
+`sudo boxmunge-server access approve`. The owner gets a notice when one is
+waiting, at most once an hour for each key holder, and `health.get` says how many
+are: the number only. A plugin's level on a project can be asked for this way too:
+`boxmunge access request plugin <plugin> --project <project> --level <observe|operate|manage|none>`.
+
+| Action | Parameters | Returns |
+|---|---|---|
+| `access.whoami` | none | the calling key, its projects and presets, and for the owner every key |
+| `access.requests` | none | the requests this key's holder made and their state; for the owner, all |
+| `access.request` | `change` (`key`, `project` or `plugin`), `values` | the request, its state and the next step |
+| `access.approve` | `id`, `hash`, `revision` | the request's final state; the supervisor account only |
 
 ## Reference dashboards
 
@@ -1305,7 +1325,8 @@ inode headroom.
 
 The plugin project's ordinary encrypted, signed backups include a tar archive
 of `/data`, made by the fixed platform helper without tools from the plugin
-image. Backups contain volume-relative paths. Live files should use
+image. There is no command yet that restores such an archive: `restore <plugin>`
+refuses and changes nothing. Backups contain volume-relative paths. Live files should use
 application-level consistency (for example SQLite transactions/checkpoints).
 Removal retains project files and backups for inspection even with `--purge`.
 

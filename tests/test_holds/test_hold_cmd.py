@@ -12,6 +12,8 @@ from boxmunge.holds import store
 from boxmunge.log_bounds.apply import Outcome
 from boxmunge.paths import BoxPaths
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 
 @pytest.fixture
 def box(paths, monkeypatch):

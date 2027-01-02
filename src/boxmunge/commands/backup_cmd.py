@@ -27,7 +27,7 @@ from boxmunge.manifest_fields import retention_problem
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.project_inventory import project_dir_names
-from boxmunge.probation import clear_probation_if_active
+from boxmunge.probation import end_probation_for_backup
 from boxmunge.release import ReleaseStateError
 from boxmunge.snapshot_age import expire_projects
 from boxmunge.snapshot_pairings import prune_unpaired
@@ -517,10 +517,10 @@ def cmd_backup(args: list[str]) -> None:
     parsed = parse_args("backup", args, min_positional=1, max_positional=1)
     project = require_project_name("backup", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
-    # An operator's backup ends upgrade probation (the operator is looking at
-    # the box). run_backup itself does not: the nightly backup-all timer,
+    # The owner's backup ends upgrade probation; a project key's does not.
+    # run_backup itself never does: the nightly backup-all timer,
     # container-update and self-test call it too (C-07).
-    clear_probation_if_active(paths, "backup")
+    end_probation_for_backup(paths)
     sys.exit(run_backup(project, paths))
 
 

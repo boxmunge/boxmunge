@@ -1,0 +1,12 @@
+{
+ "id": "0.14.1-passkeys-that-approve-access",
+ "scope": "box",
+ "when": "after",
+ "kind": "recommended",
+ "title": "Choose the passkey that approves access",
+ "change": "Requests for access can be approved in the browser with a passkey that you chose for it as the supervisor user. If you use the dashboard, do this once: `boxmunge ui passkeys list` shows the ids, then `sudo boxmunge-server ui passkeys approver ID`. All enrolled passkeys go on signing in and approving dashboard actions as before. While a project key exists on the box, passkeys are enrolled and removed only from the supervisor account, for example `sudo boxmunge-server ui enroll`. Without the dashboard, approve in the terminal with `sudo boxmunge-server access approve ID`.",
+ "verify": "The /approvals page on the sign-in host accepts that passkey for a waiting request.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

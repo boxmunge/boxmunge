@@ -31,6 +31,7 @@ from boxmunge.log import log_error, log_warning
 from boxmunge.manifest import (
     ManifestError, at_current_schema, load_manifest_as_written, validate_manifest,
 )
+from boxmunge.name_clash import ToldError, log_told, reworded, told
 from boxmunge.commit_scripts import SCRIPTS, links_refusal, script_links, target_dir_problem
 from boxmunge.git_target import LINKED_FILES, links_to_target, recorded_target
 from boxmunge.state import StateError
@@ -45,7 +46,7 @@ if TYPE_CHECKING:
 EXIT_COMPOSE_REJECTED = 3
 
 
-class IntakeError(Exception):
+class IntakeError(ToldError):
     """A candidate release was refused. Carries the command's exit code;
     `standing`: a rule the release breaks as written (StandingRefusal), not
     a change to its files."""
@@ -190,9 +191,11 @@ def validate_release_tree(
                               lenient_values=lenient_values, tolerated=tolerated,
                               runs_pre_deploy=runs_pre_deploy, staging=staging)
     except ComposeSecurityError as e:
-        log_error(component, f"Compose validation rejected: {e}",
-                  paths, project=project_name)
-        raise IntakeError(str(e), exit_code=EXIT_COMPOSE_REJECTED,
+        problem = e.problem
+        log_told(log_error, component,
+                 [reworded(lambda word: f"Compose validation rejected: {word(problem)}")],
+                 paths, project_name)
+        raise IntakeError(problem, exit_code=EXIT_COMPOSE_REJECTED,
                           standing=isinstance(e, StandingRefusal)) from e
     return manifest
 
@@ -268,14 +271,14 @@ def check_release_compose(tree: Path, project_name: str, paths: BoxPaths,
     names = proxy_names.box_name_check(paths, project_name, manifest, staging=staging)
     if names.refused and not lenient_values:
         raise ComposeSecurityError(names.refused[0])
-    for clash in names.refused:
+    for clash in dict.fromkeys(map(told, names.refused)):
         print(f"  WARN: {clash} (refused from 0.12 at the next deploy)")
     if tolerated is not None:
         tolerated += names.refused
     if not lenient_values:  # a start does not repeat them
-        for warning in names.warnings:
+        for warning in dict.fromkeys(map(told, names.warnings)):
             print(f"  WARN: {warning}")
-            log_warning("compose-validate", warning, paths, project=project_name)
+        log_told(log_warning, "compose-validate", names.warnings, paths, project_name)
 
 
 def scripts_problems(tree: Path, manifest: dict[str, Any], target: GitTarget) -> list[str]:
@@ -393,5 +396,5 @@ def check_installable(tree: Path, project_dir: Path) -> None:
 
 def report_refusal(e: IntakeError) -> int:
     """Print an intake refusal to stderr and return its exit code."""
-    print(f"ERROR: {e}", file=sys.stderr)
+    print(f"ERROR: {told(e)}", file=sys.stderr)
     return e.exit_code

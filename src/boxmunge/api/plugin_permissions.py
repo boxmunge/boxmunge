@@ -6,7 +6,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.plugin_access import BoxConsent, Need, resolve
 from boxmunge.plugin_consent_schema import parse_project_consent
 from boxmunge.plugin_policy import AccessUnavailable, BoxPolicy, UI_ROLE_OPERATIONS
-from boxmunge.plugin_root_flags import FILE_NAME as ROOT_FLAGS_FILE, RootFlags
+from boxmunge.plugin_root_flags import RootFlags
 
 # Every catalogue addition needs an explicit classification before plugins use it.
 OPERATION_NEEDS = MappingProxyType({
@@ -39,9 +39,10 @@ OPERATION_NEEDS = MappingProxyType({
     **{op: Need.SECURITY_VIEW(op) for op in ('sessions.end', 'security.summary', 'supply_chain.summary', 'supply_chain.project')},
 })
 REFUSED_OPERATIONS = frozenset({
+    'access.approve', 'access.request', 'access.requests', 'access.whoami',
     'domain.lookup', 'domains.list', 'inbox.list', 'job.events', 'oplog.query', 'platform.info',
     'project.abandon_install', 'project.certs_retry', 'project.promote',
-    'project.recover', 'project.rescan', 'project.stage', 'project.tls_log', 'project.unstage',
+    'project.recover', 'project.rehearse', 'project.rescan', 'project.stage', 'project.tls_log', 'project.unstage',
     'projects.list',
     'supply_chain.accept_drift',
     'supply_chain.skip_cooldown',
@@ -54,9 +55,8 @@ REFUSED_OPERATIONS = frozenset({
 
 def configuration_inputs(paths):
     """Every path BoxPolicy, BoxConsent and RootFlags.load open (tested)."""
-    config = paths.root / 'config'
-    return [paths.root, config, config / 'plugin-policy.yml', config / 'plugin-access.yml',
-            config / ROOT_FLAGS_FILE]
+    from boxmunge.access.store import input_paths
+    return [*input_paths(paths), paths.config / 'plugin-policy.yml']
 
 
 def configuration(paths, *, owner=None):

@@ -161,6 +161,7 @@
                     "store_schema_tampered",
                     "migration_failed",
                     "intent_open",
+                    "intent_unreadable",
                     "signer_throttled",
                     "no_signable_admin",
                     "brand_asset_missing",

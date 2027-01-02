@@ -284,7 +284,7 @@ def test_a_build_without_pull_builds_a_recorded_base_the_store_holds_from_it(
                         lambda ref: None if store is None else LocalImage(_d(9), store))
     built: list = []
     monkeypatch.setattr(di, "build_services",
-                        lambda target, builds, *, pull, unpinned: built.append((pull, unpinned)))
+                        lambda paths, target, builds, *, pull, unpinned: built.append((pull, unpinned)))
     rendered: list[ReleaseDigests] = []
     pdir = paths.project_dir(P)
     pdir.mkdir(parents=True)

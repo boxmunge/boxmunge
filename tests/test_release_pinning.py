@@ -27,6 +27,7 @@ REQUIREMENTS_FILES = [
     REPO / "cli" / "requirements.txt",
     REPO / "cli" / "requirements-publish.txt",
     REPO / "services" / "version-check" / "requirements.txt",
+    REPO / "canary" / "requirements.txt",
     REPO / "tests" / "integration" / "userns" / "requirements-dind.txt",
 ]
 

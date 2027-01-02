@@ -2,8 +2,20 @@
 
 import json
 
+import pytest
 
 from boxmunge.commands.self_test_cmd import SelfTestStep, SelfTestReport, _canary_project_path
+
+
+STEPS = ("_step_build", "_step_start", "_step_insert_data", "_step_backup",
+         "_step_wipe", "_step_restore")
+
+
+@pytest.fixture(autouse=True)
+def _host_ready(monkeypatch):
+    """The preflight looks at this machine's signer, disk and port."""
+    from boxmunge.commands import self_test_cmd as st
+    monkeypatch.setattr(st, "_step_preflight", lambda *_a: True)
 
 
 class TestCanaryProjectPath:
@@ -73,13 +85,13 @@ class TestCanaryRuntimeState:
         seen = {}
         monkeypatch.setattr(st, "_teardown_canary", lambda _dir: None)
 
-        def deploy(report, _dir):
+        def build(report, _dir):
             seen["files"] = [f for f in during if f.exists()]
-            report.steps.append(st.SelfTestStep("deploy", True, ""))
+            report.steps.append(st.SelfTestStep("build", True, ""))
             return True
-        monkeypatch.setattr(st, "_step_deploy", deploy)
-        for name in ("_step_insert_data", "_step_backup", "_step_wipe", "_step_restore"):
+        for name in STEPS:
             monkeypatch.setattr(st, name, lambda *_a: True)
+        monkeypatch.setattr(st, "_step_build", build)
         return st.run_self_test(paths), seen
 
     def test_a_stale_critical_stopped_is_cleared_before_and_after(
@@ -103,8 +115,8 @@ class TestCanaryRuntimeState:
             report.steps.append(st.SelfTestStep("backup", False, "failed"))
             return False
         monkeypatch.setattr(st, "_teardown_canary", lambda _dir: None)
-        monkeypatch.setattr(st, "_step_deploy", lambda *_a: True)
-        monkeypatch.setattr(st, "_step_insert_data", lambda *_a: True)
+        for name in STEPS:
+            monkeypatch.setattr(st, name, lambda *_a: True)
         monkeypatch.setattr(st, "_step_backup", backup)
         assert st.run_self_test(paths) == 1
         assert not written.exists()
@@ -114,11 +126,12 @@ class TestCanaryRuntimeState:
         from boxmunge.fileutil import project_lock
         deploy = []
         monkeypatch.setattr(st, "_teardown_canary", lambda _dir: None)
-        monkeypatch.setattr(st, "_step_deploy", lambda *_a: deploy.append(1) or True)
+        monkeypatch.setattr(st, "_step_build", lambda *_a: deploy.append(1) or True)
         with project_lock(st.CANARY_PROJECT, paths):
             assert st.run_self_test(paths, as_json=True) == 1
         assert deploy == []
         out = json.loads(capsys.readouterr().out)
+        assert out["outcome"] == "could_not_run"
         assert out["steps"][0]["name"] == "reset" and "in progress" in out["steps"][0]["detail"]
 
 
@@ -130,7 +143,7 @@ class TestSelfTestNeverDeletesAUserProject:
         d.mkdir(parents=True)
         (d / "data.txt").write_text("precious")
         ran = []
-        monkeypatch.setattr(st, "_step_deploy", lambda *_a: ran.append(1) or True)
+        monkeypatch.setattr(st, "_step_build", lambda *_a: ran.append(1) or True)
         assert st.run_self_test(paths) == 1
         assert ran == []
         assert (d / "data.txt").read_text() == "precious"
@@ -142,13 +155,12 @@ class TestSelfTestNeverDeletesAUserProject:
         old = paths.project_dir("boxmunge-canary")
         old.mkdir(parents=True)
         (old / "data.txt").write_text("precious")
-        monkeypatch.setattr(st, "_step_deploy", lambda *_a: False)
+        monkeypatch.setattr(st, "_step_build", lambda *_a: False)
         monkeypatch.setattr(st, "_teardown_canary", lambda _dir: None)
         st.run_self_test(paths)
         assert (old / "data.txt").read_text() == "precious"
 
     def test_project_creation_refuses_the_canary_name(self) -> None:
-        import pytest
         from boxmunge.paths import InvalidProjectName, SELF_TEST_PROJECT, validate_project_name
         with pytest.raises(InvalidProjectName, match="reserved"):
             validate_project_name(SELF_TEST_PROJECT)
@@ -163,6 +175,8 @@ def test_teardown_removes_volumes_and_orphans_through_the_stop_helper(tmp_path, 
     monkeypatch.setattr(st, "compose_down", down)
     project_dir = tmp_path / "canary"
     project_dir.mkdir()
+    (project_dir / st.CANARY_MARKER).touch()
+    (project_dir / "compose.yml").write_text("services: {}\n")
     st._teardown_canary(project_dir)
     assert calls == [(project_dir, {"project_name": st.CANARY_PROJECT,
                                    "remove_volumes": True, "remove_orphans": True})]
@@ -176,8 +190,7 @@ def test_teardown_failure_keeps_project_files_and_returns_a_failed_report(paths,
     def down(*args, **kwargs):
         raise DockerError("Guarded Compose down failed; repair compose.yml and retry")
     monkeypatch.setattr(st, "compose_down", down)
-    monkeypatch.setattr(st, "_step_deploy", lambda *_a: True)
-    for name in ("_step_insert_data", "_step_backup", "_step_wipe", "_step_restore"):
+    for name in STEPS:
         monkeypatch.setattr(st, name, lambda *_a: True)
     state = paths.project_health_state(st.CANARY_PROJECT)
 

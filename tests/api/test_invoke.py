@@ -49,6 +49,7 @@ def _action(name: str, tier: Tier = Tier.OBSERVE, handler=None, **overrides) -> 
         "handler": handler or (lambda params, ctx: {"ok": True}),
     }
     fields.update(overrides)
+    fields.setdefault("scope", "project" if "project" in fields.get("locks", ()) else "box")
     return Action(**fields)
 
 

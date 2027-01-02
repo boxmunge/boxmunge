@@ -41,7 +41,7 @@ FLAG_SINCE: dict[str, tuple[str, str | None]] = {
 }
 # Server behaviours newer than MIN_SERVER_VERSION that a command relies on ->
 # the first server release that has them.
-FEATURE_SINCE = {"'secrets set' with the value on stdin": "0.11.5"}
+FEATURE_SINCE = {"'secrets set' with the value on stdin": "0.11.5", "'access'": "0.14.1"}
 
 
 class HandshakeError(Exception):

@@ -1,0 +1,12 @@
+{
+ "id": "0.14.1-smoke-waits-for-app",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "A new deploy waits for the app before its smoke test is judged",
+ "change": "After a start (prod-deploy, promote, rollback, stage, resume, recover, a quarantine lift, the userns bring-up) boxmunge waits about 90 s at most for the containers that declare a healthcheck, then runs the smoke test. While it fails and some service has no healthcheck, it runs again every 3 s for about 60 s, and a failure is reported once, at the end. A container that exited for good or reports unhealthy ends the waiting at once; one Docker keeps restarting counts as still starting until 30 s of restarts. The smoke test then runs once and its result decides, with a warning naming the service. A deploy that passed before still passes, as long as its smoke test passes when it runs after the wait. A smoke script may now run many times in one deploy, so it must be safe to repeat. The periodic check and `check` run it once, as before. A slow-starting app's deploy can take up to about 3.5 minutes longer. New projects' compose.yml template carries a commented healthcheck.",
+ "verify": "A deploy of a slow-starting app prints 'Waiting for <service> to start...' and 'Ready after <n> s' (or 'Smoke test not passing yet; trying again') instead of a failed smoke test.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

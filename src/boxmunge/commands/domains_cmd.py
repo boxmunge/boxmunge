@@ -15,7 +15,7 @@ import re
 import sys
 from typing import Any
 
-from boxmunge.commands.action_call import call_action, fail, operator_principal
+from boxmunge.commands.action_call import call_action, fail, session_principal
 from boxmunge.commands.argv import parse_args, require_project_name, usage_error
 from boxmunge.paths import BoxPaths
 
@@ -30,7 +30,7 @@ def run_domains(paths: BoxPaths, project: str | None, *, as_json: bool) -> int:
     from boxmunge.api.result import ActionError
     params = {} if project is None else {"project": project}
     try:
-        listing = call_action("domains.list", params, paths, operator_principal())
+        listing = call_action("domains.list", params, paths, session_principal(paths))
     except ActionError as e:
         fail(e)
     rows = [(d["domain"], p["project"], d["environment"]
@@ -55,7 +55,7 @@ def run_domains(paths: BoxPaths, project: str | None, *, as_json: bool) -> int:
 def run_domain(paths: BoxPaths, domain: str, *, as_json: bool) -> int:
     from boxmunge.api.result import ActionError
     try:
-        answer = call_action("domain.lookup", {"domain": domain}, paths, operator_principal())
+        answer = call_action("domain.lookup", {"domain": domain}, paths, session_principal(paths))
     except ActionError as e:
         fail(e)
     if as_json:

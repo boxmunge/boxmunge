@@ -4,6 +4,7 @@ from copy import deepcopy
 import pytest
 
 from boxmunge.api.policy import differences, fingerprint, projection
+from tests.identity import caddy_gate_cases
 
 
 def policy(manifest=None, service=None, raw=None):
@@ -60,3 +61,24 @@ def test_service_set_changes_policy_and_diffs_never_reveal_values():
     after["effective"]["services"]["db"] = {"user": "private-value"}
     assert fingerprint(before) != fingerprint(after)
     assert differences(before, after) == ["policy.effective.services.db"]
+
+
+@pytest.mark.parametrize("change", [
+    lambda m: m["identity"].update(auth_host="login.example.com"),
+    lambda m: m["identity"]["roles"].append("editor"),
+    lambda m: m["identity"].update(realm="shop-two"),
+    lambda m: m["services"]["web"]["routes"][1].pop("gate"),
+])
+def test_every_identity_setting_is_governed(change):
+    before, after = caddy_gate_cases.manifest(), caddy_gate_cases.manifest()
+    after["services"]["web"]["routes"].append({"path": "/x*", "gate": True})
+    before["services"]["web"]["routes"].append({"path": "/x*", "gate": True})
+    change(after)
+    assert differences(policy(manifest=before), policy(manifest=after))
+
+
+def test_adding_or_dropping_identity_is_governed():
+    plain, gated = {"services": {"web": {}}}, caddy_gate_cases.manifest()
+    changed = differences(policy(manifest=plain), policy(manifest=gated))
+    assert {"policy.manifest.identity", "policy.gates"} <= set(changed)
+    assert changed == differences(policy(manifest=gated), policy(manifest=plain))

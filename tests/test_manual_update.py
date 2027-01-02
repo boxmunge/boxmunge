@@ -22,9 +22,9 @@ def _manual(version="0.12.0"):
     return {"version": version, "url": f"{GH}{version}", "class": "feature"}
 
 
-def _result(manual):
+def _result(manual, track=None):
     return {"action": "up_to_date", "current_version": "0.11.8", "blocked": None,
-            "manual": manual, "source": "endpoint"}
+            "manual": manual, "track": track, "source": "endpoint"}
 
 
 @pytest.fixture
@@ -70,6 +70,22 @@ def test_undelivered_alert_retries_next_run(box, sent):
     assert len(sent.calls) == 2 and read_manual(box) is not None
 
 
+def test_an_undelivered_notice_keeps_the_record_of_the_one_before(box, sent):
+    record_manual(box, _result(_manual()), now=T0)
+    before = read_manual(box)
+    sent.delivered["ok"] = False
+    record_manual(box, _result(_manual("0.12.1")), now=T0)
+    assert read_manual(box) == before
+
+
+def test_nothing_is_sent_that_could_not_be_recorded(box, sent):
+    """Or it would go out again on every run."""
+    with patch("boxmunge.manual_update.atomic_write_text", side_effect=OSError("disk full")), \
+            pytest.raises(OSError):
+        record_manual(box, _result(_manual()), now=T0)
+    assert sent.calls == []
+
+
 def test_new_version_alerts_again(box, sent):
     record_manual(box, _result(_manual("0.12.0")), now=T0)
     record_manual(box, _result(_manual("0.13.0")), now=T0)
@@ -89,6 +105,13 @@ def test_corrupt_state_is_replaced_loudly(box, sent, capsys):
     record_manual(box, _result(_manual()), now=T0)
     assert "platform-manual-update.json" in capsys.readouterr().err
     assert len(sent.calls) == 1 and read_manual(box)["version"] == "0.12.0"
+
+
+@pytest.mark.parametrize("raw", ["9" * 5000, "[" * 200_000])
+def test_unparsable_content_is_a_state_error(box, raw):
+    box.platform_manual_update.write_text(raw)
+    with pytest.raises(ManualStateError):
+        read_manual(box)
 
 
 @pytest.mark.parametrize("state", [

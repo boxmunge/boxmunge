@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from boxmunge.access.presets import SCOPE_PROJECT
 from boxmunge.api.actions._common import PROJECT_PARAM
 from functools import partial
 
@@ -88,7 +89,7 @@ def operate_job(name: str, summary: str, *, params: dict[str, dict[str, Any]],
         non_blank("allow_security_regression") if "allow_security_regression" in params
         else None, param_check) if check is not None]
     return Action(
-        name=name, tier=Tier.OPERATE, summary=summary,
+        name=name, tier=Tier.OPERATE, scope=SCOPE_PROJECT, summary=summary,
         params=obj({"project": PROJECT, **params}, optional=tuple(params)),
         result=result, handler=handler, locks=("project",), job=True, cli=cli,
         resolve=partial(resolve, name),

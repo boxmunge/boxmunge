@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from gate.client import APID_TIMEOUT, ApidRefused, AppearanceUnreadable, ChallengeExpired
 from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, WALL_COOKIE, LOGIN_COOKIE, Limits, check_csrf,
-                           cookie, proof, read_cookie)
+                           OPERATIONS, WITH_ADDRESS, cookie, proof, read_cookie)
 
 ASSETS = Path(__file__).parent / "static"
 GENERATED_ASSETS = frozenset(json.loads((ASSETS / "assets.json").read_text()))
@@ -459,7 +459,7 @@ class Gate:
             mime = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2",
                     ".svg": "image/svg+xml", ".json": "application/json"}.get(Path(name).suffix, "text/plain")
             return 200, {"Content-Type": mime}, (ASSETS / name).read_bytes()
-        if method == "GET" and (path == "/login" or path.startswith(("/enroll/", "/approve/"))):
+        if method == "GET" and (path in ("/login", "/approvals") or path.startswith(("/enroll/", "/approve/"))):
             token = secrets.token_urlsafe(32)
             return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": cookie(CSRF_COOKIE, token)}, self.page()
         if method == "GET" and path == "/api/context":
@@ -468,16 +468,15 @@ class Gate:
             check_csrf(headers, host)
             ip = headers.get("X-Real-IP", "unknown")
             operation = path.removeprefix("/api/")
-            if operation not in {"login.start", "login.complete", "enroll.options", "enroll.complete",
-                                  "approval.options", "approval.complete"}:
+            if operation not in OPERATIONS:
                 return 404, {}, b"Unknown gate operation. Reload the page."
             params = json.loads(body)
             if not isinstance(params, dict):
                 raise ValueError("Send a JSON object.")
             if "host" in params and params["host"] not in self.hosts:
                 raise ValueError("Unknown UI host. Choose an installed plugin.")
-            self.limits.attempt(ip, "approval" if operation.startswith("approval.") else "login")
-            if operation in ("login.start", "login.complete", "approval.complete"):
+            self.limits.attempt(ip, OPERATIONS[operation])
+            if operation in WITH_ADDRESS:
                 from gate.security import address_key
                 params["address"] = address_key(ip)
             result = self._apid(operation, params)

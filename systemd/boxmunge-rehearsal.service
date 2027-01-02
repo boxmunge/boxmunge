@@ -1,0 +1,15 @@
+[Unit]
+Description=boxmunge weekly backup rehearsal
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+User=deploy
+ExecStart=/opt/boxmunge/bin/boxmunge rehearse --scheduled
+# The run ends itself after 30 minutes; this is for one that did not.
+TimeoutStartSec=40min
+TimeoutStopSec=5min
+Nice=15
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal

@@ -190,7 +190,9 @@ def _expiring_body(project: str, hosts: list[tuple[str, str, CertProbe]]) -> str
 def _due(alerted: Any, hosts: list[str], now: datetime) -> bool:
     if alerted is None or not set(hosts) <= set(alerted["hosts"]):
         return True
-    return now - datetime.fromisoformat(alerted["at"]) >= REMIND_AFTER
+    at = datetime.fromisoformat(alerted["at"])
+    # Later than now: the clock was wrong when it was stored.
+    return at > now or now - at >= REMIND_AFTER
 
 
 def _send(paths: BoxPaths, alerted: dict[str, Any], key: str, names: list[str],

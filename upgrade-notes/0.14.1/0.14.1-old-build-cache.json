@@ -1,0 +1,14 @@
+{
+ "id": "0.14.1-old-build-cache",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "The build cache from before 0.12.6 is cleared once",
+ "change": "Until 0.12.6 projects were built with Docker's own builder, whose cache could reach tens of GB. During the first week after the upgrade the nightly maintenance run removes what nothing has used for 7 days from that builder's cache, then never runs again. The cache of docker build commands run by hand is in the same builder: anything there unused for 7 days goes too, and the next such build takes longer. No image, container or volume is removed.",
+ "verify": "The nightly run's output (journalctl -u boxmunge-maintenance.service) names the space freed; docker system df shows what is left.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#397"
+ ]
+}

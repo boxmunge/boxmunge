@@ -17,7 +17,7 @@ import sys
 from typing import Any, Callable
 
 from boxmunge.commands import identity_render as render
-from boxmunge.commands.action_call import call_action, fail, operator_principal
+from boxmunge.commands.action_call import call_action, fail, session_principal
 from boxmunge.commands.argv import parse_args, require_project_name, usage_error
 from boxmunge.fs_walk import running_as_root
 from boxmunge.paths import BoxPaths
@@ -75,7 +75,7 @@ def _roles(args: list[str]) -> tuple[list[str], list[str]]:
 def _run(action: str, params: dict[str, Any], paths: BoxPaths) -> dict[str, Any]:
     from boxmunge.api.result import ActionError
     try:
-        return call_action(action, params, paths, operator_principal())
+        return call_action(action, params, paths, session_principal(paths))
     except ActionError as e:
         fail(e)
 
